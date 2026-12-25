@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Security.Cryptography;
 using BrutalEngine.Core;
 
@@ -21,11 +22,11 @@ public sealed class InputMap
 {
     private readonly byte[] _contentHash;
 
-    private InputMap(InputMapDefinition definition, int actionCount)
+    private InputMap(InputMapDefinition definition, int actionCount, byte[] contentHash)
     {
         Definition = definition;
         ActionCount = actionCount;
-        _contentHash = SHA256.HashData(InputMapJsonWriter.Write(definition));
+        _contentHash = contentHash;
     }
 
     /// <summary>
@@ -95,6 +96,10 @@ public sealed class InputMap
     /// dead zone's <c>0 &lt;= lower &lt; upper &lt;= 1</c>, a scale's finite, an invert's 0 or 1 and a normalize's both 0.
     /// </para>
     /// <para>
+    /// After all of these, the map as a whole: what <see cref="ToJson"/> would write is at most 1 MiB, the most that
+    /// <see cref="FromJson"/> reads. Only a map with hundreds of actions, or many processors, comes near it.
+    /// </para>
+    /// <para>
     /// A failure's message starts with the map and where the rule failed (down to the index of a binding, and of a part,
     /// modifier or processor), then names the rule, for example
     /// <c>input map 'player': context 'gameplay' action 3: name 'Jump' doesn't match [a-z0-9][a-z0-9._-]{0,63}</c>,
@@ -119,7 +124,17 @@ public sealed class InputMap
             return error;
         }
 
-        return new InputMap(copy, actionCount);
+        byte[] json = InputMapJsonWriter.Write(copy);
+        if (json.Length > InputMapJson.MaxBytes)
+        {
+            return new EngineError(
+                ErrorKind.InvalidData,
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"input map '{copy.Name}': {json.Length} bytes of canonical JSON, expected at most {InputMapJson.MaxBytes}"));
+        }
+
+        return new InputMap(copy, actionCount, SHA256.HashData(json));
     }
 
     /// <summary>Reads an input map from its JSON form, the input-map asset, and checks it as <see cref="Create"/> does.</summary>
@@ -157,7 +172,10 @@ public sealed class InputMap
     /// control's, a binding with both or neither of <c>control</c> and <c>composite</c>, a part beside a <c>control</c>, or
     /// an argument of another kind of processor or of the wrong JSON type.
     /// </description></item>
-    /// <item><description>A rule of <see cref="Create"/>, with the error it returns.</description></item>
+    /// <item><description>
+    /// A rule of <see cref="Create"/>, with the error it returns. The last one measures the map as <see cref="ToJson"/>
+    /// writes it, so it can refuse a file below 1 MiB that was written without line breaks and indentation.
+    /// </description></item>
     /// </list>
     /// <para>
     /// The message of a failure before the last starts with <c>input map JSON: </c>, then names the JSON path where it has
@@ -195,8 +213,8 @@ public sealed class InputMap
     /// <c>" ' &amp; + &lt; &gt; `</c>, is written as <c>\uXXXX</c>, and a <c>\</c> as <c>\\</c>.
     /// </para>
     /// <para>
-    /// <see cref="FromJson"/> reads the result back as a map with the same content and the same bytes, unless it is over
-    /// the 1 MiB <see cref="FromJson"/> takes, as only a map with thousands of actions, bindings or processors is.
+    /// <see cref="FromJson"/> reads the result back as a map with the same content and the same bytes. It is at most 1 MiB:
+    /// <see cref="Create"/> refuses a larger map.
     /// </para>
     /// <para>Safe to call from any thread. Allocates.</para>
     /// </remarks>
