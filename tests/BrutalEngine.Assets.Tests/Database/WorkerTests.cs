@@ -301,14 +301,16 @@ public sealed class WorkerTests : IDisposable
         Database.ProcessCompletions();
         Database.ProcessCompletions();
 
-        // The worker still has it.
-        Assert.Equal((AssetState.Loading, 0), (Database.GetState(hero), Database.GetReferenceCount(hero)));
+        // The asset is gone, but the worker still has its load.
+        Assert.Throws<StaleHandleException>(() => Database.GetState(hero));
+        Assert.Equal(1, Database.CancelledCount);
+        Assert.Empty(_heroes.Released);
         Assert.Equal(
             $"Pack game.bepack can't be unmounted, because its asset {Id(1)} has no references left, but a worker may still have it: call ProcessCompletions until it is unloaded.",
             Assert.Throws<InvalidOperationException>(() => Database.UnmountPack(_pack!)).Message);
 
         _gate.Open();
-        ProcessUntil(() => !Database.TryGetRecord(Id(1), out _));
+        ProcessUntil(() => Database.CancelledCount == 0);
 
         Assert.Equal((Assert.Single(_heroes.Loaded), AssetReleaseReason.Unloaded), Assert.Single(_heroes.Released));
         Assert.Same(Thread.CurrentThread, Assert.Single(releasing));
@@ -316,10 +318,12 @@ public sealed class WorkerTests : IDisposable
         Database.UnmountPack(_pack!);
     }
 
+    // Before the call that would unload it, a load brings the asset back. After it, the load is a new one, which the only worker
+    // comes to once it has ended the old one.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void RevivedInFlight_LoadsOnce(bool processes)
+    public void LoadedAgainInFlight_IsRevivedUntilTheSafePoint(bool processes)
     {
         Create("1:");
         _held.Add(1);
@@ -332,15 +336,18 @@ public sealed class WorkerTests : IDisposable
             Database.ProcessCompletions();
         }
 
-        Assert.Equal(hero, Load(1));
+        AssetHandle<Hero> again = Load(1);
+        Assert.Equal(!processes, again == hero);
         Database.ProcessCompletions();
         _gate.Open();
-        ProcessUntil(() => Database.GetState(hero) == AssetState.Loaded);
+        ProcessUntil(() => Database.GetState(again) == AssetState.Loaded);
         Database.ProcessCompletions();
 
-        Assert.Single(_heroes.Calls);
-        Assert.Empty(_heroes.Released);
-        Assert.Equal(1, Database.GetReferenceCount(hero));
+        Assert.Equal(processes ? 2 : 1, _heroes.Calls.Count);
+        Assert.Same(_heroes.Loaded[^1], Database.Get(again));
+        Assert.Equal(processes ? [(_heroes.Loaded[0], AssetReleaseReason.Unloaded)] : [], _heroes.Released);
+        Assert.All(_heroes.Released, released => Assert.Same(_heroes.Loaded[0], released.Asset));
+        Assert.Equal(1, Database.GetReferenceCount(again));
     }
 
     // Asset 1 is behind the one that the worker holds, or its loader runs on the owner thread and its bytes have arrived.
@@ -675,58 +682,109 @@ public sealed class WorkerTests : IDisposable
         Assert.All(_heroes.Released, released => Assert.Equal(AssetReleaseReason.DatabaseDisposed, released.Reason));
     }
 
-    // Checks at every load that the asset has no other object, and at every release that no object is left that was given this
-    // one. Assets depend on higher ones. Some loaders fail, and some throw.
+    // Checks at every load that the asset has no other object, except from a cancelled load, and at every release that no object
+    // is left that was given this one. Assets depend on higher ones. Some loaders fail, some throw, and some take their time.
     [Fact]
     public void Stress_EveryObjectReleasedOnce()
     {
         const int Count = 2_000;
+
+        // Assets above Count, which nothing depends on. Their loaders return only once they are cancelled.
+        const int Held = 10;
         Random random = new(840);
         int[][] graph =
         [
             [],
             .. Enumerable.Range(1, Count).Select(number => Enumerable.Range(0, random.Next(4))
                 .Select(_ => (number * 2) + random.Next(50)).Where(dependency => dependency <= Count).Distinct().Order().ToArray()),
+            .. Enumerable.Repeat<int[]>([], Held),
         ];
-        int[] objects = new int[Count + 1];
-        int[] users = new int[Count + 1];
+        var objects = new ConcurrentDictionary<Hero, StressObject>(ReferenceEqualityComparer.Instance);
+        var latest = new StressObject?[Count + Held + 1];
         ConcurrentQueue<string> problems = [];
+        int step = 0;
+        bool ownerWaits = false;
         TestLoader loader = new("hero")
         {
             OnRelease = (hero, _) =>
             {
-                int number = Number(hero.Name);
-                if (Interlocked.Decrement(ref objects[number]) != 0 || Volatile.Read(ref users[number]) != 0)
+                if (!objects.TryRemove(hero, out StressObject? released) || Volatile.Read(ref released.Users) != 0)
                 {
-                    problems.Enqueue($"{number} is released with {objects[number]} other objects and {users[number]} users");
+                    problems.Enqueue($"{hero.Name} is released twice, or with {released?.Users} users");
+                    return;
                 }
 
-                Array.ForEach(graph[number], dependency => Interlocked.Decrement(ref users[dependency]));
+                Volatile.Write(ref released.IsReleased, true);
+                Array.ForEach(released.MadeFrom, dependency => Interlocked.Decrement(ref dependency.Users));
             },
         };
-        Create(string.Join(' ', Enumerable.Range(1, Count).Select(number => $"{number}:{string.Join(',', graph[number])}")), workers: 8, loader: loader);
+        Create(string.Join(' ', Enumerable.Range(1, Count + Held).Select(number => $"{number}:{string.Join(',', graph[number])}")), workers: 8, loader: loader);
         _failing.UnionWith(Enumerable.Range(1, Count).Where(number => number % 97 == 0));
         _throwing.UnionWith(Enumerable.Range(1, Count).Where(number => number % 89 == 0));
         LoadScript script = loader.OnLoad!;
         loader.OnLoad = (in AssetLoadContext context) =>
         {
-            Result<Hero>? failed = script(in context);
             int number = Number(context.Id.ToString());
-            if (failed is null)
+            CancellationToken token = context.CancellationToken;
+            if (number > Count || number % 7 == 0)
             {
-                Array.ForEach(graph[number], dependency => Interlocked.Increment(ref users[dependency]));
-                if (Interlocked.Increment(ref objects[number]) != 1)
+                // Until the owner cancels this, or for one that isn't held, waits for it or has gone some steps further.
+                int start = Volatile.Read(ref step);
+                Assert.True(SpinWait.SpinUntil(
+                    () => token.IsCancellationRequested || (number <= Count && (Volatile.Read(ref ownerWaits) || Volatile.Read(ref step) - start > 60)),
+                    TimeSpan.FromSeconds(60)));
+                if (number % 2 == 0)
                 {
-                    problems.Enqueue($"{number} is loaded twice");
+                    token.ThrowIfCancellationRequested();
                 }
             }
 
-            return failed;
+            if (script(in context) is Result<Hero> failed)
+            {
+                return failed;
+            }
+
+            var madeFrom = new StressObject[context.Dependencies.Length];
+            for (int i = 0; i < madeFrom.Length; i++)
+            {
+                if (!objects.TryGetValue(context.GetDependency<Hero>(context.Dependencies[i]), out StressObject? dependency))
+                {
+                    problems.Enqueue($"{number} is given an object of {context.Dependencies[i]} that is released");
+                    return new EngineError(ErrorKind.Unspecified, "a released dependency");
+                }
+
+                madeFrom[i] = dependency;
+                Interlocked.Increment(ref dependency.Users);
+            }
+
+            Hero hero = new(context.Name);
+            StressObject made = new(madeFrom, token);
+            objects[hero] = made;
+
+            // Its own token last: a later load of the asset, which can have come first here, starts only once this one is cancelled.
+            StressObject? before = Interlocked.Exchange(ref latest[number], made);
+            if (before is not null && !Volatile.Read(ref before.IsReleased) && !before.Token.IsCancellationRequested && !token.IsCancellationRequested)
+            {
+                problems.Enqueue($"{number} is loaded twice");
+            }
+
+            lock (loader.Calls)
+            {
+                loader.Loaded.Add(hero);
+            }
+
+            return hero;
         };
 
         List<AssetHandle<Hero>> heroes = [];
         for (int i = 0; i < 20_000; i++)
         {
+            Volatile.Write(ref step, i);
+            if (i % 100 == 0)
+            {
+                CancelOne(Count + 1 + (i / 100 % Held));
+            }
+
             int number = random.Next(1, Count + 1);
             switch (random.Next(20))
             {
@@ -735,11 +793,13 @@ public sealed class WorkerTests : IDisposable
                     break;
 
                 case 1:
+                    Volatile.Write(ref ownerWaits, true);
                     if (Database.LoadNow<Hero>(Id(number)).TryGetValue(out AssetHandle<Hero> hero))
                     {
                         heroes.Add(hero);
                     }
 
+                    Volatile.Write(ref ownerWaits, false);
                     break;
 
                 case < 11:
@@ -755,7 +815,7 @@ public sealed class WorkerTests : IDisposable
             }
         }
 
-        // Of these, the workers have what depends on nothing, or have brought it back.
+        // Of these, the workers have what depends on nothing, or have brought it back. Some come back only when Dispose cancels them.
         for (int number = 1; number <= Count; number++)
         {
             _ = Load(number);
@@ -767,8 +827,24 @@ public sealed class WorkerTests : IDisposable
         Assert.Empty(problems);
         Assert.Equal(loader.Loaded.Count, loader.Released.Count);
         Assert.True(loader.Released.Select(released => released.Asset).ToHashSet(ReferenceEqualityComparer.Instance).SetEquals(loader.Loaded));
-        Assert.All(objects, left => Assert.Equal(0, left));
+        Assert.Empty(objects);
         Assert.All((AssetReleaseReason[])[AssetReleaseReason.Unloaded, AssetReleaseReason.DatabaseDisposed], reason => Assert.True(loader.Released.Count(released => released.Reason == reason) > 100));
+
+        // However slow the workers are: it waits until one of them has the load, while the other loaders don't take their time.
+        void CancelOne(int number)
+        {
+            AssetHandle<Hero> held = Load(number, AssetPriority.High);
+            Database.ProcessCompletions();
+            Assert.True(Database.TryGetRecord(Id(number), out Internal.AssetRecord? record));
+            Internal.AssetLoad load = record.Load!;
+            Volatile.Write(ref ownerWaits, true);
+            LoadGate.WaitUntil(() => load.Stage == Internal.AssetLoadStage.Started);
+            Volatile.Write(ref ownerWaits, false);
+
+            Database.Release(held);
+            Database.ProcessCompletions();
+            Assert.True(load.IsCancelled);
+        }
     }
 
     [Theory]
@@ -802,6 +878,17 @@ public sealed class WorkerTests : IDisposable
     }
 
     private static int Number(string id) => int.Parse(id[^12..], CultureInfo.InvariantCulture);
+
+    // An object of the stress test: those it was made from, the token of its load, and how many were made from it.
+    private sealed class StressObject(StressObject[] madeFrom, CancellationToken token)
+    {
+        public int Users;
+        public bool IsReleased;
+
+        public StressObject[] MadeFrom { get; } = madeFrom;
+
+        public CancellationToken Token { get; } = token;
+    }
 
     // A row looks for this method in a stack, and an inlined one has no line there.
     [MethodImpl(MethodImplOptions.NoInlining)]

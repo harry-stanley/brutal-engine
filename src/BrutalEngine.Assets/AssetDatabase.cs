@@ -38,8 +38,9 @@ namespace BrutalEngine.Assets;
 /// <para>
 /// <b>References.</b> The database counts the references to each asset: <see cref="Load"/>, <see cref="LoadNow"/> and
 /// <see cref="AddReference"/> add one, and <see cref="Release"/> gives one back. An asset without references is unloaded by
-/// the next <see cref="ProcessCompletions"/>, or by a later one while a worker has it, and never in between. An asset holds
-/// one reference to each asset it depends on while it waits for them and while it is loaded, so these stay loaded with it. Handles are plain values: copying one, or dropping it, changes no count.
+/// the next <see cref="ProcessCompletions"/>, and never in between; when a worker is still loading it, that load is cancelled.
+/// An asset holds one reference to each asset it depends on while it waits for them and while it is loaded, so these stay
+/// loaded with it. Handles are plain values: copying one, or dropping it, changes no count.
 /// </para>
 /// <para>
 /// <b>Loaders.</b> While the database calls a loader's <see cref="IAssetLoader{T}.Load"/> or
@@ -189,7 +190,8 @@ public sealed partial class AssetDatabase : IDisposable
     /// <remarks>
     /// This cancels the loads that workers have started (<see cref="AssetLoadContext.CancellationToken"/>), and then waits for
     /// them and for the threads to end, so it takes as long as a loader that doesn't look at its token. The objects of these
-    /// loads are released too, before the ones they depend on; an error or an exception that came of one is dropped.
+    /// loads, and of those that were cancelled before, are released too, before the ones they depend on; an error or an
+    /// exception that came of one is dropped.
     /// <para/>
     /// An exception from a loader's <see cref="IAssetLoader{T}.Release"/>, or from what a loader has registered with its token,
     /// is logged as an error, and the other loads are still cancelled and the other objects released. They are too when the

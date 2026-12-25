@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using BrutalEngine.Assets.Internal;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Core;
@@ -73,9 +74,10 @@ public sealed partial class AssetDatabase
     /// <exception cref="ArgumentNullException"><paramref name="pack"/> is <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">
     /// <paramref name="pack"/> isn't mounted in this database; or an asset of it has a handle, whatever its state, also when
-    /// only an asset of another pack depends on it, and the message names one; or a loader called this, while the database
-    /// is calling it. Nothing changes then. An asset without references has its handle until
-    /// <see cref="ProcessCompletions"/> has unloaded it, and the message says to call it when only such assets are left.
+    /// only an asset of another pack depends on it, and the message names one; or a load of one was cancelled and its result
+    /// wasn't taken yet; or a loader called this, while the database is calling it. Nothing changes then. An asset without
+    /// references has its handle until <see cref="ProcessCompletions"/> has unloaded it, and a cancelled load ends in that call
+    /// too, once the worker is done. When only such ones are left, the message says to call it.
     /// </exception>
     public void UnmountPack(AssetPack pack)
     {
@@ -88,7 +90,8 @@ public sealed partial class AssetDatabase
 
         // An asset with references first: unloading the others isn't enough then.
         AssetRecord? held = _records.Find(record => record?.Pack == pack && record.References > 0)
-            ?? _records.Find(record => record?.Pack == pack);
+            ?? _records.Find(record => record?.Pack == pack)
+            ?? _cancelled.FirstOrDefault(record => record.Pack == pack);
         if (held is not null)
         {
             string state = held.State switch

@@ -118,8 +118,9 @@ public readonly ref struct AssetLoadContext
     public ReadOnlySpan<AssetId> Dependencies => _resolver is null ? throw NotCreated() : _dependencies;
 
     /// <summary>
-    /// Cancelled when the load's result is no longer wanted: so far, when the database is being disposed. A loader with long
-    /// work checks it between its steps and stops early, with <see cref="ErrorKind.Cancelled"/> or an
+    /// Cancelled when the load's result is no longer wanted: the asset had no references left at a call of
+    /// <see cref="AssetDatabase.ProcessCompletions"/>, or the database is being disposed. A loader with long work checks it
+    /// between its steps and stops early, with <see cref="ErrorKind.Cancelled"/> or an
     /// <see cref="OperationCanceledException"/>; an object it returns anyway is released unused.
     /// </summary>
     /// <exception cref="InvalidOperationException">This is <c>default(AssetLoadContext)</c>.</exception>
@@ -130,11 +131,12 @@ public readonly ref struct AssetLoadContext
     /// logged as one.
     /// </para>
     /// <para>
-    /// What a loader registers with the token runs on the database's owner thread, inside <see cref="AssetDatabase.Dispose"/>,
-    /// while the loader may still be at work on its own. It can't use the database, and an exception from it is logged. When
-    /// the token is cancelled already, it runs at once instead, on the loader's own thread, and an exception from it comes out
-    /// of the call that registers it. A loader disposes such a registration before it returns: the token can be cancelled
-    /// after that too, as long as the result isn't taken. It doesn't use the token itself after the call.
+    /// What a loader registers with the token runs on the database's owner thread, inside <c>ProcessCompletions</c> or
+    /// <see cref="AssetDatabase.Dispose"/>, while the loader may still be at work on its own. It can't change the database, and
+    /// an exception from it is logged. When the token is cancelled already, it runs at once instead, on the loader's own
+    /// thread, and an exception from it comes out of the call that registers it. A loader disposes such a registration before
+    /// it returns: the token can be cancelled after that too, as long as the result isn't taken. It doesn't use the token
+    /// itself after the call.
     /// </para>
     /// <para>
     /// Nothing can cancel a load while its loader runs on the owner thread. For a load that was never handed over to a worker,

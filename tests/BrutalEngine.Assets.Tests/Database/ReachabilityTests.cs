@@ -120,6 +120,36 @@ public sealed class ReachabilityTests : IDisposable
         AssertCollected(count: 1);
     }
 
+    // Asset 1 is cancelled while the worker has it, and holds 2 until its result is taken: by a call, or by Dispose.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Cancelled_IsCollected(bool isDisposed)
+    {
+        _heroes.OnLoad = id => (id == Id(1) ? _gate : null)?.Hold();
+        _database.Release(_database.LoadNow<Hero>(Id(2)).Value);
+        AssetHandle<Hero> hero = _database.Load<Hero>(Id(1)).Value;
+        _database.ProcessCompletions();
+        _gate.WaitUntilHeld();
+        _database.Release(hero);
+        _database.ProcessCompletions();
+        Assert.Equal((1, 0), (_database.CancelledCount, _heroes.Releases));
+
+        if (isDisposed)
+        {
+            Thread opener = _gate.OpenOnceThisThreadWaits();
+            _database.Dispose();
+            opener.Join();
+        }
+        else
+        {
+            _gate.Open();
+            LoadGate.WaitUntil(() => _database.CancelledCount == 0, _database.ProcessCompletions);
+        }
+
+        AssertCollected(count: 2);
+    }
+
     [Fact]
     public void Disposed_IsCollected()
     {
