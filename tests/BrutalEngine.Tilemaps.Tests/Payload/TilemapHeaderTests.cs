@@ -126,10 +126,8 @@ public sealed class TilemapHeaderTests
     [Fact]
     public void Builder_MakesTheNotesExample()
     {
-        byte[] note = [.. Convert.FromHexString(NoteExample.Replace(" ", "", StringComparison.Ordinal)), .. new byte[0x1120 - 0x130], .. "groundfloor"u8];
-
-        Assert.Equal(4_395, note.Length);
-        Assert.Equal(note, new TilemapPayloadBuilder().Build());
+        Assert.Equal(4_395, NoteBytes().Length);
+        Assert.Equal(NoteBytes(), new TilemapPayloadBuilder().Build());
     }
 
     // Records that the example doesn't have, from the note's tables by hand.
@@ -417,7 +415,12 @@ public sealed class TilemapHeaderTests
         }
     }
 
-    private static byte[] Payload(string name) => name switch
+    /// <summary>The note's worked example, whole.</summary>
+    internal static byte[] NoteBytes() =>
+        [.. Convert.FromHexString(NoteExample.Replace(" ", "", StringComparison.Ordinal)), .. new byte[0x1120 - 0x130], .. "groundfloor"u8];
+
+    /// <summary>One of the payloads in <see cref="Tables"/>.</summary>
+    internal static byte[] Payload(string name) => name switch
     {
         "example" => new TilemapPayloadBuilder().Build(),
         "empty map" => Empty().Build(),
@@ -595,7 +598,7 @@ public sealed class TilemapHeaderTests
         return payload;
     }
 
-    private static int Next(PCG pcg, int count) => Gen.Int[0, count - 1].Generate(pcg, null, out _);
+    internal static int Next(PCG pcg, int count) => Gen.Int[0, count - 1].Generate(pcg, null, out _);
 
     private static long U32(byte[] p, int offset) => p[offset] + (256L * p[offset + 1]) + (65_536L * p[offset + 2]) + (16_777_216L * p[offset + 3]);
 

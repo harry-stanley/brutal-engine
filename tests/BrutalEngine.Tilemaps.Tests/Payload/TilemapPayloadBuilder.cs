@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace BrutalEngine.Tilemaps.Tests.Payload;
@@ -14,9 +15,10 @@ namespace BrutalEngine.Tilemaps.Tests.Payload;
 /// </summary>
 /// <remarks>
 /// It works out the counts, the ranges and the text references, and writes every other value as given, so a test can give
-/// a wrong one. What the layout has no place for throws <see cref="ArgumentException"/>. Every owner writes its own
-/// properties first, then what else it owns, so the ranges of one table follow each other: the map's, those of each
-/// tileset, of each layer, of each level. An empty range and an empty text are 0, 0. A text is stored once.
+/// a wrong one. What the layout has no place for throws <see cref="ArgumentException"/>, and an id in the wrong form
+/// <see cref="FormatException"/>. The ranges of one table follow each other in the note's order of their owners: the
+/// map's, then those of each table's records, table by table. An empty range and an empty text are 0, 0. A text is stored
+/// once.
 /// </remarks>
 internal sealed record TilemapPayloadBuilder
 {
@@ -59,6 +61,15 @@ internal sealed record TilemapPayloadBuilder
         }
     }
 
+    /// <summary>The 8 bytes of a range's first record and count, or of a text's offset and length.</summary>
+    public static byte[] Pair(uint first, uint second)
+    {
+        byte[] pair = new byte[8];
+        Replace(pair, 0, 4, first);
+        Replace(pair, 4, 4, second);
+        return pair;
+    }
+
     /// <summary>The payload, in the order of the note's table.</summary>
     public byte[] Build() => new Writer().Write(this);
 
@@ -66,6 +77,9 @@ internal sealed record TilemapPayloadBuilder
     private sealed class Table(int recordSize)
     {
         public List<byte> Bytes { get; } = [];
+
+        /// <summary>The properties of this table's records, and where in the bytes each range of them stands.</summary>
+        public List<(int At, Table Properties)> Owned { get; } = [];
 
         public int Count => Bytes.Count / recordSize;
 
@@ -126,6 +140,13 @@ internal sealed record TilemapPayloadBuilder
 
         /// <summary>A range's first record and count, or a text's offset and length.</summary>
         public Table Pair((int First, int Count) pair) => I32(pair.First, pair.Count);
+
+        /// <summary>A place for a range of properties, whose first one isn't known before all tables are.</summary>
+        public Table Properties(Table properties)
+        {
+            Owned.Add((Bytes.Count, properties));
+            return Pair((0, 0));
+        }
     }
 
     private sealed class Writer
@@ -148,10 +169,22 @@ internal sealed record TilemapPayloadBuilder
 
         public byte[] Write(TilemapPayloadBuilder map)
         {
-            (int First, int Count) properties = AddAll(_properties, map.Properties, Add);
+            Table properties = Properties(map.Properties);
             _ = AddAll(_tilesets, map.Tilesets, Add);
             _ = AddAll(_layers, map.Layers, Add);
             _ = AddAll(_levels, map.Levels, Add);
+
+            // The map's are the first, so they start at 0, as those of an owner without any do.
+            _properties.U8([.. properties.Bytes]);
+            foreach (Table owner in (Table[])[_tilesets, _tileInfos, _wangSets, _layers, _levels, _objects])
+            {
+                foreach ((int at, Table owned) in owner.Owned.Where(range => range.Properties.Count > 0))
+                {
+                    byte[] pair = [.. new Table(8).Pair((_properties.Count, owned.Count)).Bytes];
+                    pair.CopyTo(CollectionsMarshal.AsSpan(owner.Bytes)[at..]);
+                    _properties.U8([.. owned.Bytes]);
+                }
+            }
 
             Table[] tables =
             [
@@ -166,9 +199,21 @@ internal sealed record TilemapPayloadBuilder
                 .U32(0)
                 .Id(map.TilesetSource)
                 .I32([.. tables.Select(table => table.Count)])
-                .Pair(properties)
+                .Pair((0, properties.Count))
                 .U32(0, 0);
             return [.. header.Bytes, .. tables.SelectMany(table => table.Bytes)];
+        }
+
+        // One owner's properties, which are written before what else it owns, so that their texts are the first of its.
+        private Table Properties(IReadOnlyList<MapProperty> properties)
+        {
+            Table table = new(32);
+            foreach (MapProperty property in properties)
+            {
+                Add(table, property);
+            }
+
+            return table;
         }
 
         // One owner's records of a table, which are next to each other because nothing they own is in the same table.
@@ -185,7 +230,7 @@ internal sealed record TilemapPayloadBuilder
 
         private void Add(MapTileset tileset)
         {
-            (int First, int Count) properties = AddAll(_properties, tileset.Properties, Add);
+            Table properties = Properties(tileset.Properties);
             (int First, int Count) tiles = AddAll(_tileInfos, tileset.Tiles, Add);
             (int First, int Count) wangSets = AddAll(_wangSets, tileset.WangSets, Add);
             _tilesets.Id(tileset.Texture)
@@ -195,33 +240,33 @@ internal sealed record TilemapPayloadBuilder
                 .I32(tileset.OffsetX, tileset.OffsetY)
                 .Pair(tiles)
                 .Pair(wangSets)
-                .Pair(properties)
+                .Properties(properties)
                 .U32(0, 0);
         }
 
         private void Add(MapTile tile)
         {
-            (int First, int Count) properties = AddAll(_properties, tile.Properties, Add);
+            Table properties = Properties(tile.Properties);
             (int First, int Count) frames = AddAll(_frames, tile.Frames, frame => _frames.U32(frame.Tile, frame.DurationMs));
             (int First, int Count) shapes = AddAll(_objects, tile.Shapes, Add);
-            _tileInfos.U32(tile.Tile).Pair(Text(tile.Class)).Pair(properties).Pair(frames).Pair(shapes).U32(0);
+            _tileInfos.U32(tile.Tile).Pair(Text(tile.Class)).Properties(properties).Pair(frames).Pair(shapes).U32(0);
         }
 
         private void Add(MapWangSet set)
         {
-            (int First, int Count) properties = AddAll(_properties, set.Properties, Add);
+            Table properties = Properties(set.Properties);
             (int First, int Count) tiles = AddAll(_wangTiles, set.Tiles, tile =>
             {
                 Require(tile.Colors.Length == 8, "A Wang tile has 8 colours.");
                 _wangTiles.U32(tile.Tile).U8(tile.Colors);
             });
-            _wangSets.Pair(Text(set.Name)).U8(set.Type, set.ColorCount, 0, 0).Pair(tiles).Pair(properties).U32(0);
+            _wangSets.Pair(Text(set.Name)).U8(set.Type, set.ColorCount, 0, 0).Pair(tiles).Properties(properties).U32(0);
         }
 
         private void Add(MapLayer layer)
         {
             Require((layer.Kind == 2 ? layer.Chunks.Count : layer.Objects.Count) == 0, "A layer has chunks, or objects when its kind is 2.");
-            (int First, int Count) properties = AddAll(_properties, layer.Properties, Add);
+            Table properties = Properties(layer.Properties);
             (int First, int Count) content = layer.Kind == 2 ? AddAll(_objects, layer.Objects, Add) : AddAll(_chunks, layer.Chunks, Add);
             _layers.Pair(Text(layer.Name))
                 .Pair(Text(layer.Class))
@@ -232,7 +277,7 @@ internal sealed record TilemapPayloadBuilder
                 .I32(layer.Bounds.X, layer.Bounds.Y)
                 .U32(layer.Bounds.Width, layer.Bounds.Height)
                 .Pair(content)
-                .Pair(properties);
+                .Properties(properties);
         }
 
         private void Add(MapChunk chunk)
@@ -249,7 +294,7 @@ internal sealed record TilemapPayloadBuilder
 
         private void Add(MapLevel level)
         {
-            (int First, int Count) properties = AddAll(_properties, level.Properties, Add);
+            Table properties = Properties(level.Properties);
             _levels.Id(level.Id)
                 .Pair(Text(level.Name))
                 .Pair(Text(level.Iid))
@@ -257,12 +302,12 @@ internal sealed record TilemapPayloadBuilder
                 .U32(level.Width, level.Height)
                 .I32(level.Depth)
                 .U32(level.BackgroundColor)
-                .Pair(properties);
+                .Properties(properties);
         }
 
         private void Add(MapObject item)
         {
-            (int First, int Count) properties = AddAll(_properties, item.Properties, Add);
+            Table properties = Properties(item.Properties);
             (int First, int Count) points = AddAll(_points, item.Points, point => _points.F32(point.X, point.Y));
             _objects.U32(item.Id)
                 .Pair(Text(item.Name))
@@ -271,26 +316,26 @@ internal sealed record TilemapPayloadBuilder
                 .F32(item.Position.X, item.Position.Y, item.Size.X, item.Size.Y, item.Rotation)
                 .U32(item.Cell)
                 .Pair(points)
-                .Pair(properties);
+                .Properties(properties);
         }
 
-        private void Add(MapProperty property)
+        private void Add(Table table, MapProperty property)
         {
-            _properties.Pair(Text(property.Name)).U8(property.Type, 0, 0, 0, 0, 0, 0, 0);
+            table.Pair(Text(property.Name)).U8(property.Type, 0, 0, 0, 0, 0, 0, 0);
             _ = (property.Type, property.Value) switch
             {
-                (0, bool value) => _properties.U8(value ? (byte)1 : (byte)0),
-                (1, int value) => _properties.I32(value),
-                (2, double value) => _properties.F64(value),
-                (3, string value) => _properties.Pair(Text(value)),
-                (4 or 6 or 8, uint value) => _properties.U32(value),
-                (5, string value) => _properties.Id(value),
-                (7, (int x, int y)) => _properties.I32(x, y),
+                (0, bool value) => table.U8(value ? (byte)1 : (byte)0),
+                (1, int value) => table.I32(value),
+                (2, double value) => table.F64(value),
+                (3, string value) => table.Pair(Text(value)),
+                (4 or 6 or 8, uint value) => table.U32(value),
+                (5, string value) => table.Id(value),
+                (7, (int x, int y)) => table.I32(x, y),
                 _ => throw new ArgumentException($"A property of type {property.Type} can't hold {property.Value}.", nameof(property)),
             };
-            while (_properties.Bytes.Count % 32 != 0)
+            while (table.Bytes.Count % 32 != 0)
             {
-                _properties.U8(0);
+                table.U8(0);
             }
         }
 
