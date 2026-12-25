@@ -14,14 +14,29 @@ namespace BrutalEngine.Rendering2D.Materials.Internal;
 /// <remarks>
 /// The payload is little-endian, whatever the machine is. A header from <see cref="Read"/> fits its payload: the tables and
 /// the string table are inside it, with room between them for the shortest code of every entry point. What they hold isn't
-/// checked here, except for the compiler tag. So a gap between the last code and the string table isn't seen either, though
-/// none is allowed: only the entry points' table tells where the code ends. The source's hash isn't checked at all: there is
-/// no source to compare it with. Immutable; any thread may use it.
+/// checked here, except for the compiler tag: <see cref="ShaderPayload"/> does that. So a gap between the last code and the
+/// string table isn't seen either, though none is allowed: only the entry points' table tells where the code ends. The
+/// source's hash isn't checked at all: there is no source to compare it with. Immutable; any thread may use it.
 /// </remarks>
 internal readonly record struct ShaderHeader
 {
     /// <summary>The size of the header in bytes, and so the offset of the entry points' table.</summary>
     internal const int Size = 48;
+
+    /// <summary>The size of an entry point's record in bytes.</summary>
+    internal const int EntryPointSize = 24;
+
+    /// <summary>The size of a binding's record in bytes.</summary>
+    internal const int BindingSize = 16;
+
+    /// <summary>The size of a vertex input's record in bytes.</summary>
+    internal const int VertexInputSize = 12;
+
+    /// <summary>The length of the shortest SPIR-V in bytes: its own header of five words.</summary>
+    internal const int MinCodeLength = 20;
+
+    /// <summary>What the message of every error starts with.</summary>
+    internal const string MessagePrefix = "shader payload: ";
 
     // The offsets of the fields; Version is at 0 and the source's hash at 24.
     private const int FlagsOffset = 2;
@@ -36,12 +51,6 @@ internal readonly record struct ShaderHeader
     private const int CompilerTagOffsetOffset = 40;
     private const int CompilerTagLengthOffset = 44;
     private const int ReservedOffset = 46;
-
-    // The sizes of the tables' records, and the shortest SPIR-V: its own header of five words.
-    private const int EntryPointSize = 24;
-    private const int BindingSize = 16;
-    private const int VertexInputSize = 12;
-    private const int MinCodeLength = 20;
 
     private const int SupportedVersion = 1;
     private const int MaxEntryPoints = 16;
@@ -73,6 +82,15 @@ internal readonly record struct ShaderHeader
 
     /// <summary>The size of the string table in bytes. It ends the payload.</summary>
     public int StringTableLength { get; init; }
+
+    /// <summary>The offset of the bindings' table in the payload.</summary>
+    internal int BindingOffset => Size + (EntryPointSize * EntryPointCount);
+
+    /// <summary>The offset of the vertex inputs' table in the payload.</summary>
+    internal int VertexInputOffset => BindingOffset + (BindingSize * BindingCount);
+
+    /// <summary>The offset of the first entry point's code in the payload, which is the end of the three tables.</summary>
+    internal int CodeOffset => VertexInputOffset + (VertexInputSize * VertexInputCount);
 
     /// <summary>Checks the header of a whole payload, its length and its compiler tag, and reads it.</summary>
     /// <param name="payload">The whole payload.</param>
@@ -221,12 +239,14 @@ internal readonly record struct ShaderHeader
         };
     }
 
-    private static ushort ReadU16(ReadOnlySpan<byte> payload, int offset) =>
+    /// <summary>Reads a 16-bit field.</summary>
+    internal static ushort ReadU16(ReadOnlySpan<byte> payload, int offset) =>
         BinaryPrimitives.ReadUInt16LittleEndian(payload[offset..]);
 
-    private static uint ReadU32(ReadOnlySpan<byte> payload, int offset) =>
+    /// <summary>Reads a 32-bit field.</summary>
+    internal static uint ReadU32(ReadOnlySpan<byte> payload, int offset) =>
         BinaryPrimitives.ReadUInt32LittleEndian(payload[offset..]);
 
     private static EngineError Fail(ErrorKind kind, FormattableString detail) =>
-        new(kind, string.Concat("shader payload: ", detail.ToString(CultureInfo.InvariantCulture)));
+        new(kind, string.Concat(MessagePrefix, detail.ToString(CultureInfo.InvariantCulture)));
 }
