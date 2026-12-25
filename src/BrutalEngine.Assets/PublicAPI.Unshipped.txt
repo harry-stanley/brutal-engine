@@ -8,6 +8,7 @@ BrutalEngine.Assets.AssetContentSource.OpenRead() -> BrutalEngine.Core.Result<Sy
 BrutalEngine.Assets.AssetDatabase
 BrutalEngine.Assets.AssetDatabase.AddReference<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> void
 BrutalEngine.Assets.AssetDatabase.Contains(BrutalEngine.Assets.AssetId id) -> bool
+BrutalEngine.Assets.AssetDatabase.CreateGroup(string! name) -> BrutalEngine.Assets.AssetGroup!
 BrutalEngine.Assets.AssetDatabase.Dispose() -> void
 BrutalEngine.Assets.AssetDatabase.Get<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> T!
 BrutalEngine.Assets.AssetDatabase.GetError<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> BrutalEngine.Core.EngineError
@@ -38,6 +39,14 @@ BrutalEngine.Assets.AssetDatabaseOptions.MaxInFlightBytes.get -> long
 BrutalEngine.Assets.AssetDatabaseOptions.MaxInFlightBytes.init -> void
 BrutalEngine.Assets.AssetDatabaseOptions.WorkerCount.get -> int
 BrutalEngine.Assets.AssetDatabaseOptions.WorkerCount.init -> void
+BrutalEngine.Assets.AssetGroup
+BrutalEngine.Assets.AssetGroup.Count.get -> int
+BrutalEngine.Assets.AssetGroup.Dispose() -> void
+BrutalEngine.Assets.AssetGroup.FailedCount.get -> int
+BrutalEngine.Assets.AssetGroup.IsComplete.get -> bool
+BrutalEngine.Assets.AssetGroup.Load<T>(BrutalEngine.Assets.AssetId id, BrutalEngine.Assets.AssetPriority priority = BrutalEngine.Assets.AssetPriority.Normal) -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetHandle<T!>>
+BrutalEngine.Assets.AssetGroup.LoadedCount.get -> int
+BrutalEngine.Assets.AssetGroup.Name.get -> string!
 BrutalEngine.Assets.AssetHandle<T>
 BrutalEngine.Assets.AssetHandle<T>.AssetHandle() -> void
 BrutalEngine.Assets.AssetHandle<T>.Equals(BrutalEngine.Assets.AssetHandle<T!> other) -> bool

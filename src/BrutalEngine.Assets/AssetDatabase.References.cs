@@ -65,6 +65,9 @@ public sealed partial class AssetDatabase
     /// and the asset isn't unloaded. An asset whose load hasn't started by that call isn't read any more, unless another one
     /// depends on it; until then, a free worker can still start it. One that waits for its dependencies is never read. When a
     /// worker has it, that call cancels the load.
+    /// <para/>
+    /// The handles that a group returns aren't released with this, because their references are the group's
+    /// (<see cref="AssetGroup"/>).
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
@@ -78,16 +81,7 @@ public sealed partial class AssetDatabase
         where T : class
     {
         ThrowIfUnchangeable("AssetDatabase.Release");
-        AssetRecord record = Find(handle);
-        if (record.References == record.HeldReferences)
-        {
-            // Without this check, a dependency could be unloaded while a loaded asset uses it.
-            string left = record.References == 0 ? "no references left" : "only the references of assets that depend on it left";
-            throw new InvalidOperationException(
-                $"Asset {record.Id} has {left}, so none can be released: Release was called more often than its references were taken.");
-        }
-
-        GiveReference(record);
+        GiveCallersReference(Find(handle));
     }
 
     /// <summary>
@@ -273,6 +267,20 @@ public sealed partial class AssetDatabase
         }
 
         CountReference(record);
+    }
+
+    // Gives back a reference that a game or a group took, when there can be one.
+    private void GiveCallersReference(AssetRecord record)
+    {
+        if (record.References == record.HeldReferences)
+        {
+            // Without this check, a dependency could be unloaded while a loaded asset uses it.
+            string left = record.References == 0 ? "no references left" : "only the references of assets that depend on it left";
+            throw new InvalidOperationException(
+                $"Asset {record.Id} has {left}, so none can be released: Release was called more often than its references were taken.");
+        }
+
+        GiveReference(record);
     }
 
     // Gives a reference back. An asset without references waits for its unload.

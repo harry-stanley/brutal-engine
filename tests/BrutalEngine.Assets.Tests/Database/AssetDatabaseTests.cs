@@ -670,6 +670,9 @@ public sealed class AssetDatabaseTests : IDisposable
                 AssetStatistics statistics = database.Statistics;
                 Assert.Equal((2, 0, 1), (statistics.Live, statistics.Loading, statistics.Failed));
                 break;
+            case "BrutalEngine.Assets.AssetGroup CreateGroup(System.String)":
+                Assert.Equal("level", database.CreateGroup(valid ? "level" : null!).Name);
+                break;
             case "Void Dispose()":
                 database.Dispose();
                 break;

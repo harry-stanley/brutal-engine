@@ -268,11 +268,14 @@ public sealed partial class AssetDatabase : IDisposable
         ThrowIfLoaderRuns(apiName);
     }
 
-    // A loader could otherwise unload what is being loaded, load it again without end, or revive what is being released.
-    private void ThrowIfLoaderRuns(string apiName)
+    /// <summary>The check of every member that changes the database, those of its groups included.</summary>
+    /// <param name="apiName">The member.</param>
+    /// <exception cref="InvalidOperationException">The database is calling a loader.</exception>
+    internal void ThrowIfLoaderRuns(string apiName)
     {
         if (_loaderRuns)
         {
+            // It could otherwise unload what is being loaded, load it again without end, or revive what is being released.
             throw new InvalidOperationException(
                 $"{apiName} was called by a loader, but a loader can't change the asset database that is calling it.");
         }
