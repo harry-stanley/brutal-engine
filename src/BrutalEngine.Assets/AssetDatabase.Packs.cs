@@ -74,8 +74,8 @@ public sealed partial class AssetDatabase
     /// <exception cref="ArgumentNullException"><paramref name="pack"/> is <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">
     /// <paramref name="pack"/> isn't mounted in this database; or an asset of it has a handle, whatever its state, also when
-    /// only an asset of another pack depends on it, and the message names one; or a load of one was cancelled and a worker
-    /// still has it; or a loader called this, while the database is calling it. Nothing changes then. An asset without
+    /// only an asset of another pack depends on it, and the message names one; or a load of one was cancelled and its result
+    /// wasn't taken yet; or a loader called this, while the database is calling it. Nothing changes then. An asset without
     /// references has its handle until <see cref="ProcessCompletions"/> has unloaded it, and a cancelled load ends in that call
     /// too, once the worker is done. When only such ones are left, the message says to call it.
     /// </exception>
