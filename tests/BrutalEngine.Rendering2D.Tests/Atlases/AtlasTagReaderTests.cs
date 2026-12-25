@@ -75,6 +75,28 @@ public sealed class AtlasTagReaderTests
         }
     }
 
+    // The rows above have as many tags as regions.
+    [Theory]
+    [InlineData(3, 1, 2, null)]
+    [InlineData(1, 3, 1, "tags[0].to 1, expected below 1, the RegionCount")]
+    public void To_IsBelowTheNumberOfRegions(int regions, int tags, int to, string? message)
+    {
+        Result<AtlasTags> read = Read(new AtlasPayloadBuilder
+        {
+            Regions = [.. Enumerable.Repeat(new PackedRegion("r"), regions)],
+            Tags = [.. Enumerable.Repeat(new PackedTag("t", 0, (ushort)to), tags)],
+        }.Build());
+
+        if (message is null)
+        {
+            Assert.Equal(to, Assert.Single(read.Value.Tags).ToRegion);
+        }
+        else
+        {
+            AssertFails(message, read);
+        }
+    }
+
     [Fact]
     public void TwoBrokenTags_NameTheFirst()
     {
