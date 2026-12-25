@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using BrutalEngine.Core;
 using BrutalEngine.Input.Recording;
 using Xunit;
@@ -119,6 +120,24 @@ public sealed partial class RecordingReadTests
         static byte[] WithContexts(string[] names) =>
             new RecordingWriter(1024, new() { MapHash = new byte[32], Contexts = names, Bindings = new("m", []), TextCapacityBytes = 8192 })
                 .ToRecording().ToBytes();
+    }
+
+    // Each key once, also with others between, and the last of them again.
+    [Theory]
+    [InlineData(new[] { 26, 400, 26 }, "held scancode at offset 158: 26, expected each key once")]
+    [InlineData(new[] { 26, 400, 4, 400 }, "held scancode at offset 166: 400, expected each key once")]
+    [InlineData(new[] { 26, 400, 4 }, null)]
+    public void HeldKeys_AreThereOnce(int[] scancodes, string? message)
+    {
+        byte[] keys = [.. scancodes.SelectMany(scancode => (byte[])[(byte)scancode, (byte)(scancode >> 8), 0, 0, 0, 0, 0, 0])];
+        byte[] content = [.. _recording[..140], (byte)scancodes.Length, 0, .. keys, 0, 0, 0];
+        content = [.. content, .. new byte[(8 - (content.Length % 8)) % 8]];
+        content[12] = (byte)(content.Length - 64);
+
+        Result<InputRecording> result = InputRecording.Read(Hashed(content));
+
+        Assert.Equal(message is null, result.IsSuccess);
+        Assert.Equal(message is null ? null : "InvalidData: input recording: " + message, result.IsSuccess ? null : result.Error.ToString());
     }
 
     [Theory]
