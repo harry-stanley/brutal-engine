@@ -1,37 +1,45 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using BrutalEngine.Core;
+using BrutalEngine.Core.Memory;
 
 namespace BrutalEngine.Tilemaps;
 
 /// <summary>
-/// A tile map that code makes: the size of its cells and its tilesets (docs/design/tilemaps.md section 3). The cells
-/// themselves come with the layers.
+/// A tile map that code makes: the size of its cells, its tilesets, and the layers that hold the cells
+/// (docs/design/tilemaps.md section 3).
 /// </summary>
 /// <remarks>
 /// <para>
-/// A map belongs to the thread that made it. Every member throws <see cref="WrongThreadException"/> on any other thread,
-/// <see cref="Dispose"/> included, and checks that first. After <see cref="Dispose"/> every other member throws
-/// <see cref="ObjectDisposedException"/>, whatever its arguments are.
+/// A map belongs to the thread that made it, and so do its layers. Every member throws <see cref="WrongThreadException"/>
+/// on any other thread, <see cref="Dispose"/> included, and checks that first. After <see cref="Dispose"/> every other
+/// member throws <see cref="ObjectDisposedException"/>, whatever its arguments are.
 /// </para>
 /// <para>
-/// A map owns neither its tilesets nor their textures: other maps can use the same ones, and they stay as they are when the
-/// map is disposed. Only the constructor allocates, and a member that throws.
+/// A map owns its layers, and the memory of their cells until <see cref="Dispose"/>. It owns neither its tilesets nor their
+/// textures: other maps can use the same ones, and they stay as they are when the map is disposed. Only the constructor and
+/// <see cref="AddLayer"/> allocate managed memory, and a member that throws.
 /// </para>
 /// </remarks>
 public sealed class Tilemap : IDisposable
 {
     private const int MaxTileSize = 4_096;
     private const int MaxTilesets = 256;
+    private const int MaxLayers = 4_096;
 
     private readonly ThreadAffinity _owner;
     private readonly TilemapStorage _storage;
+    private readonly INativeAllocator _allocator;
     private readonly Tileset[] _tilesets;
+
+    // From the back to the front. A layer's place is its index.
+    private readonly List<TileLayer> _layers = [];
     private readonly int _tileWidth;
     private readonly int _tileHeight;
     private bool _disposed;
 
-    /// <summary>Makes a map that belongs to the calling thread.</summary>
+    /// <summary>Makes a map without layers that belongs to the calling thread.</summary>
     /// <param name="options">What to make it from. The limits are documented with the members.</param>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
@@ -64,6 +72,7 @@ public sealed class Tilemap : IDisposable
 
         _owner = ThreadAffinity.CurrentThread();
         _storage = options.Storage;
+        _allocator = options.Storage.Allocator ?? new HeapAllocator();
         _tilesets = tilesets;
         _tileWidth = options.TileWidth;
         _tileHeight = options.TileHeight;
@@ -109,7 +118,7 @@ public sealed class Tilemap : IDisposable
     }
 
     /// <summary>Gets how many cells a chunk has on each side.</summary>
-    /// <value>8, 16, 32 or 64. The chunks, square blocks of cells, come with the layers.</value>
+    /// <value>8, 16, 32 or 64. Chunks are the square blocks in which the layers keep their cells.</value>
     /// <exception cref="WrongThreadException">The calling thread isn't the one that made the map.</exception>
     /// <exception cref="ObjectDisposedException">The map is disposed.</exception>
     public int ChunkSize
@@ -159,7 +168,7 @@ public sealed class Tilemap : IDisposable
     public Tileset GetTileset(int index)
     {
         ThrowIfUnusable("Tilemap.GetTileset");
-        CheckIndex(index);
+        CheckIndex(index, _tilesets.Length, nameof(TilesetCount));
         return _tilesets[index];
     }
 
@@ -185,7 +194,7 @@ public sealed class Tilemap : IDisposable
     public void ReplaceTileset(int index, Tileset tileset)
     {
         ThrowIfUnusable("Tilemap.ReplaceTileset");
-        CheckIndex(index);
+        CheckIndex(index, _tilesets.Length, nameof(TilesetCount));
         ArgumentNullException.ThrowIfNull(tileset);
         Tileset old = _tilesets[index];
         CheckSame(nameof(tileset.TileCount), tileset.TileCount, old.TileCount, index, tileset);
@@ -194,15 +203,116 @@ public sealed class Tilemap : IDisposable
         _tilesets[index] = tileset;
     }
 
+    /// <summary>Gets how many layers the map has.</summary>
+    /// <value>0, for a new map, to 4,096.</value>
+    /// <exception cref="WrongThreadException">The calling thread isn't the one that made the map.</exception>
+    /// <exception cref="ObjectDisposedException">The map is disposed.</exception>
+    public int LayerCount
+    {
+        get
+        {
+            ThrowIfUnusable("Tilemap.LayerCount");
+            return _layers.Count;
+        }
+    }
+
+    /// <summary>Gets a layer.</summary>
+    /// <param name="index">The layer's index: 0 for the one at the back, and below <see cref="LayerCount"/>.</param>
+    /// <returns>The layer, the same object on every call.</returns>
+    /// <exception cref="WrongThreadException">The calling thread isn't the one that made the map.</exception>
+    /// <exception cref="ObjectDisposedException">The map is disposed.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is negative or not below <see cref="LayerCount"/>.</exception>
+    public TileLayer GetLayer(int index)
+    {
+        ThrowIfUnusable("Tilemap.GetLayer");
+        CheckIndex(index, _layers.Count, nameof(LayerCount));
+        return _layers[index];
+    }
+
     /// <summary>
-    /// Ends the map; calling it again does nothing. The tilesets and their textures stay as they are. There is nothing to
-    /// free yet: a map gets memory of its own with the layers.
+    /// Finds a layer by its name and its kind. The kind is asked for because a map can use one name for layers of different
+    /// kinds.
+    /// </summary>
+    /// <param name="name">The layer's name, compared character by character: upper and lower case differ.</param>
+    /// <param name="kind">What the layer holds.</param>
+    /// <param name="layer">
+    /// The layer, the one with the lowest index if several match; <see langword="null"/> if none does.
+    /// </param>
+    /// <returns>Whether the map has such a layer.</returns>
+    /// <exception cref="WrongThreadException">The calling thread isn't the one that made the map.</exception>
+    /// <exception cref="ObjectDisposedException">The map is disposed.</exception>
+    /// <remarks>Goes through the layers from index 0 on. Keep the layer rather than looking for it in every frame.</remarks>
+    public bool TryFindLayer(ReadOnlySpan<char> name, TileLayerKind kind, [NotNullWhen(true)] out TileLayer? layer)
+    {
+        ThrowIfUnusable("Tilemap.TryFindLayer");
+        foreach (TileLayer candidate in _layers)
+        {
+            if (candidate.Matches(name, kind))
+            {
+                layer = candidate;
+                return true;
+            }
+        }
+
+        layer = null;
+        return false;
+    }
+
+    /// <summary>Adds a layer in front of the others. Its cells are empty.</summary>
+    /// <param name="options">What to make it from. The limits are documented with the members.</param>
+    /// <returns>The layer. Its index is the number of layers that the map had.</returns>
+    /// <exception cref="WrongThreadException">The calling thread isn't the one that made the map.</exception>
+    /// <exception cref="ObjectDisposedException">The map is disposed.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">The layer's name is <see langword="null"/>, empty or too long.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// The kind, the bounds or a member of the style is outside what its documentation allows.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The map has 4,096 layers. The options are checked before that.</exception>
+    /// <remarks>
+    /// When this throws, the map has the layers it had. Several layers can have the same name. Allocates managed memory, but
+    /// asks <see cref="TilemapStorage.Allocator"/> for nothing: a layer needs that memory from its first filled cell on.
+    /// </remarks>
+    public TileLayer AddLayer(TileLayerOptions options)
+    {
+        ThrowIfUnusable("Tilemap.AddLayer");
+        ArgumentNullException.ThrowIfNull(options);
+        options.Validate();
+        if (_layers.Count == MaxLayers)
+        {
+            throw new InvalidOperationException(TilemapStorage.Message(
+                _storage,
+                $"layer '{TileLayerOptions.Shown(options.Name)}' can't be added to the {MaxLayers} layers that the map has, the most it can have"));
+        }
+
+        TileLayer layer = new(this, _layers.Count, options, _allocator, _storage.ChunkSize);
+        _layers.Add(layer);
+        return layer;
+    }
+
+    /// <summary>
+    /// Ends the map and its layers and frees the memory of their cells; calling it again does nothing. The tilesets, their
+    /// textures and <see cref="TilemapStorage.Allocator"/> stay as they are.
     /// </summary>
     /// <exception cref="WrongThreadException">The calling thread isn't the one that made the map.</exception>
     public void Dispose()
     {
         _owner.ThrowIfNotCurrentThread("Tilemap.Dispose");
         _disposed = true;
+        foreach (TileLayer layer in _layers)
+        {
+            layer.Cells.Dispose();
+        }
+    }
+
+    /// <summary>Lets a call through on the map's thread while the map isn't disposed. For the map's layers too.</summary>
+    /// <param name="apiName">The member that was called, for the message.</param>
+    /// <exception cref="WrongThreadException">The calling thread isn't the one that made the map.</exception>
+    /// <exception cref="ObjectDisposedException">The map is disposed.</exception>
+    internal void ThrowIfUnusable(string apiName)
+    {
+        _owner.ThrowIfNotCurrentThread(apiName);
+        ObjectDisposedException.ThrowIf(_disposed, this);
     }
 
     private static void CheckTileSize(TilemapOptions options, string member, int texels)
@@ -238,14 +348,14 @@ public sealed class Tilemap : IDisposable
         return tilesets;
     }
 
-    private void CheckIndex(int index)
+    private void CheckIndex(int index, int count, string countMember)
     {
         // The cast sends a negative index above the count.
-        if ((uint)index >= (uint)_tilesets.Length)
+        if ((uint)index >= (uint)count)
         {
             throw new ArgumentOutOfRangeException(
                 nameof(index),
-                TilemapStorage.Message(_storage, $"index is {index}, expected at least 0 and below TilesetCount, which is {_tilesets.Length}"));
+                TilemapStorage.Message(_storage, $"index is {index}, expected at least 0 and below {countMember}, which is {count}"));
         }
     }
 
@@ -259,11 +369,5 @@ public sealed class Tilemap : IDisposable
                     $"tileset '{TileLayerOptions.Shown(tileset.Name)}' has the {member} {given}, but tileset {index}, '{TileLayerOptions.Shown(_tilesets[index].Name)}', has {expected}; both have to be equal to replace it"),
                 nameof(tileset));
         }
-    }
-
-    private void ThrowIfUnusable(string apiName)
-    {
-        _owner.ThrowIfNotCurrentThread(apiName);
-        ObjectDisposedException.ThrowIf(_disposed, this);
     }
 }

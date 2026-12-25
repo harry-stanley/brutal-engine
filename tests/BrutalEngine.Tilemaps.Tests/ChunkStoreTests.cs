@@ -175,13 +175,14 @@ public sealed class ChunkStoreTests : IDisposable
             using ChunkStore store = Make(16);
             Fill(store, 16, chunks);
             (int, long) memory = (_allocator.LiveAllocationCount, _allocator.LiveBytes);
+            TileRect extent = store.Extent;
             TileCoord cell = new(-1, 5);
 
             _memory.FailAt(failing, failure);
             Assert.Same(failure, Record.Exception(() => store.Set(cell, 99)));
 
             Assert.Equal(memory, (_allocator.LiveAllocationCount, _allocator.LiveBytes));
-            Assert.Equal(chunks, store.Count);
+            Assert.Equal((chunks, extent), (store.Count, store.Extent));
             Assert.Equal(0u, store.Get(cell));
             AssertFilled(store, 16, chunks);
 
@@ -272,10 +273,12 @@ public sealed class ChunkStoreTests : IDisposable
         {
             store.Dispose();
             _allocator.ThrowIfLeaks();
-            Assert.Equal((0, 0u), (store.Count, store.Get(new TileCoord(0, 0))));
+            Assert.Equal((0, 0u, default(TileRect)), (store.Count, store.Get(new TileCoord(0, 0)), store.Extent));
         }
 
-        // As a new store.
+        // As a new store, which doesn't remember where the old chunks were.
+        store.Set(new TileCoord(800, 800), 1);
+        Assert.Equal(new TileRect(800, 800, 8, 8), store.Extent);
         Fill(store, 8, 17);
         AssertFilled(store, 8, 17);
         store.Dispose();

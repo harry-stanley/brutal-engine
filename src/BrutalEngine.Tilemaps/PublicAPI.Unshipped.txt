@@ -40,6 +40,18 @@ BrutalEngine.Tilemaps.TileFrame.Tile.get -> int
 BrutalEngine.Tilemaps.TileFrame.Tile.init -> void
 BrutalEngine.Tilemaps.TileFrame.TileFrame() -> void
 BrutalEngine.Tilemaps.TileFrame.TileFrame(int Tile, int DurationMs) -> void
+BrutalEngine.Tilemaps.TileLayer
+BrutalEngine.Tilemaps.TileLayer.Bounds.get -> BrutalEngine.Tilemaps.TileRect
+BrutalEngine.Tilemaps.TileLayer.Contains(BrutalEngine.Tilemaps.TileCoord cell) -> bool
+BrutalEngine.Tilemaps.TileLayer.GetTile(BrutalEngine.Tilemaps.TileCoord cell) -> BrutalEngine.Tilemaps.TileCell
+BrutalEngine.Tilemaps.TileLayer.GetValue(BrutalEngine.Tilemaps.TileCoord cell) -> int
+BrutalEngine.Tilemaps.TileLayer.Index.get -> int
+BrutalEngine.Tilemaps.TileLayer.IsBounded.get -> bool
+BrutalEngine.Tilemaps.TileLayer.Kind.get -> BrutalEngine.Tilemaps.TileLayerKind
+BrutalEngine.Tilemaps.TileLayer.Map.get -> BrutalEngine.Tilemaps.Tilemap!
+BrutalEngine.Tilemaps.TileLayer.Name.get -> string!
+BrutalEngine.Tilemaps.TileLayer.Style.get -> BrutalEngine.Tilemaps.TileLayerStyle
+BrutalEngine.Tilemaps.TileLayer.Style.set -> void
 BrutalEngine.Tilemaps.TileLayerKind
 BrutalEngine.Tilemaps.TileLayerKind.IntGrid = 1 -> BrutalEngine.Tilemaps.TileLayerKind
 BrutalEngine.Tilemaps.TileLayerKind.Objects = 2 -> BrutalEngine.Tilemaps.TileLayerKind
@@ -146,9 +158,12 @@ BrutalEngine.Tilemaps.TileTransform.FlipX = 1 -> BrutalEngine.Tilemaps.TileTrans
 BrutalEngine.Tilemaps.TileTransform.FlipY = 2 -> BrutalEngine.Tilemaps.TileTransform
 BrutalEngine.Tilemaps.TileTransform.None = 0 -> BrutalEngine.Tilemaps.TileTransform
 BrutalEngine.Tilemaps.Tilemap
+BrutalEngine.Tilemaps.Tilemap.AddLayer(BrutalEngine.Tilemaps.TileLayerOptions! options) -> BrutalEngine.Tilemaps.TileLayer!
 BrutalEngine.Tilemaps.Tilemap.ChunkSize.get -> int
 BrutalEngine.Tilemaps.Tilemap.Dispose() -> void
+BrutalEngine.Tilemaps.Tilemap.GetLayer(int index) -> BrutalEngine.Tilemaps.TileLayer!
 BrutalEngine.Tilemaps.Tilemap.GetTileset(int index) -> BrutalEngine.Tilemaps.Tileset!
+BrutalEngine.Tilemaps.Tilemap.LayerCount.get -> int
 BrutalEngine.Tilemaps.Tilemap.Name.get -> string!
 BrutalEngine.Tilemaps.Tilemap.PixelsPerUnit.get -> float
 BrutalEngine.Tilemaps.Tilemap.ReplaceTileset(int index, BrutalEngine.Tilemaps.Tileset! tileset) -> void
@@ -156,6 +171,7 @@ BrutalEngine.Tilemaps.Tilemap.TileHeight.get -> int
 BrutalEngine.Tilemaps.Tilemap.TileWidth.get -> int
 BrutalEngine.Tilemaps.Tilemap.Tilemap(BrutalEngine.Tilemaps.TilemapOptions! options) -> void
 BrutalEngine.Tilemaps.Tilemap.TilesetCount.get -> int
+BrutalEngine.Tilemaps.Tilemap.TryFindLayer(System.ReadOnlySpan<char> name, BrutalEngine.Tilemaps.TileLayerKind kind, out BrutalEngine.Tilemaps.TileLayer? layer) -> bool
 BrutalEngine.Tilemaps.TilemapOptions
 BrutalEngine.Tilemaps.TilemapOptions.<Clone>$() -> BrutalEngine.Tilemaps.TilemapOptions!
 BrutalEngine.Tilemaps.TilemapOptions.Equals(BrutalEngine.Tilemaps.TilemapOptions? other) -> bool
@@ -170,6 +186,8 @@ BrutalEngine.Tilemaps.TilemapOptions.Tilesets.get -> System.Collections.Generic.
 BrutalEngine.Tilemaps.TilemapOptions.Tilesets.init -> void
 BrutalEngine.Tilemaps.TilemapStorage
 BrutalEngine.Tilemaps.TilemapStorage.<Clone>$() -> BrutalEngine.Tilemaps.TilemapStorage!
+BrutalEngine.Tilemaps.TilemapStorage.Allocator.get -> BrutalEngine.Core.Memory.INativeAllocator?
+BrutalEngine.Tilemaps.TilemapStorage.Allocator.init -> void
 BrutalEngine.Tilemaps.TilemapStorage.ChunkSize.get -> int
 BrutalEngine.Tilemaps.TilemapStorage.ChunkSize.init -> void
 BrutalEngine.Tilemaps.TilemapStorage.Equals(BrutalEngine.Tilemaps.TilemapStorage? other) -> bool

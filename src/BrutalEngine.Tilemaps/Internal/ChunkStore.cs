@@ -46,6 +46,10 @@ internal sealed unsafe class ChunkStore : IDisposable
     private uint* _table;
     private int _room;
 
+    // The lowest and the highest column and row of the stored chunks. Only valid while there is one.
+    private TileCoord _first;
+    private TileCoord _last;
+
     /// <summary>Makes an empty store. Takes no memory from the allocator yet.</summary>
     /// <param name="allocator">Where the memory comes from. Not owned: it has to work until the store is disposed.</param>
     /// <param name="chunkSize">How many cells a chunk has on each side: 8, 16, 32 or 64.</param>
@@ -61,6 +65,15 @@ internal sealed unsafe class ChunkStore : IDisposable
     /// <summary>Gets how many chunks are stored.</summary>
     /// <value>0 to <see cref="MaxChunks"/>.</value>
     internal int Count { get; private set; }
+
+    /// <summary>Gets the smallest rectangle around the stored chunks.</summary>
+    /// <value>
+    /// In cells, for chunks of cells in <see cref="CellRange"/>; <c>default</c> without a chunk. It never reaches out of the
+    /// range, because both ends of that are borders of chunks of every size.
+    /// </value>
+    internal TileRect Extent => Count == 0
+        ? default
+        : new(_first.X << _shift, _first.Y << _shift, (_last.X - _first.X + 1) << _shift, (_last.Y - _first.Y + 1) << _shift);
 
     private int CellsPerChunk => 1 << (2 * _shift);
 
@@ -181,7 +194,10 @@ internal sealed unsafe class ChunkStore : IDisposable
 
         // Sound: there is room for one more, and the new block has CellsPerChunk cells.
         new Span<uint>(cells, CellsPerChunk).Clear();
-        _chunks[Count] = new Chunk { Coord = ToChunk(cell), Cells = cells };
+        TileCoord chunk = ToChunk(cell);
+        _first = Count == 0 ? chunk : new(Math.Min(_first.X, chunk.X), Math.Min(_first.Y, chunk.Y));
+        _last = Count == 0 ? chunk : new(Math.Max(_last.X, chunk.X), Math.Max(_last.Y, chunk.Y));
+        _chunks[Count] = new Chunk { Coord = chunk, Cells = cells };
         Link(Count);
         return Count++;
     }

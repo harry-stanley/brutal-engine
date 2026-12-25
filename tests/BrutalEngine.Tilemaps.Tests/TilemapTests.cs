@@ -11,7 +11,7 @@ namespace BrutalEngine.Tilemaps.Tests;
 
 /// <summary>
 /// A tile map: what it keeps of its options, its tilesets, its end and its thread (docs/design/tilemaps.md section 3).
-/// <c>TilemapOptionsTests</c> has the options that it refuses.
+/// <c>TilemapOptionsTests</c> has the options that it refuses, <c>TileLayerTests</c> its layers.
 /// </summary>
 public sealed class TilemapTests
 {
@@ -23,7 +23,8 @@ public sealed class TilemapTests
     public static TheoryData<string> Members =>
     [
         "Name", "TileWidth", "TileHeight", "ChunkSize", "PixelsPerUnit", "TilesetCount", "GetTileset", "GetTileset(-1)",
-        "ReplaceTileset", "ReplaceTileset(-1)", "ReplaceTileset(null)", "ReplaceTileset(other)", "Dispose",
+        "ReplaceTileset", "ReplaceTileset(-1)", "ReplaceTileset(null)", "ReplaceTileset(other)", "LayerCount", "GetLayer",
+        "TryFindLayer", "AddLayer", "AddLayer(null)", "AddLayer(no name)", "Dispose",
     ];
 
     [Theory]
@@ -261,6 +262,12 @@ public sealed class TilemapTests
             "ReplaceTileset(-1)" => () => map.ReplaceTileset(-1, Tileset.Create(_sheet)),
             "ReplaceTileset(null)" => () => map.ReplaceTileset(0, null!),
             "ReplaceTileset(other)" => () => map.ReplaceTileset(0, Tileset.Create(_sheet with { TileCount = 1 })),
+            "LayerCount" => () => _ = map.LayerCount,
+            "GetLayer" => () => _ = map.GetLayer(0), // there is none, so this index is wrong
+            "TryFindLayer" => () => _ = map.TryFindLayer("ground", TileLayerKind.Tiles, out _),
+            "AddLayer" => () => _ = map.AddLayer(new TileLayerOptions { Name = "ground" }),
+            "AddLayer(null)" => () => _ = map.AddLayer(null!),
+            "AddLayer(no name)" => () => _ = map.AddLayer(new TileLayerOptions { Name = "" }),
             "Dispose" => map.Dispose,
             _ => throw new ArgumentOutOfRangeException(nameof(member), member, null),
         };
