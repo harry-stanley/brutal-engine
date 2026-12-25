@@ -39,6 +39,10 @@ public sealed class Shader2DTests
     }
 
     [Fact]
+    public void NullName_Throws() =>
+        Assert.Throws<ArgumentNullException>("name", () => new Shader2D(null!, EntryPoints(), [], 0, ShaderStages.None));
+
+    [Fact]
     public void NoBindings_AreEmpty()
     {
         Shader2D shader = new(Name, EntryPoints(), [], 0, ShaderStages.None);

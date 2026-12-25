@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
@@ -261,19 +262,38 @@ public sealed class MaterialSet2DTests
     }
 
     [Fact]
+    public void Registration_EndsWithTheSet()
+    {
+        using RendererRig rig = new();
+        int owners = OwnerCount(rig.Renderer.Device);
+
+        MaterialSet2D set = MaterialSet2D.Create(new MaterialSet2DOptions { Renderer = rig.Renderer }).Value;
+        Assert.Equal(owners + 1, OwnerCount(rig.Device));
+
+        set.Dispose();
+        set.Dispose();
+        Assert.Equal(owners, OwnerCount(rig.Device));
+    }
+
+    [Fact]
     public void DeviceDisposedFirst_StillDisposesTheSet()
     {
         using RendererRig rig = new();
         (GraphicsDevice device, Renderer2D renderer) = NewDevice(rig);
         MaterialSet2D set = MaterialSet2D.Create(new MaterialSet2DOptions { Renderer = renderer }).Value;
+        Shader2D first = set.CreateShader(new ShaderPayloadBuilder().Build(), "first").Value;
+        Shader2D second = set.CreateShader(new ShaderPayloadBuilder().Build(), "second").Value;
         device.Dispose();
         int lines = rig.Log.Count;
+
+        // The device has destroyed the shaders' objects itself.
+        first.Dispose();
 
         // The renderer's own exception, which is all there is: no warning about the set.
         ObjectDisposedException e = Assert.Throws<ObjectDisposedException>(renderer.Dispose);
 
         Assert.Equal(typeof(GraphicsDevice).FullName, e.ObjectName);
-        Assert.True(IsDisposed(() => set.Renderer) && IsDisposed(() => renderer.Device));
+        Assert.True(IsDisposed(() => set.Renderer) && IsDisposed(() => renderer.Device) && second.IsDisposed);
         Assert.Null(renderer.Materials);
         Assert.Equal(lines, rig.Log.Count);
     }
@@ -301,6 +321,10 @@ public sealed class MaterialSet2DTests
     [Theory]
     [InlineData("Renderer", false)]
     [InlineData("Renderer", true)]
+    [InlineData("Statistics", false)]
+    [InlineData("Statistics", true)]
+    [InlineData("CreateShader", false)]
+    [InlineData("CreateShader", true)]
     [InlineData("Dispose", false)]
     [InlineData("Dispose", true)]
     public void Disposed_Members(string member, bool byTheRenderer)
@@ -330,6 +354,8 @@ public sealed class MaterialSet2DTests
 
     [Theory]
     [InlineData("Renderer")]
+    [InlineData("Statistics")]
+    [InlineData("CreateShader")]
     [InlineData("Dispose")]
     public void WrongThread_Throws(string member)
     {
@@ -357,15 +383,27 @@ public sealed class MaterialSet2DTests
 
     private static void Call(MaterialSet2D set, string member)
     {
-        if (member == "Dispose")
+        switch (member)
         {
-            set.Dispose();
-        }
-        else
-        {
-            _ = set.Renderer;
+            case "Dispose":
+                set.Dispose();
+                break;
+            case "Statistics":
+                _ = set.Statistics;
+                break;
+            case "CreateShader":
+                // The name is checked last.
+                _ = set.CreateShader([], null!);
+                break;
+            default:
+                _ = set.Renderer;
+                break;
         }
     }
+
+    // Internal to the graphics module.
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_RegisteredOwnerCount")]
+    private static extern int OwnerCount(GraphicsDevice device);
 
     private static bool IsDisposed(Func<object?> read) => Record.Exception(read) is ObjectDisposedException;
 
