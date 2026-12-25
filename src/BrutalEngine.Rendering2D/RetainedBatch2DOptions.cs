@@ -16,10 +16,13 @@ public sealed record RetainedBatch2DOptions
     internal const int CapacityLimit = 65_536;
 
     /// <summary>The number of instances the batch has room for. It never grows.</summary>
-    /// <value>Required; from 1 to 65,536. Each one costs 48 bytes of unmanaged memory for as long as the batch lives.</value>
+    /// <value>
+    /// Required; from 1 to 65,536. Each one costs 48 bytes of unmanaged memory and 48 of GPU memory for as long as the
+    /// batch lives.
+    /// </value>
     public required int Capacity { get; init; }
 
-    /// <summary>A name for the batch, reserved for the debug name of its GPU buffer: nothing reads it yet.</summary>
+    /// <summary>The debug name of the batch's GPU buffer, for GPU debuggers and the device's leak report.</summary>
     /// <value><see langword="null"/> by default, meaning no name.</value>
     public string? DebugName { get; init; }
 

@@ -24,7 +24,7 @@ namespace BrutalEngine.Rendering2D;
 /// </para>
 /// <para>
 /// Ownership: the caller of <see cref="Create"/> owns the renderer and disposes it before the device, the logger and a
-/// given allocator, none of which the renderer disposes. The caller also disposes the renderer's
+/// given allocator, none of which the renderer disposes. The caller also disposes the renderer's retained batches and its
 /// <see cref="MaterialSet2D"/>, if it has one, before the renderer, which otherwise does it.
 /// </para>
 /// <para>
@@ -45,6 +45,7 @@ namespace BrutalEngine.Rendering2D;
 /// <see cref="Renderer2DOptions.MaxInstancesPerFrame"/> and a fixed part. <see cref="Device"/>,
 /// <see cref="WhiteTexture"/>, <see cref="GetLayerSort"/> and <see cref="SetLayerSort"/> allocate nothing, except the
 /// exception when one throws, and neither do <see cref="Prepare"/> and <see cref="Record"/> in steady frames.
+/// <see cref="CreateRetainedBatch"/> allocates a batch with its memory and its GPU buffer.
 /// <see cref="Record"/> allocates managed memory for the first frame in each of the device's frame slots, for a frame that
 /// draws more textures than any before it, and for instances past the device's upload ring, of
 /// <see cref="GraphicsDeviceOptions.UploadRingBytesPerFrame"/>: a drawn sprite takes 48 bytes of it.
@@ -57,6 +58,7 @@ public sealed class Renderer2D : IDisposable
     private readonly SpriteGpuObjects _gpu;
     private readonly FramePlan _plan;
     private readonly ViewRecorder _recorder;
+    private readonly RetainedBatchList _batches;
 
     // The size each view was planned for, by the view's index.
     private readonly TargetSize[] _sizes;
@@ -78,7 +80,9 @@ public sealed class Renderer2D : IDisposable
         _gpu = gpu;
         _recorder = new ViewRecorder(options.Device, gpu, options.SpriteFilter);
         _sizes = new TargetSize[options.MaxViews];
-        _plan = new FramePlan(options.Allocator ?? new HeapAllocator(), options.MaxViews, options.MaxInstancesPerFrame);
+        INativeAllocator allocator = options.Allocator ?? new HeapAllocator();
+        _batches = new RetainedBatchList(options.Device, allocator);
+        _plan = new FramePlan(allocator, options.MaxViews, options.MaxInstancesPerFrame);
     }
 
     /// <summary>The device the renderer was created with.</summary>
@@ -118,6 +122,9 @@ public sealed class Renderer2D : IDisposable
 
     /// <summary>The renderer's material set, or <see langword="null"/>. The set writes it, as it is created and disposed.</summary>
     internal MaterialSet2D? Materials { get; set; }
+
+    /// <summary>The number of retained batches the renderer has made that aren't disposed.</summary>
+    internal int RetainedBatches => _batches.Count;
 
     /// <summary>The views the last <see cref="Record"/> had an image for, those with an empty area or an error included.</summary>
     internal int RecordedViews { get; private set; }
@@ -231,6 +238,41 @@ public sealed class Renderer2D : IDisposable
         }
 
         _layerSort[layer.Value] = mode;
+    }
+
+    /// <summary>
+    /// Creates an empty retained batch: many sprites that seldom change, drawn as one entry of a
+    /// <see cref="FramePacket2D"/>.
+    /// </summary>
+    /// <param name="options">The batch's settings.</param>
+    /// <returns>
+    /// The batch, owned by the caller; or an error, with nothing left behind: <see cref="ErrorKind.Unavailable"/> while the
+    /// device is lost (<see cref="GraphicsDevice.Recover"/> it first), or the device's own error for the batch's buffer, for
+    /// example <see cref="ErrorKind.OutOfMemory"/>.
+    /// </returns>
+    /// <remarks>
+    /// Load-time work, which allocates managed memory. It checks the options, then the device, takes the batch's memory from
+    /// the renderer's allocator, and last makes its GPU buffer: each has 48 bytes for every instance of
+    /// <see cref="RetainedBatch2DOptions.Capacity"/>. An exception leaves nothing behind either.
+    /// </remarks>
+    /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The renderer or its device is disposed.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <see cref="RetainedBatch2DOptions.Capacity"/> is outside its range; the message names it.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The allocator can't provide the memory, or the device's tables couldn't grow.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The device has no handle left for another buffer.</exception>
+    public Result<RetainedBatch2D> CreateRetainedBatch(RetainedBatch2DOptions options)
+    {
+        ThrowIfUnusable("Renderer2D.CreateRetainedBatch");
+        ArgumentNullException.ThrowIfNull(options);
+        options.Validate();
+        return _device.IsLost
+            ? new EngineError(ErrorKind.Unavailable, "Renderer2D.CreateRetainedBatch: the device is lost. Recover it before creating a batch.")
+            : _batches.Create(options);
     }
 
     /// <summary>
@@ -412,9 +454,10 @@ public sealed class Renderer2D : IDisposable
     /// </summary>
     /// <remarks>
     /// <para>
-    /// A <see cref="MaterialSet2D"/> that the renderer still has is disposed first. Once both are, one warning about it goes
-    /// to the set's log category. The logger lets an <see cref="OutOfMemoryException"/> of a sink through; it then comes out
-    /// of this call, with both disposed.
+    /// The retained batches that aren't disposed yet are disposed first, then a
+    /// <see cref="MaterialSet2D"/> that the renderer still has. Once the renderer is disposed too, one warning about the set
+    /// goes to the set's log category. The logger lets an <see cref="OutOfMemoryException"/> of a sink through; it then comes
+    /// out of this call, with all of them disposed.
     /// </para>
     /// <para>
     /// The device stays usable, and a frame already submitted may still use the objects: the device keeps each one until
@@ -425,8 +468,8 @@ public sealed class Renderer2D : IDisposable
     /// Called from a thread other than the device's owner thread, even when the renderer is already disposed.
     /// </exception>
     /// <exception cref="ObjectDisposedException">
-    /// The device was disposed first, while the renderer still had its GPU objects. The renderer and its material set are
-    /// disposed all the same, without the warning.
+    /// The device was disposed first, while the renderer still had its GPU objects. The renderer, its batches and its material
+    /// set are disposed all the same, without the warning.
     /// </exception>
     public void Dispose()
     {
@@ -436,12 +479,19 @@ public sealed class Renderer2D : IDisposable
             return;
         }
 
-        // Unlinks itself.
         MaterialSet2D? materials = Materials;
-        materials?.Dispose();
-        _disposed = true;
-        _plan.Dispose();
-        _gpu.Dispose();
+        try
+        {
+            _batches.Dispose();
+        }
+        finally
+        {
+            // Unlinks itself.
+            materials?.Dispose();
+            _disposed = true;
+            _plan.Dispose();
+            _gpu.Dispose();
+        }
 
         // Last, because it can throw.
         materials?.Log.Warning($"The material set was disposed with its renderer. Dispose the set first.");
