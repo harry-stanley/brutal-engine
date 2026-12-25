@@ -49,8 +49,8 @@ public sealed record MaterialOptions2D
 
     /// <summary>Gets the textures of a custom material. The material copies the list.</summary>
     /// <value>
-    /// Empty by default, as it must be for a built-in kind. At most 4 with different names, each with a view or with nothing,
-    /// for a white texture. A path is only for material source files, and an asset's id can't be used yet.
+    /// Empty by default, as it must be for a built-in kind. At most 4, each with a name of its own and with a view, or with
+    /// nothing for a white texture. A path is only for material source files, and an asset's id can't be used yet.
     /// </value>
     public IReadOnlyList<MaterialTextureEntry> Textures { get; init; } = [];
 
