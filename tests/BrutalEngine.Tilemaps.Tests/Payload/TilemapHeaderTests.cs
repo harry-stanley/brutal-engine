@@ -75,8 +75,8 @@ public sealed class TilemapHeaderTests
         { "world", [1, 2, 1, 2, 3, 2, 0, 3, 1, 3, 12, 50], [112, 192, 272, 304, 328, 352, 512, 512, 704, 768, 792, 1_176], 1_226 },
         { "level", [0, 0, 0, 0, 0, 3, 4, 0, 2, 2, 3, 41], [112, 112, 112, 112, 112, 112, 352, 16_800, 16_800, 16_928, 16_944, 17_040], 17_081 },
         {
-            "many properties", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 70_000, 0],
-            [112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 2_240_112], 2_240_112
+            "many properties", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 140_000, 0],
+            [112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 4_480_112], 4_480_112
         },
     };
 
@@ -190,10 +190,10 @@ public sealed class TilemapHeaderTests
         (bool, int, int, uint, float, float, string, int, int) expected = name switch
         {
             "example" => (false, 16, 16, 0, 0f, 0f, "", 0, 0),
-            "empty map" => (false, 1, 1, 0xFFFF_FFFF, -0f, 0f, "", 0, 0),
+            "empty map" => (false, 1, 1, 0xFFFF_FFFF, -0f, -0f, "", 0, 0),
             "world" => (true, 1, 4_096, 0x1122_3344, 1.5f, -2.25f, "", 0, 9),
             "level" => (false, 4_096, 1, 0, float.MaxValue, float.MinValue, Id, 0, 0),
-            _ => (false, 1, 1, 0xFFFF_FFFF, -0f, 0f, "", 65_537, 4_463),
+            _ => (false, 1, 1, 0xFFFF_FFFF, -0f, -0f, "", 65_537, 74_463),
         };
         Vector2 origin = header.ParallaxOrigin;
         string source = header.TilesetSource.IsNone ? "" : header.TilesetSource.ToString();
@@ -201,6 +201,7 @@ public sealed class TilemapHeaderTests
             expected,
             (header.IsWorld, header.TileWidth, header.TileHeight, header.BackgroundColor, origin.X, origin.Y, source, header.MapPropertyFirst, header.MapPropertyCount));
         Assert.Equal(float.IsNegative(expected.Item5), float.IsNegative(origin.X));
+        Assert.Equal(float.IsNegative(expected.Item6), float.IsNegative(origin.Y));
         Assert.Equal(counts, Enumerable.Range(0, 12).Select(table => header.Count((TilemapTable)table)));
         Assert.Equal(offsets, Enumerable.Range(0, 12).Select(table => header.Offset((TilemapTable)table)));
     }
@@ -431,7 +432,7 @@ public sealed class TilemapHeaderTests
         TileWidth = 1,
         TileHeight = 1,
         BackgroundColor = 0xFFFF_FFFF,
-        ParallaxOrigin = new(-0f, 0f),
+        ParallaxOrigin = new(-0f, -0f),
         Tilesets = [],
         Layers = [],
     };
@@ -520,14 +521,15 @@ public sealed class TilemapHeaderTests
         ],
     };
 
-    // Ranges past 16 bits; the records themselves aren't read. The map's range ends where the table does.
+    // A first property and a count past 16 bits; the records themselves aren't read. The map's range ends where the table
+    // does.
     private static byte[] ManyProperties()
     {
         byte[] payload = Empty().Build();
-        TilemapPayloadBuilder.Replace(payload, 88, 4, 70_000);
+        TilemapPayloadBuilder.Replace(payload, 88, 4, 140_000);
         TilemapPayloadBuilder.Replace(payload, 96, 4, 65_537);
-        TilemapPayloadBuilder.Replace(payload, 100, 4, 4_463);
-        Array.Resize(ref payload, 112 + (32 * 70_000));
+        TilemapPayloadBuilder.Replace(payload, 100, 4, 74_463);
+        Array.Resize(ref payload, 112 + (32 * 140_000));
         return payload;
     }
 
