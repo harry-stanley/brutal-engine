@@ -149,6 +149,8 @@ public sealed class AtlasRegionReaderTests
     [InlineData(new uint[] { 9, 1, 2, 44, 4, 0 }, null)]
     [InlineData(new uint[] { 9, 1, 2, 44, 4, 1 }, "durationMs 1, expected 0 for kind 2, which isn't a frame")]
     [InlineData(new uint[] { 9, 1, 2, 44, 4, 0x8000_0000 }, "durationMs 2147483648, expected 0 for kind 2, which isn't a frame")]
+    [InlineData(new uint[] { 9, 1, 0, 44, 4, 0, 48, 1, 1, 40, 2, 296 }, "sliceWidth 296 from sliceX 5 ends at 301, expected at most 300, the sourceWidth")]
+    [InlineData(new uint[] { 9, 1, 2, 44, 4, 0, 40, 2, 296 }, "sliceWidth 296 from sliceX 5 ends at 301, expected at most 300, the sourceWidth")]
     [InlineData(new uint[] { 9, 1, 2, 44, 4, 0, 55, 1, 1 }, "memberId 00000000-0000-0001-0000-000000000000, expected none for kind 2, which isn't a member")]
     public void BrokenField_NamesIt(uint[] changes, string? message)
     {
@@ -315,6 +317,21 @@ public sealed class AtlasRegionReaderTests
         {
             AssertFails(message, read);
         }
+    }
+
+    // 300 regions, more than a sort leaves in their order when their values are the same.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(100)]
+    public void SharedValues_InManyRegions_NameTheFirstTwo(int distinct)
+    {
+        AssertFails($"regions[{distinct}].name 'r0' is also regions[0]'s, expected another", Read(Members(i => $"r{i % distinct}", i => i)));
+        AssertFails(
+            $"regions[{distinct}].memberId 00000001-0000-4000-8000-000000000000 is also regions[0]'s, expected another",
+            Read(Members(i => $"r{i}", i => i % distinct)));
+
+        static byte[] Members(Func<int, string> name, Func<int, int> id) =>
+            new AtlasPayloadBuilder { Regions = [.. Enumerable.Range(0, Regions).Select(i => new PackedRegion(name(i)) { Member = MemberId(1 + id(i)) })] }.Build();
     }
 
     // A line break and 100 characters behind each name: what is shown is one line, and its first 64 characters.
