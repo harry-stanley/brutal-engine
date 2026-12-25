@@ -37,8 +37,8 @@ public sealed record AssetDatabaseOptions
 
     /// <summary>
     /// How many bytes the loads that worker threads have started may hold together. A worker doesn't start a load that would
-    /// take them past this while others are on their way: it waits until <see cref="AssetDatabase.ProcessCompletions"/> has
-    /// taken results. So a game can queue a whole level at once, without its content filling the memory until the next frame.
+    /// take them past this while others hold any: it waits until <see cref="AssetDatabase.ProcessCompletions"/> has taken
+    /// results. So a game can queue a whole level at once, without its content filling the memory until the next frame.
     /// </summary>
     /// <remarks>
     /// <para>

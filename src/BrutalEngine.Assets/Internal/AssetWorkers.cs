@@ -23,8 +23,8 @@ internal sealed class AssetWorkers
     // Guards everything below, and the Stage of each load. The workers wait on it for a load, and the owner for a result.
     private readonly object _gate = new();
 
-    // Also has the entries of loads that the owner took back, and older entries of the ones it raised, until a worker comes to
-    // them.
+    // Also has the entries of loads that the owner took back, and older entries of the ones it raised, until they are the first
+    // when somebody looks for a load.
     private readonly PriorityQueue<LinkedListNode<AssetLoad?>, (int Priority, long Number, long Place)> _queue = new();
     private readonly LinkedList<AssetLoad?> _arrived = new();
     private readonly List<Thread> _threads = [];
