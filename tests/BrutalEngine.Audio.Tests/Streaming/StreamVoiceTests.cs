@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using BrutalEngine.Audio.Effects;
 using BrutalEngine.Audio.Streaming;
 using BrutalEngine.Audio.Tests.Engine;
 using BrutalEngine.Audio.Tests.Mixing;
@@ -284,6 +285,34 @@ public sealed class StreamVoiceTests
     }
 
     [Fact]
+    public void Underrun_IsThereBeforeTheEndIsReported()
+    {
+        // The ring runs dry and the stop's fade ends in one block. An update between the voice's end and the end of that block, which
+        // an effect makes here in the owner thread's place, finds both.
+        EngineRig? running = null;
+        AudioEvent[] events = [];
+        TestEffect update = new(_ =>
+        {
+            if (running?.Engine.Mixer.StreamUnderruns == 1)
+            {
+                running.Engine.Update();
+                events = running.Engine.Events.ToArray();
+            }
+        });
+        AudioMixerSetup setup = new() { Buses = [new() { Name = "music", Effects = [AudioEffectSettings.LowPass(new(CutoffHz: 900f, Q: 1f))] }] };
+        using EngineRig rig = new(setup: setup, effects: _ => update);
+        AudioVoice voice = rig.Engine.Play(Source(2, 48_000, 100_000), new AudioPlayOptions());
+        _ = rig.RenderStreams(256);
+        Assert.True(rig.Engine.Stop(voice, new AudioTime(16_200), 0f));
+        rig.Engine.Update();
+        running = rig;
+
+        _ = rig.Render(16_384);
+
+        Assert.Equal([Underrun(voice, 16_384), Finished(voice, AudioFinishReason.Stopped, 16_440)], events);
+    }
+
+    [Fact]
     public void LateStart_LosesNothing()
     {
         // The start frame has passed when the mixer takes the voice. A clip would skip 724 frames and that much of its fade-in.
@@ -398,6 +427,53 @@ public sealed class StreamVoiceTests
         }
 
         static ScriptedSource Endless(int channels) => new("a", null, long.MaxValue / 4, channels) { Sample = static i => i % 100 };
+    }
+
+    // From the first update behind the play to the one that frees the stream's memory, with gaps in between. Only the play itself
+    // may allocate.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StartGapAndEnd_DoNotAllocate(bool fails)
+    {
+        EngineError error = new(ErrorKind.Io, "disk gone");
+        using EngineRig rig = new();
+        float[] block = new float[512];
+
+        // Warm up the exact calls first, so first-use runtime work isn't counted.
+        _ = Run();
+        long allocated = Run();
+
+        Assert.Equal(0, allocated);
+
+        long Run()
+        {
+            // The worker makes a pass in every 100th block, and a full ring lasts for 64.
+            int[] seen = new int[4];
+            ScriptedSource source = new("a", null, 40_000) { Sample = static i => i % 100, OnRead = (before, given) => fails && before + given == 40_000 ? error : given };
+            _ = rig.Engine.Play(source, new AudioPlayOptions());
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i <= 301; i++)
+            {
+                rig.Engine.Update();
+                foreach (AudioEvent e in rig.Engine.Events)
+                {
+                    seen[(int)e.Kind]++;
+                }
+
+                if (i % 100 == 0)
+                {
+                    rig.Engine.Streams.RunOnce();
+                }
+
+                rig.RenderInto(block);
+            }
+
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.Equal((1, fails ? 1 : 0, 2), (seen[(int)AudioEventKind.VoiceFinished], seen[(int)AudioEventKind.StreamFailed], seen[(int)AudioEventKind.StreamUnderrun]));
+            Assert.Equal((1, 0), (source.Disposals, rig.Engine.Sources.FindStreamSlot()));
+            return allocated;
+        }
     }
 
     private static AudioEvent Underrun(AudioVoice voice, long frame) =>
