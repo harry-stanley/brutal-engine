@@ -47,6 +47,8 @@ public sealed class StreamPayloadHeaderTests
         { "LoopStart", 0, null, "" },
         { "LoopStart", 999, null, "" },
         { "LoopStart", 1_000, ErrorKind.InvalidData, "LoopStart 1000, expected less than FrameCount 1000" },
+        // The low 32 bits alone would read as 1.
+        { "LoopStart", (1ul << 32) + 1, ErrorKind.InvalidData, "LoopStart 4294967297, expected less than FrameCount 1000" },
         { "LoopStart", ulong.MaxValue, ErrorKind.InvalidData, "LoopStart 18446744073709551615, expected less than FrameCount 1000" },
         { "EncodedLength", 0, ErrorKind.InvalidData, "EncodedLength 0, expected 1 to 134217728" },
         { "EncodedLength", 1, null, "" },
@@ -103,12 +105,32 @@ public sealed class StreamPayloadHeaderTests
     }
 
     [Fact]
-    public void CodecTheBackendLacks_IsUnsupported()
+    public void LastLoopStartOfTheLongestSound_IsKept()
     {
-        Assert.True(Read(_valid with { Channels = 9 }, AudioCodecs.None).TryGetError(out EngineError error));
+        StreamPayloadHeader header = Read(
+            _valid with { FrameCount = long.MaxValue, LoopStart = long.MaxValue - 1 }, AudioCodecs.Vorbis).Value;
+
+        Assert.Equal((long.MaxValue, long.MaxValue - 1), (header.FrameCount, header.LoopStartFrame));
+    }
+
+    // The second set is a backend's that decodes only a codec this engine doesn't know.
+    [Theory]
+    [InlineData(AudioCodecs.None)]
+    [InlineData((AudioCodecs)2)]
+    public void CodecTheBackendLacks_IsUnsupported(AudioCodecs codecs)
+    {
+        Assert.True(Read(_valid with { Channels = 9 }, codecs).TryGetError(out EngineError error));
 
         Assert.Equal(
             new EngineError(ErrorKind.Unsupported, "stream payload: Codec 1 (Vorbis), which the audio backend can't decode"), error);
+    }
+
+    [Fact]
+    public void BrokenVersion_CountsBeforeTheBackendsCodecs()
+    {
+        Assert.True(Read(_valid with { Version = 0 }, AudioCodecs.None).TryGetError(out EngineError error));
+
+        Assert.Equal(new EngineError(ErrorKind.InvalidData, "stream payload: Version 0, expected 1"), error);
     }
 
     [Fact]

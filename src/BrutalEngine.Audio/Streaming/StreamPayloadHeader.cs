@@ -32,8 +32,11 @@ internal readonly record struct StreamPayloadHeader(
     private const int SupportedVersion = 1;
     private const int MaxEncodedLength = 128 * 1_024 * 1_024;
 
-    /// <summary>Checks a header, field by field in the order they lie in it. Never throws.</summary>
-    /// <param name="header">The payload's first <see cref="Size"/> bytes, little-endian, at any address.</param>
+    /// <summary>Checks a header, field by field in the order they lie in it. Never throws for a whole header.</summary>
+    /// <param name="header">
+    /// The payload's first <see cref="Size"/> bytes, little-endian, at any address. The caller checks that they are all there:
+    /// fewer can throw.
+    /// </param>
     /// <param name="codecs">What the backend can decode.</param>
     /// <returns>
     /// The header, or the first failed check's error, naming the field, its value and what is expected:

@@ -72,6 +72,7 @@ public sealed class AudioEnumTests
         foreach (AudioCodec codec in Enum.GetValues<AudioCodec>())
         {
             Assert.Equal(codec.ToString(), ((AudioCodecs)(int)codec).ToString());
+            Assert.True(int.IsPow2((int)codec), $"{codec} isn't a flag of its own.");
         }
     }
 
