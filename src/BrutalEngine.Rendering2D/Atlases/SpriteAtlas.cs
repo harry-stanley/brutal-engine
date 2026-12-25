@@ -48,11 +48,12 @@ public sealed class SpriteAtlas
     /// <summary>Makes an atlas of checked data.</summary>
     /// <param name="pages">The pages. This and the other arrays belong to the atlas from now on.</param>
     /// <param name="regions">
-    /// The regions. Each names one of the pages and has a finite pivot. Their keys differ, and so do the member ids of those
-    /// of the kind <see cref="SpriteRegionKind.Member"/>.
+    /// The regions. Each names one of the pages, and has the key of its name, a finite pivot and the UV that its texels have
+    /// in that page. Their keys differ. Those of the kind <see cref="SpriteRegionKind.Member"/> have member ids, which
+    /// differ too.
     /// </param>
     /// <param name="regionNames">The name of each region, in the order of the regions.</param>
-    /// <param name="tags">The tags.</param>
+    /// <param name="tags">The tags. Both regions that a tag names are the atlas's, and the first isn't behind the last.</param>
     /// <param name="tagNames">The name of each tag, in the order of the tags.</param>
     /// <remarks>
     /// Nothing is checked: whoever reads a cooked atlas has done that. Only the numbers of names, and that no key or member

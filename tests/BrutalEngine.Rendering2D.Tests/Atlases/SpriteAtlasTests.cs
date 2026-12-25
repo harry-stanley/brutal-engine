@@ -345,7 +345,7 @@ public sealed class SpriteAtlasTests
             // The largest scale gives a tiny sprite, which the planner keeps, and the smallest one an endless sprite, which
             // it culls.
             Sprite2D sprite = atlas.CreateSprite(1, pixelsPerUnit, Matrix3x2.Identity);
-            Assert.True(sprite.Quad is { X: < 0f, Y: < 0f, Width: > 0f, Height: > 0f });
+            Assert.Equal(new Rect2D(-6f / pixelsPerUnit, -15f / pixelsPerUnit, 12f / pixelsPerUnit, 14f / pixelsPerUnit), sprite.Quad);
             Assert.Equal(pixelsPerUnit == float.MaxValue ? 1 : 0, Kept(sprite).Length);
             return;
         }
