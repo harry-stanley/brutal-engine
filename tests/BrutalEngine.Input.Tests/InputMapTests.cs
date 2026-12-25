@@ -1,7 +1,11 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text;
+using BrutalEngine.Core;
 using BrutalEngine.Platform;
 using Xunit;
 
@@ -206,6 +210,125 @@ public sealed class InputMapTests
         Assert.Contains(path + " is null", exception.Message, StringComparison.Ordinal);
     }
 
+    // The names of the first two maps make up their last bytes. The third is too large and breaks a rule, which counts first.
+    [Theory]
+    [InlineData("1 MiB", null)]
+    [InlineData("1 MiB and a byte", "input map 'nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn': 1048577 bytes of canonical JSON, expected at most 1048576")]
+    [InlineData("a bad name too", "input map 'N': name 'N' doesn't match [a-z0-9][a-z0-9._-]{0,63}")]
+    [InlineData("many processors", "input map 'player': 1223594 bytes of canonical JSON, expected at most 1048576")]
+    public void Create_TooLargeForJson_Fails(string map, string? message)
+    {
+        InputMapDefinition definition = map switch
+        {
+            "1 MiB" => Buttons(new string('n', 33)),
+            "1 MiB and a byte" => Buttons(new string('n', 34)),
+            "a bad name too" => ManyProcessors() with { Name = "N" },
+            _ => ManyProcessors(),
+        };
+
+        Result<InputMap> result = InputMap.Create(definition);
+
+        if (message is null)
+        {
+            Assert.Equal(1_048_576, result.Value.ToJson().Length);
+            Assert.Equal(result.Value.ContentHash, InputMap.FromJson(result.Value.ToJson()).Value.ContentHash);
+            return;
+        }
+
+        Assert.Equal(ErrorKind.InvalidData, result.Error.Kind);
+        Assert.Equal(message, result.Error.Message);
+    }
+
+    [Fact]
+    public void FromJson_ShortFileOfATooLargeMap_Fails()
+    {
+        // The two maps at the limit again, without their line breaks and spaces: no string in them has one.
+        string name = new('n', 33);
+        string fits = string.Concat(Encoding.UTF8.GetString(InputMap.Create(Buttons(name)).Value.ToJson()).Where(c => !char.IsWhiteSpace(c)));
+        string tooLarge = fits.Replace(name, name + "n", StringComparison.Ordinal);
+        Assert.InRange(tooLarge.Length, 1, 400_000);
+
+        Assert.True(InputMap.FromJson(Encoding.UTF8.GetBytes(fits)).IsSuccess);
+        EngineError error = InputMap.FromJson(Encoding.UTF8.GetBytes(tooLarge)).Error;
+
+        Assert.Equal(ErrorKind.InvalidData, error.Kind);
+        Assert.Equal($"input map '{name}n': 1048577 bytes of canonical JSON, expected at most 1048576", error.Message);
+    }
+
+    [Fact]
+    public void ContentHash_IsThatOfTheCanonicalJson()
+    {
+        // What the note's section 9 says of it: -0 is 0, a processor has all its arguments, and which characters are escaped.
+        InputMap map = InputMap.Create(new()
+        {
+            Name = "m",
+            Contexts =
+            [
+                new()
+                {
+                    Name = "c",
+                    Actions =
+                    [
+                        new()
+                        {
+                            Name = "a",
+                            Kind = ActionKind.Button,
+                            Bindings =
+                            [
+                                new()
+                                {
+                                    Control = InputControl.ForMouseWheelStep(AxisComponent.X, false),
+                                    Modifiers = [Keycode('é'), Keycode(0x1F600), Keycode('"'), Keycode('\\')],
+                                    Processors = [InputProcessor.Scale(-0f, 1f)],
+                                },
+                            ],
+                        },
+                    ],
+                },
+            ],
+        }).Value;
+
+        const string Canonical = """
+            {
+              "version": 1,
+              "name": "m",
+              "contexts": [
+                {
+                  "name": "c",
+                  "actions": [
+                    {
+                      "name": "a",
+                      "kind": "button",
+                      "bindings": [
+                        {
+                          "control": "mouse-wheel:X\u002B",
+                          "modifiers": [
+                            "keycode:\u00E9",
+                            "keycode:\uD83D\uDE00",
+                            "keycode:\u0022",
+                            "keycode:\\"
+                          ],
+                          "processors": [
+                            {
+                              "kind": "scale",
+                              "x": 0,
+                              "y": 1
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+            """;
+        Assert.Equal(Canonical, Encoding.UTF8.GetString(map.ToJson()));
+        Assert.Equal(SHA256.HashData(Encoding.UTF8.GetBytes(Canonical)), map.ContentHash);
+
+        static InputControl Keycode(uint code) => InputControl.ForKeycode(new(code));
+    }
+
     // Writes the list's second element over its first through IList<T>. IsReadOnly isn't asserted: an array reports
     // true there, yet its indexer still writes.
     private static void AssertWriteThrows<T>(IReadOnlyList<T> list)
@@ -273,6 +396,51 @@ public sealed class InputMapTests
             _ => [new() { Name = "menu" }, context],
         };
         return new() { Name = path == "definition.Name" ? null! : "player", Contexts = contexts };
+    }
+
+    // 952 buttons on the key W. With a name of 33 characters, the canonical JSON is 1 MiB to the byte, as worked out outside
+    // the engine.
+    private static InputMapDefinition Buttons(string name)
+    {
+        InputBinding binding = new() { Control = InputControl.ForKey(Scancode.W) };
+        return new()
+        {
+            Name = name,
+            Contexts = [new() { Name = "c", Actions = [.. Enumerable.Range(0, 951).Select(i => Button($"a{i}", 16)), Button("z", 7)] }],
+        };
+
+        InputActionDefinition Button(string action, int bindings) =>
+            new() { Name = action, Kind = ActionKind.Button, Bindings = [.. Enumerable.Repeat(binding, bindings)] };
+    }
+
+    // Only 64 actions, of about 18 KB each.
+    private static InputMapDefinition ManyProcessors()
+    {
+        InputBinding binding = new()
+        {
+            Control = InputControl.ForMouseWheel(AxisComponent.Y),
+            Processors = [.. Enumerable.Repeat(InputProcessor.Deadzone(0f, 1f), 8)],
+        };
+        return new()
+        {
+            Name = "player",
+            Contexts =
+            [
+                new()
+                {
+                    Name = "c",
+                    Actions =
+                    [
+                        .. Enumerable.Range(0, 64).Select(i => new InputActionDefinition
+                        {
+                            Name = $"a{i}",
+                            Kind = ActionKind.Axis1D,
+                            Bindings = [.. Enumerable.Repeat(binding, 16)],
+                        }),
+                    ],
+                },
+            ],
+        };
     }
 
     private static InputBinding Binding() => new()

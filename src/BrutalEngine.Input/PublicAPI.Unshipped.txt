@@ -169,6 +169,10 @@ BrutalEngine.Input.InputProcessor.InputProcessor() -> void
 BrutalEngine.Input.InputProcessor.Kind.get -> BrutalEngine.Input.ProcessorKind
 BrutalEngine.Input.InputProcessor.X.get -> float
 BrutalEngine.Input.InputProcessor.Y.get -> float
+BrutalEngine.Input.InputRecording
+BrutalEngine.Input.InputRecording.FrameCount.get -> long
+BrutalEngine.Input.InputRecording.MapHash.get -> System.ReadOnlySpan<byte>
+BrutalEngine.Input.InputRecording.ToBytes() -> byte[]!
 BrutalEngine.Input.InputService
 BrutalEngine.Input.InputService.BeginFixedStep() -> void
 BrutalEngine.Input.InputService.BeginFrame(BrutalEngine.Platform.PlatformEventBatch events, System.TimeSpan frameDelta) -> void

@@ -209,28 +209,6 @@ public sealed class InputMapJsonWriteTests
     }
 
     [Fact]
-    public void ToJson_OverTheReadLimit_WrittenButNotReadBack()
-    {
-        // About 18 KB for each action.
-        InputBinding binding = new() { Control = _wheel, Processors = [.. Enumerable.Repeat(InputProcessor.Deadzone(0f, 1f), 8)] };
-        InputActionDefinition[] actions =
-        [
-            .. Enumerable.Range(0, 64).Select(i => new InputActionDefinition
-            {
-                Name = string.Create(CultureInfo.InvariantCulture, $"a{i}"),
-                Kind = ActionKind.Axis1D,
-                Bindings = [.. Enumerable.Repeat(binding, 16)],
-            }),
-        ];
-
-        byte[] json = Create(new() { Name = "player", Contexts = [new() { Name = "c", Actions = actions }] }).ToJson();
-
-        Assert.Equal(
-            string.Create(CultureInfo.InvariantCulture, $"input map JSON: {json.Length} bytes, expected at most 1048576"),
-            InputMap.FromJson(json).Error.Message);
-    }
-
-    [Fact]
     public void ContentHash_MatchesLiteral()
     {
         Assert.Equal(FixtureSha256, Hash(Create(FixtureDefinition())));
