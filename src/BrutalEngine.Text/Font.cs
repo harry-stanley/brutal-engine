@@ -51,7 +51,8 @@ public sealed unsafe class Font
 
     /// <summary>The family name in the file, such as <c>Noto Sans</c>.</summary>
     /// <value>
-    /// At most 256 characters, and empty when the file has none. FreeType gives <c>?</c> for what isn't printable ASCII.
+    /// At most 256 characters, and empty when the file has none. FreeType gives <c>?</c> for most of what isn't printable
+    /// ASCII, but control characters can be left in it.
     /// </value>
     /// <exception cref="WrongThreadException">Called from a thread other than the system's.</exception>
     /// <exception cref="ObjectDisposedException">The font's system is disposed.</exception>
