@@ -420,6 +420,21 @@ public sealed class SpriteAtlasTests
         Assert.NotEqual(0f, checksum);
     }
 
+    [Fact]
+    public void TryFind_FirstSearch_DoesNotAllocate()
+    {
+        // No warm-up of the search: nothing else has looked for a value of this type, so this is the process's first one.
+        Unsearched[] values = [new(1), new(2)];
+        int[] regions = [7, 8];
+        _ = GC.GetAllocatedBytesForCurrentThread();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+
+        bool found = SpriteAtlas.TryFind(values, regions, new Unsearched(2), out int region);
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal((true, 8, 0L), (found, region, allocated));
+    }
+
     // Calls every member that doesn't throw, with a hit and a miss of each lookup, and folds each result into the checksum.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static float Exercise(SpriteAtlas atlas, int rounds)
@@ -534,4 +549,9 @@ public sealed class SpriteAtlasTests
     }
 
     private SpriteAtlas Small() => new(_pages, _regions, _regionNames, _tags, _tagNames);
+
+    private readonly record struct Unsearched(int Value) : IComparable<Unsearched>
+    {
+        public int CompareTo(Unsearched other) => Value.CompareTo(other.Value);
+    }
 }

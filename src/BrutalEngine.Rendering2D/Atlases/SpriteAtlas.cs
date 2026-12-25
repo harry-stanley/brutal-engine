@@ -209,9 +209,12 @@ public sealed class SpriteAtlas
         return true;
     }
 
-    private static bool TryFind<T>(T[] ascending, int[] regions, T value, out int index)
+    /// <summary>Finds a value in an ascending list, and gives what a second list has at the same place, or -1.</summary>
+    internal static bool TryFind<T>(T[] ascending, int[] regions, T value, out int index)
+        where T : IComparable<T>
     {
-        int place = Array.BinarySearch(ascending, value);
+        // Array.BinarySearch would allocate a helper object at the first search of a process for each type.
+        int place = MemoryExtensions.BinarySearch<T, T>(ascending, value);
         index = place < 0 ? -1 : regions[place];
         return place >= 0;
     }
