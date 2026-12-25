@@ -259,7 +259,7 @@ public sealed partial class InputRecorderTests
         {
             MapHash = map.ContentHash,
             Contexts = start.Contexts.Split(' ', StringSplitOptions.RemoveEmptyEntries),
-            Bindings = changes ?? Bindings(start.Bindings),
+            BindingsJson = (changes ?? Bindings(start.Bindings)).ToJson(),
             IsFocused = start.IsFocused,
             IsInWindow = start.IsInWindow,
             TextCapacityBytes = textCapacity,

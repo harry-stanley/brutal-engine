@@ -285,7 +285,7 @@ public sealed partial class RecordingWriterTests
     public void Recordings_AreIndependent()
     {
         byte[] mapHash = [.. _mapHash];
-        RecordingWriter writer = new(1024, new() { MapHash = mapHash, Bindings = Bindings("m"), TextCapacityBytes = TextCapacity });
+        RecordingWriter writer = new(1024, new() { MapHash = mapHash, BindingsJson = Bindings("m").ToJson(), TextCapacityBytes = TextCapacity });
         mapHash.AsSpan().Clear();
         RecordingWriter same = Writer(2048);
         InputBatch batch = new InputBatch().In(_window).Down(Scancode.W).Text("w");
@@ -309,7 +309,7 @@ public sealed partial class RecordingWriterTests
     public void Hash_CoversEverything()
     {
         InputMap map = InputMap.Create(new() { Name = "m", Contexts = [new() { Name = "c" }] }).Value;
-        RecordingWriter writer = new(1024, new() { MapHash = map.ContentHash, Bindings = Bindings("m"), TextCapacityBytes = TextCapacity });
+        RecordingWriter writer = new(1024, new() { MapHash = map.ContentHash, BindingsJson = Bindings("m").ToJson(), TextCapacityBytes = TextCapacity });
         Assert.True(writer.TryAddFrame(new InputBatch().Text("text").Events, TimeSpan.Zero, _window, false));
 
         InputRecording recording = writer.ToRecording();
@@ -411,7 +411,7 @@ public sealed partial class RecordingWriterTests
     }
 
     private static RecordingWriter Writer(int capacity = 4096) =>
-        new(capacity, new() { MapHash = _mapHash, Bindings = Bindings("m"), TextCapacityBytes = TextCapacity });
+        new(capacity, new() { MapHash = _mapHash, BindingsJson = Bindings("m").ToJson(), TextCapacityBytes = TextCapacity });
 
     // The bytes of the writer's recording. Read has to give each of them back, whatever the row is about.
     private static byte[] Bytes(RecordingWriter writer)
