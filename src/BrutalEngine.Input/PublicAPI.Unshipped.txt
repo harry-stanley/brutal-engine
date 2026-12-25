@@ -185,6 +185,7 @@ BrutalEngine.Input.InputRecording
 BrutalEngine.Input.InputRecording.FrameCount.get -> long
 BrutalEngine.Input.InputRecording.MapHash.get -> System.ReadOnlySpan<byte>
 BrutalEngine.Input.InputRecording.ToBytes() -> byte[]!
+BrutalEngine.Input.InputReplayer
 BrutalEngine.Input.InputService
 BrutalEngine.Input.InputService.ApplyUserBindings(BrutalEngine.Input.UserBindings! bindings) -> BrutalEngine.Input.UserBindingsReport!
 BrutalEngine.Input.InputService.BeginFixedStep() -> void
@@ -378,6 +379,7 @@ static BrutalEngine.Input.InputProcessor.operator ==(BrutalEngine.Input.InputPro
 static BrutalEngine.Input.InputRecorderOptions.operator !=(BrutalEngine.Input.InputRecorderOptions? left, BrutalEngine.Input.InputRecorderOptions? right) -> bool
 static BrutalEngine.Input.InputRecorderOptions.operator ==(BrutalEngine.Input.InputRecorderOptions? left, BrutalEngine.Input.InputRecorderOptions? right) -> bool
 static BrutalEngine.Input.InputRecording.Read(System.ReadOnlySpan<byte> bytes) -> BrutalEngine.Core.Result<BrutalEngine.Input.InputRecording!>
+static BrutalEngine.Input.InputReplayer.Create(BrutalEngine.Input.InputService! input, BrutalEngine.Input.InputRecording! recording) -> BrutalEngine.Core.Result<BrutalEngine.Input.InputReplayer!>
 static BrutalEngine.Input.MouseSnapshot.operator !=(BrutalEngine.Input.MouseSnapshot left, BrutalEngine.Input.MouseSnapshot right) -> bool
 static BrutalEngine.Input.MouseSnapshot.operator ==(BrutalEngine.Input.MouseSnapshot left, BrutalEngine.Input.MouseSnapshot right) -> bool
 static BrutalEngine.Input.RebindRequest.operator !=(BrutalEngine.Input.RebindRequest? left, BrutalEngine.Input.RebindRequest? right) -> bool

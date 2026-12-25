@@ -30,8 +30,7 @@ internal sealed class RecordingWriter
     /// <exception cref="ArgumentException">The capacity is too small for a recording without a frame.</exception>
     internal RecordingWriter(int capacityBytes, in RecordingStart start)
     {
-        ReadOnlySpan<byte> bindings = start.Bindings.ToJson();
-        long needed = SizeOf(in start, bindings.Length);
+        long needed = SizeOf(in start);
         long size = needed - RecordingFormat.HeaderSize - RecordingFormat.HashSize;
         if (needed > capacityBytes)
         {
@@ -50,7 +49,7 @@ internal sealed class RecordingWriter
         header.WriteUInt16(0); // flags
         header.WriteUInt32((uint)size);
         header.WriteBytes(start.MapHash);
-        WriteStart(new(_buffer.AsSpan(RecordingFormat.HeaderSize, (int)size)), in start, bindings);
+        WriteStart(new(_buffer.AsSpan(RecordingFormat.HeaderSize, (int)size)), in start);
     }
 
     /// <summary>The number of frames.</summary>
@@ -58,13 +57,12 @@ internal sealed class RecordingWriter
 
     /// <summary>The size of a recording without a frame: the smallest capacity that a writer can have.</summary>
     /// <param name="start">The state at the start.</param>
-    /// <param name="bindingsBytes">The length of its bindings as JSON.</param>
     /// <returns>The size in bytes.</returns>
-    internal static long SizeOf(in RecordingStart start, int bindingsBytes)
+    internal static long SizeOf(in RecordingStart start)
     {
         // Fixed sizes: the context count, the bindings' length, four bytes of options, the text capacity, the pointer, the
         // key count, the buttons and the two counts of what doesn't exist yet.
-        long size = 1 + 4 + 4 + 4 + 8 + 2 + 3 + bindingsBytes + (8L * start.HeldKeys.Length);
+        long size = 1 + 4 + 4 + 4 + 8 + 2 + 3 + start.BindingsJson.Length + (8L * start.HeldKeys.Length);
         foreach (string context in start.Contexts)
         {
             size += 1 + context.Length;
@@ -178,7 +176,7 @@ internal sealed class RecordingWriter
         return new InputRecording(bytes);
     }
 
-    private static void WriteStart(ByteCursor block, in RecordingStart start, ReadOnlySpan<byte> bindings)
+    private static void WriteStart(ByteCursor block, in RecordingStart start)
     {
         block.WriteByte((byte)start.Contexts.Length);
         foreach (string context in start.Contexts)
@@ -188,8 +186,8 @@ internal sealed class RecordingWriter
             _ = Encoding.ASCII.GetBytes(context, block.Skip(context.Length));
         }
 
-        block.WriteUInt32((uint)bindings.Length);
-        block.WriteBytes(bindings);
+        block.WriteUInt32((uint)start.BindingsJson.Length);
+        block.WriteBytes(start.BindingsJson);
         block.WriteByte(1); // players
         block.WriteByte(0); // the keyboard-and-mouse player
         block.WriteByte(0); // GamepadAssignment

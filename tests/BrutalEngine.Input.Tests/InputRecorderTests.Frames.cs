@@ -295,7 +295,7 @@ public sealed partial class InputRecorderTests
 
     // Makes calls, with "; " between them, and gives the last recorder that one of them started. Beside those of ButtonRig.Call:
     // start, skip, steps 7, load with entries of a file, many with a number of changes for _large, and frames with their time.
-    private static InputRecorder? Do(ButtonRig rig, string calls)
+    internal static InputRecorder? Do(ButtonRig rig, string calls)
     {
         InputRecorder? recorder = null;
         foreach (string call in calls.Split("; ", StringSplitOptions.RemoveEmptyEntries))
