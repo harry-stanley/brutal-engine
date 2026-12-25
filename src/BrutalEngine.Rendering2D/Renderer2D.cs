@@ -30,7 +30,8 @@ namespace BrutalEngine.Rendering2D;
 /// </para>
 /// <para>
 /// Device loss: the renderer is a resource owner of its device. <see cref="GraphicsDevice.Recover"/> makes its GPU objects
-/// again, or returns the device's error for the first one it can't make. The layers' sort modes stay. A handler of
+/// again, then the buffers of its retained batches, or returns the device's error for the first one it can't make. The
+/// layers' sort modes and the batches' instances stay. A handler of
 /// <see cref="GraphicsDevice.DeviceLost"/> can run inside <see cref="Record"/> and may call every member there: the renderer
 /// has no plan then, and one that the handler prepares is kept for the next <see cref="Record"/>.
 /// </para>
@@ -415,7 +416,7 @@ public sealed class Renderer2D : IDisposable
     /// </exception>
     /// <exception cref="ArgumentException">
     /// A drawn sprite or batch has no texture (<see cref="WhiteTexture"/> is one for sprites of one colour), or one that
-    /// can't be sampled. Or a drawn batch with instances is from before a recovery of the device. Or an image has no
+    /// can't be sampled. Or a recovery of the device couldn't make the buffer of a drawn batch. Or an image has no
     /// size, as <c>default(SwapchainImage)</c>, or a format that isn't one of the two sRGB ones.
     /// </exception>
     /// <exception cref="OutOfMemoryException">

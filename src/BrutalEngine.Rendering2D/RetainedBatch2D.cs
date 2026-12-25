@@ -46,9 +46,9 @@ namespace BrutalEngine.Rendering2D;
 /// </para>
 /// <para>Allocation: no member allocates managed memory, except the exception when one throws.</para>
 /// <para>
-/// Device loss: a batch keeps its instances and can be edited, but one from before a
-/// <see cref="GraphicsDevice.Recover"/> has lost its buffer: <see cref="Renderer2D.Record"/> throws an
-/// <see cref="ArgumentException"/> when it has to draw one with instances. Dispose it and create another.
+/// Device loss: a batch keeps its instances and can be edited while the device is lost.
+/// <see cref="GraphicsDevice.Recover"/> gives it a new buffer, into which the next <see cref="Renderer2D.Record"/> that draws
+/// it uploads all instances.
 /// </para>
 /// </remarks>
 public sealed unsafe class RetainedBatch2D : IDisposable
@@ -275,7 +275,7 @@ public sealed unsafe class RetainedBatch2D : IDisposable
     /// </summary>
     /// <remarks>
     /// A frame that already draws the batch may still use the buffer: the device keeps it until that frame has completed.
-    /// Works on a lost device.
+    /// Works on a lost device, and while another resource owner is called in its recovery.
     /// </remarks>
     /// <exception cref="WrongThreadException">
     /// Called from a thread other than the creating thread, even when the batch is already disposed.

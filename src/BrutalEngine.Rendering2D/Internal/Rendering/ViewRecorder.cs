@@ -164,7 +164,7 @@ internal sealed class ViewRecorder(GraphicsDevice device, SpriteGpuObjects gpu, 
                 continue;
             }
 
-            // Refuses the null handle of a batch that a recovery left without a buffer.
+            // Refuses the null handle of a batch that a failed recovery left without a buffer.
             ReadOnlySpan<byte> changed = MemoryMarshal.AsBytes(batch.Instances.Slice(first, count));
             Result written = device.WriteBuffer(batch.Buffer, (long)first * SpriteInstance.Size, changed);
             if (written.IsFailure)

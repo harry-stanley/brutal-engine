@@ -77,11 +77,10 @@ public sealed class RetainedBatchCreationTests
             Assert.Equal(rig.Recorder.Error, rig.Renderer.CreateRetainedBatch(options).Error);
         }
 
-        // Without memory the device isn't asked. The other batch is all there is, and after a recovery its buffer is gone too.
-        bool isRecovered = step == "buffer, lost and recovered";
+        // Without memory the device isn't asked. The other batch is all there is.
         Assert.Equal(step.StartsWith("memory", StringComparison.Ordinal), rig.Recorder.Created.Count == asked);
-        Assert.Equal(isRecovered ? (before.Item1, before.Item2 - 1) : before, Live(rig));
-        Assert.Equal((1, isLost && !isRecovered), (rig.Renderer.RetainedBatches, rig.Device.IsLost));
+        Assert.Equal(before, Live(rig));
+        Assert.Equal((1, step == "buffer, lost"), (rig.Renderer.RetainedBatches, rig.Device.IsLost));
         Assert.False(other.IsDisposed);
 
         // The next one works, once the device does.
