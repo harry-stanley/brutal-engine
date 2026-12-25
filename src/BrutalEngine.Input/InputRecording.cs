@@ -49,8 +49,8 @@ public sealed class InputRecording
     /// <remarks>
     /// <para>
     /// Everything that a recording says by itself is checked here. Whether it fits a service is up to
-    /// <see cref="InputReplayer.Create"/>, which refuses one of another map (<see cref="MapHash"/>), one of a service with other
-    /// options, and one with a binding to a control that this version doesn't know.
+    /// <see cref="InputReplayer.Create"/>, which refuses one of another map (<see cref="MapHash"/>), one of a service with
+    /// another <see cref="InputOptions.TextCapacityBytes"/>, and one with a binding to a control that this version doesn't know.
     /// </para>
     /// <para>
     /// The time grows with the length. Allocates a copy of the bytes once they are checked. Before that, only the player's

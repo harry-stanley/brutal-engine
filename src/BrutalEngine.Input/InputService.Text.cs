@@ -11,7 +11,7 @@ public sealed partial class InputService
 
     /// <summary>
     /// Whether the context on top of the stack takes typed text (<see cref="InputContextDefinition.TextEntry"/>). Changes at a
-    /// push, a pop or <see cref="SetMap"/>, without waiting for the next frame.
+    /// push, a pop, <see cref="SetMap"/> or <see cref="InputReplayer.Create"/>, without waiting for the next frame.
     /// </summary>
     /// <remarks>
     /// An OS sends text only to a window that has asked for it. So call <see cref="IWindow.StartTextInput"/> on the input
