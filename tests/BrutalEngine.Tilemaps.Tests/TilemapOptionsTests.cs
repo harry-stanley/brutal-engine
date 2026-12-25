@@ -197,8 +197,8 @@ public sealed class TilemapOptionsTests
     [Fact]
     public void LargestAndSmallest_AreAccepted()
     {
-        Tilemap smallest = Make(new TilemapOptions { TileWidth = 1, TileHeight = 1, Storage = new TilemapStorage { Name = "g" } });
-        Assert.Equal((1, 1, "g"), (smallest.TileWidth, smallest.TileHeight, smallest.Name));
+        Tilemap smallest = Make(new TilemapOptions { TileWidth = 1, TileHeight = 1, Storage = new TilemapStorage { Name = " " } });
+        Assert.Equal((1, 1, " "), (smallest.TileWidth, smallest.TileHeight, smallest.Name));
 
         string name = "a\n" + new string('g', 62);
         Tilemap largest = Make(new TilemapOptions { TileWidth = 4_096, TileHeight = 4_096, Storage = new TilemapStorage { Name = name } });

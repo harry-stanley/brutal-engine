@@ -94,18 +94,21 @@ public sealed class TilemapTests
         }
     }
 
-    // Tiles of 16 x 24 texels, 8 of them, and another tileset with one, two or three differences.
+    // Tiles of 16 x 24 texels, 8 of them, and another tileset with one, two or three differences: less, and more.
     [Theory]
     [InlineData(7, 16, 24, "TileCount 7", 8)]
     [InlineData(8, 15, 24, "TileWidth 15", 16)]
     [InlineData(8, 16, 23, "TileHeight 23", 24)]
+    [InlineData(9, 16, 24, "TileCount 9", 8)]
+    [InlineData(8, 17, 24, "TileWidth 17", 16)]
+    [InlineData(8, 16, 25, "TileHeight 25", 24)]
     [InlineData(7, 15, 23, "TileCount 7", 8)]
     [InlineData(8, 15, 23, "TileWidth 15", 16)]
     public void ReplaceTileset_NeedsTheSameShape(int count, int width, int height, string difference, int expected)
     {
         Tileset[] given = [Tileset.Create(_sheet), Tileset.Create(_sheet with { Name = "old\n" }), Tileset.Create(_sheet)];
         Tilemap map = Map(given);
-        var other = Tileset.Create(_sheet with { Name = "new" + new string('g', 62), TileCount = count, TileWidth = width, TileHeight = height });
+        var other = Tileset.Create(TilesetTests.Sheet(128, 96, width, height, 0, 0) with { Name = "new" + new string('g', 62), TileCount = count });
 
         ArgumentException thrown = ThrowsInAnotherCulture<ArgumentException>(() => map.ReplaceTileset(1, other));
 
