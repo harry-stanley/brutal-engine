@@ -32,7 +32,10 @@ internal static class AssetsFolder
         catch (DirectoryNotFoundException)
         {
             string name = AssetsArguments.Quote(directory);
-            return new EngineError(ErrorKind.NotFound, File.Exists(root) ? $"{name} is a file, not a folder" : $"the folder {name} wasn't found");
+
+            // A link is never called a file, because on Linux one that leads nowhere exists as a file too.
+            bool isFile = File.Exists(root) && new FileInfo(root).LinkTarget is null;
+            return new EngineError(ErrorKind.NotFound, isFile ? $"{name} is a file, not a folder" : $"the folder {name} wasn't found");
         }
 
         VirtualFileSystem files = new();

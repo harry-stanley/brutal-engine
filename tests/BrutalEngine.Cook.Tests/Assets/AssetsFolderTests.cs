@@ -52,6 +52,20 @@ public sealed class AssetsFolderTests : IDisposable
         }
     }
 
+    /// <summary>A link that leads nowhere, to itself and to a file. On Linux the first two exist as files too.</summary>
+    [Theory]
+    [InlineData("nowhere")]
+    [InlineData("link")]
+    [InlineData("assets/hero.png")]
+    public void Mount_LinkToNoFolder_IsNotFound(string target)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Creating symbolic links on Windows needs Developer Mode or elevation.");
+        string link = _temp.Combine("link");
+        File.CreateSymbolicLink(link, target);
+
+        Assert.Equal(new EngineError(ErrorKind.NotFound, $"the folder '{link}' wasn't found"), AssetsFolder.Mount(link, verifyCase: false).Error);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
