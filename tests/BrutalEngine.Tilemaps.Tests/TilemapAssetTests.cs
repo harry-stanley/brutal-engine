@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Threading;
 using BrutalEngine.Tilemaps.Internal;
 using Xunit;
 
@@ -11,6 +14,8 @@ namespace BrutalEngine.Tilemaps.Tests;
 /// <summary>A map asset shows the data it is made from (docs/design/tilemaps.md section 7).</summary>
 public sealed class TilemapAssetTests
 {
+    private const int ThreadCount = 8;
+
     // No two members have the same value, and none its type's default. There is one orientation, which is the default, so
     // this one has no name: the asset passes on what it's given. The properties start behind the first of their store.
     private static readonly TilemapAssetData _full = new()
@@ -40,6 +45,9 @@ public sealed class TilemapAssetTests
         Properties = default,
         ContentHash = [.. Enumerable.Range(200, 32).Select(static i => (byte)i)],
     };
+
+    // Bounds every wait, so a hang fails its row.
+    private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(60);
 
     // Every public member.
     public static TheoryData<string> Members =>
@@ -126,6 +134,69 @@ public sealed class TilemapAssetTests
         Assert.Equal(typeof(int), Enum.GetUnderlyingType(typeof(TileOrientation)));
         Assert.Equal("Orthogonal", Assert.Single(Enum.GetNames<TileOrientation>()));
         Assert.Equal(0, (int)Assert.Single(Enum.GetValues<TileOrientation>()));
+    }
+
+    [Fact]
+    public void ReadFromSeveralThreads()
+    {
+        // Nobody has read these assets before the threads do, which all begin with the same one.
+        TilemapAsset[] assets = [.. Enumerable.Range(0, 100).Select(static _ => new TilemapAsset(_full))];
+        string[] members = [.. Members.Select(static row => row.Data)];
+        using Barrier start = new(ThreadCount);
+        ConcurrentQueue<string> failures = [];
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+
+        Thread[] readers =
+        [
+            .. Enumerable.Range(0, ThreadCount).Select(_ => new Thread(() =>
+            {
+                try
+                {
+                    Assert.True(start.SignalAndWait(_timeout, cancellation));
+                    foreach (TilemapAsset asset in assets)
+                    {
+                        Array.ForEach(members, member => AssertReturns(_full, asset, member));
+                    }
+                }
+                catch (Exception exception)
+                {
+                    failures.Enqueue(exception.ToString());
+                }
+            })
+            { IsBackground = true }),
+        ];
+        Array.ForEach(readers, static reader => reader.Start());
+
+        Assert.All(readers, static reader => Assert.True(reader.Join(_timeout)));
+        Assert.Empty(failures);
+    }
+
+    [Fact]
+    public void Reads_DoNotAllocate()
+    {
+        TilemapAsset asset = new(_full);
+
+        // Measured from the first call on, without a warm-up.
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        float sum = Exercise(asset, 1_000);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(0, allocated);
+        Assert.NotEqual(0, sum);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static float Exercise(TilemapAsset asset, int rounds)
+    {
+        float sum = 0;
+        for (int i = 0; i < rounds; i++)
+        {
+            sum += (int)asset.Orientation + asset.TileWidth + asset.TileHeight + asset.BackgroundColor + asset.ParallaxOrigin.X;
+            sum += (asset.IsWorld ? 1 : 0) + asset.GetTileset(i % asset.TilesetCount).TileCount;
+            sum += asset.Objects[i % asset.Objects.Length].Id + asset.Properties.Count + asset.ContentHash[i % asset.ContentHash.Length];
+        }
+
+        return sum;
     }
 
     // Reads one member. Two spans are equal when they show the same memory, not when their items are equal.
