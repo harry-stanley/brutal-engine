@@ -74,6 +74,7 @@ public sealed class TileLayerTests : IDisposable
         Assert.Null(Find("ground", TileLayerKind.IntGrid));
         Assert.Null(Find("Ground", TileLayerKind.Tiles));
         Assert.Null(Find("groun", TileLayerKind.Tiles));
+        Assert.Null(Find("ground\u00AD", TileLayerKind.Tiles)); // a soft hyphen, which a culture's comparison leaves out
         Assert.Null(Find("", TileLayerKind.Tiles));
         Assert.Null(Find("walls", TileLayerKind.Objects));
         Assert.Null(Find("walls", (TileLayerKind)(-1)));
@@ -148,6 +149,8 @@ public sealed class TileLayerTests : IDisposable
 
     [Theory]
     [InlineData(8)]
+    [InlineData(16)]
+    [InlineData(32)]
     [InlineData(64)]
     public void Cells_AreTheLayersOwn(int chunkSize)
     {
@@ -168,6 +171,12 @@ public sealed class TileLayerTests : IDisposable
 
         // A chunk for each of two layers, of the map's size and from the map's allocator, with room for 16 in the list and the table.
         Assert.Equal(2L * ((chunkSize * chunkSize * 4) + (16 * 24)), _allocator.LiveBytes);
+
+        // Around that chunk, and then up to both ends of the range of cells, which are borders of chunks of every size.
+        Assert.Equal(new TileRect(-chunkSize, 0, chunkSize, chunkSize), tiles.Bounds);
+        tiles.Cells.Set(new TileCoord(-1_048_576, 1_048_575), tile.RawValue);
+        tiles.Cells.Set(new TileCoord(1_048_575, -1_048_576), tile.RawValue);
+        Assert.Equal(new TileRect(-1_048_576, -1_048_576, 2_097_152, 2_097_152), tiles.Bounds);
     }
 
     // Without bounds the cells of the range, and in Bounds the chunks of 8 x 8 cells around the filled cells.
@@ -346,6 +355,7 @@ public sealed class TileLayerTests : IDisposable
         // Measured from the first call on, without a warm-up.
         long before = GC.GetAllocatedBytesForCurrentThread();
         int sum = Exercise(map, 1_000);
+        map.Dispose();
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
         Assert.Equal(0, allocated);
@@ -362,6 +372,7 @@ public sealed class TileLayerTests : IDisposable
             {
                 TileLayer layer = map.GetLayer(index);
                 sum += map.TryFindLayer(layer.Name, layer.Kind, out TileLayer? found) ? found.Index : 0;
+                sum += map.TryFindLayer("no such layer", layer.Kind, out _) ? 1 : 0;
                 layer.Style = layer.Style with { Order = (short)i };
                 sum += layer.Map.LayerCount + layer.Bounds.Width + (layer.IsBounded ? 1 : 0) + (layer.Contains(new TileCoord(i, 0)) ? 1 : 0);
 

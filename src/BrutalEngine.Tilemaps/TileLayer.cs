@@ -18,8 +18,9 @@ namespace BrutalEngine.Tilemaps;
 /// </para>
 /// <para>
 /// The cells are kept in square chunks of <see cref="Tilemap.ChunkSize"/> cells on each side. Only a chunk in which a cell
-/// was ever filled takes memory: 4 bytes for each of its cells, from <see cref="TilemapStorage.Allocator"/>, until the map is
-/// disposed. No member allocates managed memory, except one that throws.
+/// was ever filled takes memory: 4 bytes for each of its cells, and a little more to find it by, from
+/// <see cref="TilemapStorage.Allocator"/>, until the map is disposed. No member allocates managed memory, except one that
+/// throws.
 /// </para>
 /// </remarks>
 public sealed class TileLayer

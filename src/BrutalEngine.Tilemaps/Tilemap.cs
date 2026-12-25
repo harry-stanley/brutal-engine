@@ -12,9 +12,9 @@ namespace BrutalEngine.Tilemaps;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A map belongs to the thread that made it, and so do its layers. Every member throws <see cref="WrongThreadException"/> on any other thread,
-/// <see cref="Dispose"/> included, and checks that first. After <see cref="Dispose"/> every other member throws
-/// <see cref="ObjectDisposedException"/>, whatever its arguments are.
+/// A map belongs to the thread that made it, and so do its layers. Every member throws <see cref="WrongThreadException"/>
+/// on any other thread, <see cref="Dispose"/> included, and checks that first. After <see cref="Dispose"/> every other
+/// member throws <see cref="ObjectDisposedException"/>, whatever its arguments are.
 /// </para>
 /// <para>
 /// A map owns its layers, and the memory of their cells until <see cref="Dispose"/>. It owns neither its tilesets nor their
