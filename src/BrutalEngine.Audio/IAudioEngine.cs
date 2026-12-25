@@ -180,8 +180,9 @@ public interface IAudioEngine : IDisposable
     /// </summary>
     /// <param name="source">
     /// The source, which plays once. It is the engine's when this returns, and the engine disposes it: on its stream thread when
-    /// the voice is over and an <see cref="Update"/> has seen that, at the latest in the engine's own disposal, or at once, on
-    /// this thread and without any other call, when the voice is rejected. If this throws, the source is still the caller's.
+    /// the voice is over and an <see cref="Update"/>, or a play that needs room, has seen that, at the latest in the engine's
+    /// own disposal; or at once, on this thread and without any other call, when the voice is rejected. If this throws, the
+    /// source is still the caller's.
     /// </param>
     /// <param name="options">
     /// How to play it; start from <c>new AudioPlayOptions()</c>. The source is given <see cref="AudioPlayOptions.StartFrame"/>,
