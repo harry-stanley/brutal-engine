@@ -136,6 +136,7 @@ public sealed partial class SourceCatalogueTests : IDisposable
     [Theory]
     [InlineData("fails", "no such version")]
     [InlineData("throws", "BrutalEngine.Assets.Tests.Database.FakeImporter threw: System.TimeoutException: too late")]
+    [InlineData("throws a cancellation", "BrutalEngine.Assets.Tests.Database.FakeImporter threw: System.OperationCanceledException: ")]
     [InlineData("throws without a text", "BrutalEngine.Assets.Tests.Database.FakeImporter threw: BrutalEngine.Assets.Tests.Database.TextlessException")]
     [InlineData("null", "BrutalEngine.Assets.Tests.Database.FakeImporter returned null")]
     [InlineData("a list that throws", "BrutalEngine.Assets.Tests.Database.FakeImporter threw: System.NotSupportedException: no list")]
@@ -152,6 +153,7 @@ public sealed partial class SourceCatalogueTests : IDisposable
         {
             "fails" => new EngineError(ErrorKind.Unsupported, reason),
             "throws" => throw new TimeoutException("too late"),
+            "throws a cancellation" => throw new OperationCanceledException(),
             "throws without a text" => throw new TextlessException(TextlessException.Throws, TextlessException.Throws),
             "null" => new Result<IReadOnlyList<AssetSource>>(value: null!),
             "a list that throws" => new BrokenList(good),
@@ -191,6 +193,7 @@ public sealed partial class SourceCatalogueTests : IDisposable
     {
         using AssetPack pack = Open(Entry(2, "BLOB"), Entry(4, "BLOB", 2));
         _rig.AddSource("b.png", (Id(2), "TXTR"), (Id(3), "BLOB")).AddSource("a.png", (Id(1), "BLOB"), (Id(2), "BLOB"));
+        _rig.Importer.Assets[Id(1)] = _rig.Importer.Assets[Id(3)] = _ => new ImportedAsset { Data = new byte[] { 7 } };
         using AssetDatabase database = AssetDatabase.Create(_rig.Options).Value;
         string found = "is declared 2 times: in res://a.png.meta, res://b.png.meta";
         Assert.Equal([$"Error Assets: Asset {Id(2)} can't be loaded, because it {found}"], _rig.Sink.Entries);
@@ -207,9 +210,9 @@ public sealed partial class SourceCatalogueTests : IDisposable
         Assert.Equal(error, database.LoadNow<BytesAsset>(Id(2)).Error);
 
         // The other assets of the two sources have nothing to do with it.
-        Assert.NotEqual(ErrorKind.InvalidData, database.LoadNow<BytesAsset>(Id(1)).Error.Kind);
-        Assert.NotEqual(ErrorKind.InvalidData, database.LoadNow<BytesAsset>(Id(3)).Error.Kind);
-        Assert.Empty(_rig.Importer.Imports);
+        Assert.True(database.LoadNow<BytesAsset>(Id(1)).IsSuccess);
+        Assert.True(database.LoadNow<BytesAsset>(Id(3)).IsSuccess);
+        Assert.Equal([Id(1), Id(3)], _rig.Importer.Imports.Select(request => request.Source.Id));
     }
 
     // The number of sidecars that declare the asset, 0 for one that declares it twice, and what the line names.
@@ -257,6 +260,8 @@ public sealed partial class SourceCatalogueTests : IDisposable
         Assert.Equal(hasHandle, database.Load<BytesAsset>(Id(1)).Value == handle);
         database.UnmountPack(pack);
         Assert.Equal(["BLOB", "anim", null], Kinds(database, 1, 2, 3));
+        _rig.Importer.Assets[Id(1)] = _ => new ImportedAsset { Data = new byte[] { 4, 2 } };
+        Assert.Equal([4, 2], database.Get(database.LoadNow<BytesAsset>(Id(1)).Value).Data.ToArray());
     }
 
     [Fact]

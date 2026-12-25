@@ -99,9 +99,9 @@ public sealed partial class AssetDatabase : IDisposable
     private AssetDatabase(AssetDatabaseOptions options, Dictionary<AssetId, SourceAsset> sources, Action<Thread> start)
     {
         _sources = sources;
-        _isDevelopmentMode = options.Importer is not null;
         _log = options.Logger.CreateCategory("Assets");
         _maxAssetBytes = options.MaxAssetBytes;
+        _importer = options.Importer is null ? null : new SourceImporter(options.Importer, options.Files!, options.MaxAssetBytes, _log);
         _graphics = options.Graphics;
         RegisterLoader(new BytesLoader());
 

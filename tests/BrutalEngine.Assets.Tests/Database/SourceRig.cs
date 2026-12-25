@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Platform.Vfs;
@@ -50,10 +51,17 @@ internal sealed class SourceRig : IDisposable
         return Add(path, $"{path}.meta");
     }
 
+    /// <summary>Adds a source with one asset, and what its import gives.</summary>
+    public SourceRig AddImport(string path, AssetId id, string kind, ReadOnlyMemory<byte> data, params AssetId[] dependencies)
+    {
+        Importer.Assets[id] = _ => new ImportedAsset { Data = data, Dependencies = dependencies };
+        return AddSource(path, (id, kind));
+    }
+
     public void Dispose() => Logger.Dispose();
 }
 
-/// <summary>Files in memory whose lists a test can change. The scan has no business to do anything but list.</summary>
+/// <summary>Files in memory whose lists a test can change. The database has no business to do anything but list, and an importer to read.</summary>
 internal sealed class SourceFolder : IFileSystem
 {
     public InMemoryFileSystem Memory { get; } = new();
@@ -67,7 +75,7 @@ internal sealed class SourceFolder : IFileSystem
 
     public Result<VfsEntryKind> GetEntryKind(string relativePath) => throw new NotSupportedException();
 
-    public Result<byte[]> ReadAllBytes(string relativePath) => throw new NotSupportedException();
+    public Result<byte[]> ReadAllBytes(string relativePath) => Memory.ReadAllBytes(relativePath);
 
     public Result<Stream> OpenRead(string relativePath) => throw new NotSupportedException();
 
@@ -78,7 +86,7 @@ internal sealed class SourceFolder : IFileSystem
     public Result CreateDirectory(string relativePath) => throw new NotSupportedException();
 }
 
-/// <summary>An importer that answers from a table and records its calls.</summary>
+/// <summary>An importer that answers from tables and records its calls. Several threads may import at once.</summary>
 internal sealed class FakeImporter : IAssetImporter, IDisposable
 {
     /// <summary>What <see cref="ReadMeta"/> does for a sidecar, by its path relative to <c>res://</c>.</summary>
@@ -92,8 +100,13 @@ internal sealed class FakeImporter : IAssetImporter, IDisposable
 
     public int Disposals { get; private set; }
 
-    /// <summary>What was imported, in that order.</summary>
+    /// <summary>What <see cref="Import"/> does for an asset. It throws for one that isn't here.</summary>
+    public Dictionary<AssetId, Func<AssetImportRequest, Result<ImportedAsset>>> Assets { get; } = [];
+
+    /// <summary>What was imported, in that order, and on which thread. Read when nothing is being imported.</summary>
     public List<AssetImportRequest> Imports { get; } = [];
+
+    public List<Thread> Threads { get; } = [];
 
     public Result<IReadOnlyList<AssetSource>> ReadMeta(VirtualFileSystem files, VfsPath metaPath)
     {
@@ -106,8 +119,14 @@ internal sealed class FakeImporter : IAssetImporter, IDisposable
 
     public Result<ImportedAsset> Import(AssetImportRequest request, out IReadOnlyList<VfsPath> readPaths)
     {
-        Imports.Add(request);
-        throw new NotSupportedException();
+        lock (Imports)
+        {
+            Imports.Add(request);
+            Threads.Add(Thread.CurrentThread);
+        }
+
+        readPaths = [];
+        return Assets[request.Source.Id](request);
     }
 
     public void Dispose() => Disposals++;

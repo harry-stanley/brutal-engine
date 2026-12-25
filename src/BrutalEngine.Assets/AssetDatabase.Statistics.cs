@@ -50,6 +50,13 @@ public sealed partial class AssetDatabase
         _residentBytes += record.Size;
     }
 
+    // For an asset whose source was imported, because its size wasn't known before.
+    private void CountImported(AssetRecord record)
+    {
+        record.Size = record.Import!.Data.Length;
+        _residentBytes += record.Size;
+    }
+
     // For an asset that was loading, and is loaded now or has failed.
     private void CountCompleted()
     {

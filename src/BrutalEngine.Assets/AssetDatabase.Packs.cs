@@ -162,9 +162,5 @@ public sealed partial class AssetDatabase
     }
 
     // One asset of the catalogue: the mounted pack that has it and its entry there, or its source; and its kind.
-    private readonly record struct CatalogueEntry(AssetPack? Pack, int Index, AssetKind Kind, SourceAsset? Source)
-    {
-        // What a source depends on shows only when it's imported.
-        public ReadOnlySpan<AssetId> Dependencies => Pack is null ? [] : Pack.GetDependencies(Index);
-    }
+    private readonly record struct CatalogueEntry(AssetPack? Pack, int Index, AssetKind Kind, SourceAsset? Source);
 }

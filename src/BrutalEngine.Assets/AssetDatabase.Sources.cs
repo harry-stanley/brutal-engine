@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using BrutalEngine.Assets.Internal;
+using BrutalEngine.Assets.Packs;
 using BrutalEngine.Core;
 
 namespace BrutalEngine.Assets;
@@ -10,7 +12,9 @@ public sealed partial class AssetDatabase
 {
     // Every asset that a sidecar declares, found when the database was created. An id can be in _catalogue too: the source wins.
     private readonly Dictionary<AssetId, SourceAsset> _sources;
-    private readonly bool _isDevelopmentMode;
+
+    // Null outside development mode.
+    private readonly SourceImporter? _importer;
 
     /// <summary>
     /// Whether the database is in development mode: whether it was created with an
@@ -23,7 +27,7 @@ public sealed partial class AssetDatabase
         get
         {
             ThrowIfUnusable("AssetDatabase.IsDevelopmentMode");
-            return _isDevelopmentMode;
+            return _importer is not null;
         }
     }
 
@@ -42,9 +46,51 @@ public sealed partial class AssetDatabase
     // The entry of an asset that is known to be in the catalogue.
     private CatalogueEntry Find(AssetId id) => TryFind(id, out CatalogueEntry entry) ? entry : throw new KeyNotFoundException($"Asset {id} isn't in the catalogue.");
 
-    // Why a source can't be loaded.
-    // TODO(#989): import it.
-    private static EngineError ErrorOf(AssetId id, SourceAsset source) => source.Clash is string clash
-        ? new EngineError(ErrorKind.InvalidData, $"asset {id}: it {clash}")
-        : new EngineError(ErrorKind.Unsupported, $"asset {id}: it comes from its source {source.Path}, and loading sources isn't supported yet");
+    // What an asset in the catalogue depends on, as far as it is known: a source tells it only when it is imported.
+    private ReadOnlySpan<AssetId> DependenciesOf(AssetId id)
+    {
+        CatalogueEntry entry = Find(id);
+        return entry.Pack is AssetPack pack ? pack.GetDependencies(entry.Index)
+            : TryGetRecord(id, out AssetRecord? record) && record.Import is ImportedContent content ? content.Dependencies
+            : [];
+    }
+
+    // Whether an asset has to be imported before it can be loaded.
+    private bool NeedsImport(AssetId id) =>
+        Find(id).Source is not null && !(TryGetRecord(id, out AssetRecord? record) && record.Import is not null);
+
+    // Keeps what came of an import. An asset that was looked up is looked up again, because only now it's known what it depends
+    // on. One without references isn't: the next unloads drop it, unless something finds it imported before that.
+    private void TakeImport(AssetRecord record, ImportedContent content)
+    {
+        record.Import = content;
+        CountImported(record);
+        if (!record.IsLookedUp)
+        {
+            return;
+        }
+
+        LetGoOfDependencies(record);
+        if (record.References > 0)
+        {
+            LookUp(record, record.Rank, isImported: true);
+        }
+    }
+
+    // Gives everything that waits for an asset, directly or not, a new place, in the order of the old ones. The asset itself has
+    // just got a new one, behind what it depends on, and each of these has to stay behind it.
+    private void MoveWaitersBehind(AssetRecord record)
+    {
+        List<AssetRecord> waiting = [record];
+        HashSet<AssetRecord> seen = [];
+        for (int i = 0; i < waiting.Count; i++)
+        {
+            waiting.AddRange(waiting[i].Waiters.Where(seen.Add));
+        }
+
+        foreach (AssetRecord waiter in waiting.Skip(1).OrderBy(waiter => waiter.Place))
+        {
+            waiter.Place = _nextPlace++;
+        }
+    }
 }
