@@ -98,7 +98,7 @@ internal static class InputMapRules
     /// <summary>Whether a text is the name of a map, a context or an action: <see cref="NameGrammar"/>. Doesn't allocate.</summary>
     /// <param name="name">The text.</param>
     /// <returns><see langword="true"/> when it is one.</returns>
-    internal static bool IsName(string name) // checked by hand: no Regex, so nothing is compiled or cached
+    internal static bool IsName(ReadOnlySpan<char> name) // checked by hand: no Regex, so nothing is compiled or cached
     {
         if (name.Length is 0 or > MaxNameLength || !IsLetterOrDigit(name[0]))
         {

@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using BrutalEngine.Core;
 using BrutalEngine.Input.Recording;
 
 namespace BrutalEngine.Input;
@@ -35,6 +36,31 @@ public sealed class InputRecording
     /// gives the recorded input the same meaning. Doesn't allocate.
     /// </summary>
     public ReadOnlySpan<byte> MapHash => _bytes.AsSpan(RecordingFormat.MapHashOffset, RecordingFormat.HashSize);
+
+    /// <summary>
+    /// Reads a recording from the bytes of a file. The file can come from anyone: a damaged or a hostile one is refused.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Everything is checked here, so a recording that is read can be replayed from start to end. Whether it fits a game's
+    /// input map isn't: compare <see cref="MapHash"/> with the map's <see cref="InputMap.ContentHash"/>.
+    /// </para>
+    /// <para>
+    /// The time grows with the length. Allocates a copy of the bytes once they are checked. Before that, only the player's
+    /// bindings in the file, at most 1 MiB of text, and the message of a failure need memory.
+    /// </para>
+    /// </remarks>
+    /// <param name="bytes">The whole file. Copied: it can change afterwards.</param>
+    /// <returns>
+    /// The recording, or the first failure, whose message names the value and its offset in the file. The checks go through the
+    /// file from its start, but the hash at its end comes right after the header, so a damaged file is called that.
+    /// <see cref="ErrorKind.Unsupported"/> when a newer version of the engine or of the game has recorded it: a higher
+    /// version of the format or of the bindings, or something in it that this version can't replay (gamepads, custom
+    /// controls, more than one player, and so far any frame).
+    /// <see cref="ErrorKind.InvalidData"/> for everything else.
+    /// </returns>
+    public static Result<InputRecording> Read(ReadOnlySpan<byte> bytes) =>
+        RecordingChecker.FirstError(bytes) is { } error ? error : new InputRecording([.. bytes]);
 
     /// <summary>Copies the recording's bytes, for a file: the same bytes on every call. Allocates.</summary>
     /// <returns>The bytes, in a new array.</returns>
