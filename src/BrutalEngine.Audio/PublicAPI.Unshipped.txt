@@ -49,6 +49,7 @@ BrutalEngine.Audio.AudioEngine.GetBus(string! name) -> BrutalEngine.Audio.AudioB
 BrutalEngine.Audio.AudioEngine.GetState(BrutalEngine.Audio.AudioVoice voice) -> BrutalEngine.Audio.AudioVoiceState
 BrutalEngine.Audio.AudioEngine.IsPlaying(BrutalEngine.Audio.AudioVoice voice) -> bool
 BrutalEngine.Audio.AudioEngine.Master.get -> BrutalEngine.Audio.AudioBus
+BrutalEngine.Audio.AudioEngine.OpenStream(System.IO.Stream! payload) -> BrutalEngine.Audio.IAudioStreamSource!
 BrutalEngine.Audio.AudioEngine.OutputFormat.get -> BrutalEngine.Audio.AudioFormat
 BrutalEngine.Audio.AudioEngine.Play(BrutalEngine.Audio.AudioClip! clip, in BrutalEngine.Audio.AudioPlayOptions options) -> BrutalEngine.Audio.AudioVoice
 BrutalEngine.Audio.AudioEngine.Play(BrutalEngine.Audio.IAudioStreamSource! source, in BrutalEngine.Audio.AudioPlayOptions options) -> BrutalEngine.Audio.AudioVoice
@@ -351,6 +352,7 @@ BrutalEngine.Audio.IAudioEngine.GetBus(string! name) -> BrutalEngine.Audio.Audio
 BrutalEngine.Audio.IAudioEngine.GetState(BrutalEngine.Audio.AudioVoice voice) -> BrutalEngine.Audio.AudioVoiceState
 BrutalEngine.Audio.IAudioEngine.IsPlaying(BrutalEngine.Audio.AudioVoice voice) -> bool
 BrutalEngine.Audio.IAudioEngine.Master.get -> BrutalEngine.Audio.AudioBus
+BrutalEngine.Audio.IAudioEngine.OpenStream(System.IO.Stream! payload) -> BrutalEngine.Audio.IAudioStreamSource!
 BrutalEngine.Audio.IAudioEngine.OutputFormat.get -> BrutalEngine.Audio.AudioFormat
 BrutalEngine.Audio.IAudioEngine.Play(BrutalEngine.Audio.AudioClip! clip, in BrutalEngine.Audio.AudioPlayOptions options) -> BrutalEngine.Audio.AudioVoice
 BrutalEngine.Audio.IAudioEngine.Play(BrutalEngine.Audio.IAudioStreamSource! source, in BrutalEngine.Audio.AudioPlayOptions options) -> BrutalEngine.Audio.AudioVoice

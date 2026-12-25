@@ -37,6 +37,7 @@ public sealed class AudioEngineTests : IDisposable
         "BrutalEngine.Audio.AudioVoice Play(BrutalEngine.Audio.AudioClip! clip, in BrutalEngine.Audio.AudioPlayOptions options)",
         "BrutalEngine.Audio.AudioVoice Play(BrutalEngine.Audio.IAudioStreamSource! source, in BrutalEngine.Audio.AudioPlayOptions options)",
         "BrutalEngine.Audio.AudioVoiceState GetState(BrutalEngine.Audio.AudioVoice voice)",
+        "BrutalEngine.Audio.IAudioStreamSource! OpenStream(System.IO.Stream! payload)",
         "BrutalEngine.Core.Result SetBusEffect(BrutalEngine.Audio.AudioBus bus, System.Int32 slot, in BrutalEngine.Audio.Effects.AudioEffectSettings settings)",
         "BrutalEngine.Core.Result ApplySetup(BrutalEngine.Audio.AudioMixerSetup! setup, System.Collections.Generic.IReadOnlyDictionary<System.String!, System.Func<BrutalEngine.Audio.Effects.IAudioEffect!>!>? customEffects)",
         "System.ReadOnlySpan<BrutalEngine.Audio.AudioEvent> Events { get; }",
@@ -59,7 +60,7 @@ public sealed class AudioEngineTests : IDisposable
 
     public static TheoryData<string> MembersButDispose =>
     [
-        "Backend", "OutputFormat", "Time", "Master", "Update", "Play", "Play(stream)", "Stop", "Stop(at)", "SetPaused", "SetVolume", "SetPitch", "SetPan",
+        "Backend", "OutputFormat", "Time", "Master", "Update", "Play", "Play(stream)", "OpenStream", "Stop", "Stop(at)", "SetPaused", "SetVolume", "SetPitch", "SetPan",
         "SetPosition", "IsPlaying", "GetState", "GetBus", "TryGetBus", "SetBusEffect", "Setup",
         "ApplySetup", "Events",
     ];
@@ -446,6 +447,9 @@ public sealed class AudioEngineTests : IDisposable
                 break;
             case "Play(stream)":
                 _ = engine.Play((IAudioStreamSource)null!, default);
+                break;
+            case "OpenStream":
+                _ = engine.OpenStream(null!);
                 break;
             case "Stop":
                 _ = engine.Stop(default);

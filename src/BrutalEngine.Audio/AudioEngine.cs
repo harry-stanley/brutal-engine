@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -54,7 +55,9 @@ namespace BrutalEngine.Audio;
 /// growth and a call that throws, <see cref="Update"/>, <see cref="Events"/>, the play of a clip, the calls that take a voice and
 /// those that find a bus allocate nothing. An update that disposes replaced buses and effects frees their memory. The play of a
 /// stream allocates its ring, 128 KiB of native memory that is freed once its source is disposed, a small record, and the stream
-/// thread when it is the first.
+/// thread when it is the first. <see cref="OpenStream"/> allocates a small record. The stream thread allocates native memory of the
+/// payload's encoded length when it starts such a source, and the backend what its decoder needs; reading it then allocates
+/// nothing but what the decoder does.
 /// <see cref="Setup"/> allocates when it is first read after a change.
 /// <see cref="Dispose"/> frees the native memory.
 /// </para>
@@ -62,7 +65,8 @@ namespace BrutalEngine.Audio;
 /// Threading: the thread that calls <see cref="Create"/> owns the engine. Every member, <see cref="Dispose"/> included,
 /// throws <see cref="WrongThreadException"/> naming it when called from another thread, in every build, before it
 /// checks whether the engine is disposed. The sources of streams are called on a thread of the engine's own, so they can't call
-/// the engine: the exception ends their stream.
+/// the engine: the exception ends their stream. For the sources of <see cref="OpenStream"/> that thread also calls the allocator
+/// and <see cref="IAudioBackend.CreateDecoder"/>.
 /// </para>
 /// </remarks>
 public sealed class AudioEngine : IAudioEngine
@@ -327,6 +331,11 @@ public sealed class AudioEngine : IAudioEngine
             throw new ArgumentException("The engine already plays this source, or hasn't disposed it yet.", nameof(source));
         }
 
+        if (source is CookedStream cooked && cooked.Engine != this)
+        {
+            throw new ArgumentException("Another engine opened this source, and only that one can play it.", nameof(source));
+        }
+
         options.Validate();
         int bus = _buses.SlotForStream(options.Bus);
         if (_sources.FindStreamSlot() < 0)
@@ -360,6 +369,19 @@ public sealed class AudioEngine : IAudioEngine
             ring.Dispose();
             throw;
         }
+    }
+
+    /// <inheritdoc />
+    public IAudioStreamSource OpenStream(Stream payload)
+    {
+        ThrowIfUnusable("AudioEngine.OpenStream");
+        ArgumentNullException.ThrowIfNull(payload);
+        if (!payload.CanRead)
+        {
+            throw new ArgumentException("The stream can't be read.", nameof(payload));
+        }
+
+        return new CookedStream(this, payload, _backend, _backend?.Codecs ?? AudioCodecs.None, _allocator);
     }
 
     /// <inheritdoc />
