@@ -28,6 +28,7 @@ public sealed class ShaderPayloadTests
         { Hex("a", 256), null },
         { Hex("\u00E9", 128), null }, // 256 bytes
         { "f09f9880e282ac", null }, // U+1F600 and U+20AC
+        { "2065cc8120", null }, // kept as it is: spaces around U+0065 and U+0301, not composed
         { "", "{0}.nameLength 0, expected 1 to 256" },
         { Hex("a", 257), "{0}.nameLength 257, expected 1 to 256" },
         { Hex("\u00E9", 129), "{0}.nameLength 258, expected 1 to 256" },
@@ -142,6 +143,7 @@ public sealed class ShaderPayloadTests
     [InlineData(All, new uint[] { 190, 2, 256 }, "vertexInputs[1].reserved at 10 is 0x0100, expected 0")]
     [InlineData(All, new uint[] { 202, 2, 0x8000 }, "vertexInputs[2].reserved at 10 is 0x8000, expected 0")]
     [InlineData("no vertex", new uint[] { }, "VertexInputCount 2, expected 0 without a vertex entry point")]
+    [InlineData("no vertex", new uint[] { 48, 2, 4, 50, 4, 0x1_0001, 54, 2, 1 }, "VertexInputCount 2, expected 0 without a vertex entry point")] // compute
     [InlineData("fragment", new uint[] { 10, 2, 4, 12, 2, 1 }, "PushConstantStages 0x0001, expected only the entry points' stages, 0x0002")]
     [InlineData("fragment", new uint[] { 10, 2, 4, 12, 2, 6 }, "PushConstantStages 0x0006, expected only the entry points' stages, 0x0002")]
     public void Read_BrokenField_Fails(string name, uint[] changes, string message) => AssertFails(message, Broken(name, changes));
@@ -221,9 +223,10 @@ public sealed class ShaderPayloadTests
         ];
         foreach ((string name, string shown) in rows)
         {
+            // The first one's name has a soft hyphen more, which a message may cut off and a culture ignores.
             ShaderPayloadBuilder twice = new()
             {
-                EntryPoints = [("first", 1, 0, 0, 0, ShaderPayloadBuilder.ShortestCode), (name, 1, 0, 0, 0, ShaderPayloadBuilder.ShortestCode), (name, 2, 0, 0, 0, ShaderPayloadBuilder.ShortestCode)],
+                EntryPoints = [(name + "\u00AD", 1, 0, 0, 0, ShaderPayloadBuilder.ShortestCode), (name, 1, 0, 0, 0, ShaderPayloadBuilder.ShortestCode), (name, 2, 0, 0, 0, ShaderPayloadBuilder.ShortestCode)],
             };
 
             AssertFails($"entryPoints[2].name '{shown}' is also entryPoints[1]'s, expected another", twice.Build());
