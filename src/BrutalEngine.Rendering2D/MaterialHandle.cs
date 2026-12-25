@@ -9,7 +9,8 @@ namespace BrutalEngine.Rendering2D;
 /// One 32-bit value: bits 0-15 hold a slot index and bits 16-31 the slot's generation. Index 0 with generation 0,
 /// <c>default(MaterialHandle)</c>, is the built-in sprite material (<see cref="IsDefault"/>). Any other value,
 /// index 0 with a non-zero generation included, is not the default. Code outside this library can only make
-/// <c>default(MaterialHandle)</c>, and nothing in it issues other handles yet: that is reserved for the material set.
+/// <c>default(MaterialHandle)</c>; every other handle comes from a <see cref="Materials.MaterialSet2D"/>, which gives each
+/// of its materials one.
 /// </para>
 /// <para>
 /// Equality compares the whole value. An immutable value: every member is safe to call from any thread, and none

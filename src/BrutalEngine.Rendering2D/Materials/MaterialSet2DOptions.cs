@@ -25,7 +25,7 @@ public sealed record MaterialSet2DOptions
 
     /// <summary>The number of materials that may be live at once.</summary>
     /// <value>4,096 by default; from 1 to 65,535.</value>
-    /// <remarks>One more can't be made until another is disposed. Nothing public makes materials yet.</remarks>
+    /// <remarks>One more can't be made until another is disposed: <see cref="MaterialSet2D.CreateMaterial"/> throws.</remarks>
     public int MaxMaterials { get; init; } = 4096;
 
     /// <summary>Throws if an option is missing or outside its documented range; returns normally otherwise.</summary>

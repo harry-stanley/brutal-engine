@@ -334,7 +334,7 @@ public sealed class MaterialTests
         new() { Name = name, Type = type, Min = min, Max = max };
 
     // Gives its items to the first reader and default ones to every later one.
-    private sealed class ReadOnceList<T>(T[] items, Action? onRead = null) : IReadOnlyList<T>
+    internal sealed class ReadOnceList<T>(T[] items, Action? onRead = null) : IReadOnlyList<T>
         where T : struct
     {
         private bool _read;

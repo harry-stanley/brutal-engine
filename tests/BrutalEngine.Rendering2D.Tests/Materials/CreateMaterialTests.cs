@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Graphics;
@@ -26,17 +27,29 @@ public sealed class CreateMaterialTests
         PushConstantStages = 1,
     };
 
-    // The rows of Failures_LeaveNothing: each way to fail at each module.
-    public static TheoryData<int, string> Steps
+    // Every binding that a material's shader can have. The vertex stage uses them too, which a material's layout leaves out.
+    private static readonly ShaderPayloadBuilder _usable = new()
+    {
+        EntryPoints = [("vertexMain", 1, 0, 0, 0, Code(1)), ("dissolve", 2, 0, 0, 0, Code(2))],
+        Bindings =
+        [
+            ("sprite", 0, 0, 3, 1, 3), ("spriteSampler", 0, 1, 5, 1, 3), ("parameters", 1, 0, 0, 1, 3), ("noise", 1, 1, 3, 1, 3),
+            ("mask", 1, 2, 3, 1, 1), ("ramp", 1, 3, 3, 1, 3), ("glow", 1, 4, 3, 1, 3), ("sampler", 1, 5, 5, 1, 3),
+        ],
+    };
+
+    // The rows of Failures_LeaveNothing: each way to fail at each of the shader's modules, and of the material's objects.
+    public static TheoryData<string, int, string> Steps
     {
         get
         {
-            TheoryData<int, string> steps = [];
+            TheoryData<string, int, string> steps = [];
             foreach (string failure in (string[])["error", "exception", "loss", "loss, recovered", "loss, set disposed", "loss, handler throws"])
             {
                 for (int step = 0; step < 3; step++)
                 {
-                    steps.Add(step, failure);
+                    steps.Add("shader", step, failure);
+                    steps.Add("material", step, failure);
                 }
             }
 
@@ -83,6 +96,70 @@ public sealed class CreateMaterialTests
         MaterialSet2D other = MaterialSet2D.Create(new MaterialSet2DOptions { Renderer = rig.Create(rig.Options).Value }).Value;
         Assert.Throws<ArgumentException>(() => other.Add(options));
         Assert.Equal((new MaterialSet2DStatistics { Materials = 1, Shaders = 1 }, default), (set.Statistics, other.Statistics));
+    }
+
+    // Which bindings the shader has: all of them, none, or the one at set:binding.
+    [Theory]
+    [InlineData("all", Filter.Nearest)]
+    [InlineData("all", Filter.Linear)]
+    [InlineData("none", Filter.Linear)]
+    [InlineData("0:0", Filter.Linear)]
+    [InlineData("0:1", Filter.Linear)]
+    [InlineData("1:0", Filter.Linear)]
+    [InlineData("1:1", Filter.Linear)]
+    [InlineData("1:2", Filter.Linear)]
+    [InlineData("1:3", Filter.Linear)]
+    [InlineData("1:4", Filter.Linear)]
+    [InlineData("1:5", Filter.Nearest)]
+    public void Objects_FollowTheReflection(string which, Filter filter)
+    {
+        using RendererRig rig = new();
+        SwapchainHandle swapchain = rig.NewSwapchain();
+        MaterialSet2D set = NewSet(rig);
+        ShaderPayloadBuilder cooked = _usable with { Bindings = [.. _usable.Bindings.Where(binding => which == "all" || which == $"{binding.Set}:{binding.Binding}")] };
+        MaterialOptions2D options = Options(set.CreateShader(cooked.Build(), "shader").Value, which) with
+        {
+            Blend = MaterialBlend.Additive,
+            Filter = filter,
+            Name = "a\u2028b",
+        };
+        (int created, int live) = (rig.Recorder.Created.Count, rig.Device.Statistics.LiveObjects);
+
+        Material material = set.CreateMaterial(options).Value;
+
+        // The layout has set 1 as the shader declares it, for the fragment stage alone.
+        object[] made = [.. rig.Recorder.Created[created..]];
+        BindGroupLayoutDescription layout = Assert.IsType<BindGroupLayoutDescription>(made[0]);
+        Assert.Equal("Rendering2D material a\\u2028b (layout)", layout.DebugName);
+        Assert.Equal(
+            cooked.Bindings.Where(binding => binding.Set == 1).Select(binding => new BindGroupLayoutEntry(binding.Binding, ShaderStages.Fragment, (BindingType)binding.Type)),
+            layout.Entries.ToArray());
+        List<object> others = [];
+        if (which is "all" or "1:0")
+        {
+            others.Add(new BufferDescription { Size = 256, Usage = BufferUsage.Uniform | BufferUsage.CopyDestination, DebugName = "Rendering2D material a\\u2028b (parameters)" });
+        }
+
+        if (which is "all" or "1:5")
+        {
+            others.Add(new SamplerDescription { MinFilter = filter, MagFilter = filter, AddressU = AddressMode.ClampToEdge, AddressV = AddressMode.ClampToEdge, DebugName = "Rendering2D material a\\u2028b (sampler)" });
+        }
+
+        Assert.Equal(others, made[1..]);
+        Assert.Equal(live + made.Length, rig.Device.Statistics.LiveObjects);
+        Assert.Equal(new MaterialSet2DStatistics { Materials = 1, Shaders = 1 }, set.Statistics);
+
+        // The material is what the options say, and its handle finds it.
+        Assert.Equal((MaterialKind.Custom, MaterialBlend.Additive, filter), (material.Kind, material.Blend, material.Filter));
+        Assert.Equal(("a\u2028b", "dissolve", options.Shader), (material.Name, material.EntryPoint, material.Shader));
+        Assert.Equal(options.Parameters, material.Parameters.ToArray());
+        Assert.Equal(options.Textures, material.Textures.ToArray());
+        Assert.True(set.TryGet(material.Handle, out Material? found));
+        Assert.Same(material, found);
+
+        // Nothing draws with it yet.
+        FramePacket2D packet = rig.NewPacket(RendererRig.At(0f, rig.Renderer.WhiteTexture) with { Material = material.Handle });
+        Assert.Throws<StaleHandleException>(() => rig.Renderer.Prepare([RendererRig.View(swapchain, packet)]));
     }
 
     // Two mistakes at once show which counts first. A refused call asks the device for nothing.
@@ -156,13 +233,93 @@ public sealed class CreateMaterialTests
         }
     }
 
+    // As Refusals, for a material. The set has room for two, and has one.
+    [Theory]
+    [InlineData("null options, full set", typeof(ArgumentNullException), "options")]
+    [InlineData("no name, full set", typeof(ArgumentException), "MaterialOptions2D.Name is ''")]
+    [InlineData("disposed shader, full set", typeof(ObjectDisposedException), "BrutalEngine.Rendering2D.Materials.Shader2D")]
+    [InlineData("another set's shader, lost device", typeof(ArgumentException), "MaterialOptions2D.Shader 'foreign' wasn't made by this material set.")]
+    [InlineData("a list that disposes the set", typeof(ObjectDisposedException), "BrutalEngine.Rendering2D.Materials.Shader2D")]
+    [InlineData("SdfText, a list that disposes the set, full set", typeof(ObjectDisposedException), "BrutalEngine.Rendering2D.Materials.MaterialSet2D")]
+    [InlineData("full set, lost device", typeof(InvalidOperationException), "MaterialSet2DOptions.MaxMaterials allows 2 ")]
+    [InlineData("SdfText, full set, lost device", typeof(InvalidOperationException), "MaterialSet2DOptions.MaxMaterials allows 2 ")]
+    [InlineData("lost device, broken rule", ErrorKind.Unavailable, "MaterialSet2D.CreateMaterial: the device is lost. Recover it before creating a material.")]
+    [InlineData("SdfText, lost device", ErrorKind.Unavailable, "MaterialSet2D.CreateMaterial: the device is lost. Recover it before creating a material.")]
+    [InlineData("SdfText", ErrorKind.Unsupported, "MaterialSet2D.CreateMaterial: only custom materials can be made yet, not SdfText.")]
+    [InlineData("BitmapText", ErrorKind.Unsupported, "MaterialSet2D.CreateMaterial: only custom materials can be made yet, not BitmapText.")]
+    [InlineData("broken rule", ErrorKind.InvalidData, "Shader 'a\\u000Ab': it has no entry point 'glow'.")]
+    [InlineData("parameters without a buffer", ErrorKind.InvalidData, "Shader 'plain': the material has parameters, but the shader has no uniform buffer at set 1, binding 0.")]
+    [InlineData("a texture without a binding", ErrorKind.InvalidData, "Shader 'plain': the material's texture 'glow' isn't a texture of set 1.")]
+    public void MaterialRefusals(string what, object expected, string message)
+    {
+        using RendererRig rig = new();
+        MaterialSet2D set = MaterialSet2D.Create(new MaterialSet2DOptions { Renderer = rig.Renderer, MaxMaterials = 2 }).Value;
+        MaterialSet2D other = MaterialSet2D.Create(new MaterialSet2DOptions { Renderer = rig.Create(rig.Options).Value }).Value;
+        Shader2D foreign = other.CreateShader(_usable.Build(), "foreign").Value;
+        Shader2D plain = set.CreateShader(new ShaderPayloadBuilder { EntryPoints = [("dissolve", 2, 0, 0, 0, Code(1))] }.Build(), "plain").Value;
+        MaterialOptions2D valid = Options(set.CreateShader(_usable.Build(), "a\nb").Value);
+        _ = set.CreateMaterial(valid).Value;
+        if (Has("full set"))
+        {
+            _ = set.CreateMaterial(valid).Value;
+        }
+
+        MaterialOptions2D options = !what.Contains("Text", StringComparison.Ordinal) ? valid
+            : new() { Kind = what.StartsWith("Sdf", StringComparison.Ordinal) ? MaterialKind.SdfText : MaterialKind.BitmapText };
+        options = Has("null options") ? null!
+            : Has("no name") ? options with { Name = "" }
+            : Has("another set's shader") ? options with { Shader = foreign }
+            : Has("a list that disposes the set") ? options with { Parameters = new MaterialTests.ReadOnceList<MaterialParameter2D>([], set.Dispose) }
+            : Has("broken rule") ? options with { EntryPoint = "glow" }
+            : Has("parameters without a buffer") ? options with { Shader = plain }
+            : Has("a texture without a binding") ? options with { Shader = plain, Parameters = [] }
+            : options;
+        if (Has("disposed shader"))
+        {
+            options.Shader!.Dispose();
+        }
+
+        if (Has("lost device"))
+        {
+            rig.LoseDevice();
+        }
+
+        (int created, int live, MaterialSet2DStatistics before) = (rig.Recorder.Created.Count, rig.Device.Statistics.LiveObjects, set.Statistics);
+
+        Result<Material> result = default;
+        Exception? thrown = Record.Exception(() => result = set.CreateMaterial(options));
+
+        if (expected is Type type)
+        {
+            Assert.IsType(type, thrown);
+            Assert.Contains(message, thrown is ObjectDisposedException disposed ? disposed.ObjectName : thrown.Message, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Null(thrown);
+            Assert.Equal(new EngineError((ErrorKind)expected, message), result.Error);
+        }
+
+        Assert.Equal(created, rig.Recorder.Created.Count);
+        if (!Has("a list that disposes the set"))
+        {
+            Assert.Equal((live, before), (rig.Device.Statistics.LiveObjects, set.Statistics));
+        }
+
+        bool Has(string part) => what.Contains(part, StringComparison.Ordinal);
+    }
+
+    // The set has a shader and a material already, which only a recovery or the set's disposal ends.
     [Theory]
     [MemberData(nameof(Steps))]
-    public void Failures_LeaveNothing(int step, string failure)
+    public void Failures_LeaveNothing(string what, int step, string failure)
     {
         using RendererRig rig = new();
         MaterialSet2D set = NewSet(rig);
-        int live = rig.Device.Statistics.LiveObjects;
+        int none = rig.Device.Statistics.LiveObjects;
+        MaterialOptions2D options = Options(set.CreateShader(_usable.Build(), "first").Value);
+        _ = set.CreateMaterial(options).Value;
+        Assert.Equal(none + 5, rig.Device.Statistics.LiveObjects);
         InvalidOperationException exception = new("Thrown by the test.");
         rig.Recorder.FailAt = rig.Recorder.Created.Count + step;
         if (failure == "exception")
@@ -171,7 +328,7 @@ public sealed class CreateMaterialTests
         }
         else if (failure != "error")
         {
-            // The device's handlers run before CreateShader has cleaned up.
+            // The device's handlers run before the call has cleaned up.
             rig.Recorder.Error = new EngineError(ErrorKind.Unavailable, "Scripted loss.", 9);
             rig.Device.DeviceLost += (_, _) =>
             {
@@ -191,8 +348,9 @@ public sealed class CreateMaterialTests
             };
         }
 
-        Result<Shader2D> result = default;
-        Exception? thrown = Record.Exception(() => result = set.CreateShader(_cooked.Build(), "dissolve"));
+        EngineError error = default;
+        Exception? thrown = Record.Exception(
+            () => error = what == "shader" ? set.CreateShader(_cooked.Build(), "dissolve").Error : set.CreateMaterial(options).Error);
 
         if (failure is "exception" or "loss, handler throws")
         {
@@ -201,23 +359,67 @@ public sealed class CreateMaterialTests
         else
         {
             Assert.Null(thrown);
-            Assert.Equal(rig.Recorder.Error, result.Error);
+            Assert.Equal(rig.Recorder.Error, error);
         }
 
-        Assert.Equal(live, rig.Device.Statistics.LiveObjects);
+        bool isEnded = failure is "loss, recovered" or "loss, set disposed";
+        Assert.Equal(isEnded ? none : none + 5, rig.Device.Statistics.LiveObjects);
+        if (failure != "loss, set disposed")
+        {
+            Assert.Equal(isEnded ? default : new MaterialSet2DStatistics { Materials = 1, Shaders = 1 }, set.Statistics);
+        }
+
         Assert.Equal(failure is "loss" or "loss, set disposed" or "loss, handler throws", rig.Device.IsLost);
 
-        // The next one works, once the device does.
+        // The next ones work, once the device does. No place was used up.
         if (rig.Device.IsLost)
         {
             Assert.True(rig.Device.Recover().IsSuccess);
         }
 
+        bool hasFirst = failure is "error" or "exception";
         MaterialSet2D next = failure == "loss, set disposed" ? NewSet(rig) : set;
-        Assert.Equal(default, next.Statistics);
-        _ = next.CreateShader(_cooked.Build(), "next").Value;
-        Assert.Equal((live + 3, 1), (rig.Device.Statistics.LiveObjects, next.Statistics.Shaders));
-        Assert.DoesNotContain(rig.Log, line => line.Category == "Rendering2D");
+        Assert.Equal(hasFirst ? new MaterialSet2DStatistics { Materials = 1, Shaders = 1 } : default, next.Statistics);
+        Shader2D shader = next.CreateShader(_usable.Build(), "next").Value;
+        Material material = next.CreateMaterial(Options(shader)).Value;
+        Assert.Equal(hasFirst ? new MaterialHandle(2, 1) : new MaterialHandle(1, (ushort)(next == set ? 2 : 1)), material.Handle);
+        Assert.Equal(none + (hasFirst ? 10 : 5), rig.Device.Statistics.LiveObjects);
+        Assert.Equal(
+            failure is "loss" or "loss, recovered" or "loss, handler throws" ? ["1 materials and 1 shaders"] : [],
+            rig.Log.Where(line => line.Category == "Rendering2D").Select(line => line.Message.Split(": ")[1].Split('.')[0]));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DisposedShader_LivesOn(bool isLost)
+    {
+        using RendererRig rig = new();
+        MaterialSet2D set = NewSet(rig);
+        int none = rig.Device.Statistics.LiveObjects;
+        Shader2D shader = set.CreateShader(_usable.Build(), "shader").Value;
+        MaterialOptions2D options = Options(shader);
+        Material[] materials = [set.CreateMaterial(options).Value, set.CreateMaterial(options).Value];
+        if (isLost)
+        {
+            rig.LoseDevice();
+        }
+
+        // The two modules stay for the materials, however often the shader is disposed.
+        shader.Dispose();
+        shader.Dispose();
+        AssertLeft(2, none + 8);
+        Assert.Equal(typeof(Shader2D).FullName, Assert.Throws<ObjectDisposedException>(() => set.CreateMaterial(options)).ObjectName);
+        Assert.All(materials, material => Assert.Same(shader, material.Shader));
+
+        materials[1].Dispose();
+        materials[1].Dispose();
+        AssertLeft(1, none + 5);
+        materials[0].Dispose();
+        AssertLeft(0, none);
+
+        void AssertLeft(int count, int live) => Assert.Equal(
+            (new MaterialSet2DStatistics { Materials = count }, live), (set.Statistics, rig.Device.Statistics.LiveObjects));
     }
 
     // The two shaders, a material that uses the first one, the set and the renderer: "1", "2", "m", "s", "r".
@@ -237,10 +439,10 @@ public sealed class CreateMaterialTests
             MaterialSet2D set = NewSet(rig);
             Dictionary<string, Shader2D> shaders = new()
             {
-                ["1"] = set.CreateShader(_cooked.Build(), "first").Value,
+                ["1"] = set.CreateShader(_usable.Build(), "first").Value,
                 ["2"] = set.CreateShader(new ShaderPayloadBuilder().Build(), "second").Value,
             };
-            Material material = set.Add(new MaterialOptions2D { Kind = MaterialKind.Custom, Shader = shaders["1"], EntryPoint = "dissolve" });
+            Material material = set.CreateMaterial(Options(shaders["1"])).Value;
             int live = rig.Device.Statistics.LiveObjects;
             if (state == "drawn")
             {
@@ -260,10 +462,12 @@ public sealed class CreateMaterialTests
                 Dispose(item);
                 _ = gone.Add(item);
                 bool isSetGone = gone.Contains("s") || gone.Contains("r");
-                int left = (gone.Contains("1") || isSetGone ? 0 : 3) + (gone.Contains("2") || isSetGone ? 0 : 1);
+
+                // The first shader's two modules stay as long as the material, which has three objects.
+                int left = isSetGone ? 0 : (gone.Contains("m") ? 0 : 3) + (gone.Contains("1") && gone.Contains("m") ? 0 : 2) + (gone.Contains("2") ? 0 : 1);
                 Assert.Equal((gone.Contains("1") || isSetGone, gone.Contains("2") || isSetGone), (shaders["1"].IsDisposed, shaders["2"].IsDisposed));
                 Assert.Equal(gone.Contains("m") || isSetGone, material.IsDisposed);
-                Assert.Equal(gone.Contains("r") ? 0 : live - 4 + left, rig.Device.Statistics.LiveObjects);
+                Assert.Equal(gone.Contains("r") ? 0 : live - 6 + left, rig.Device.Statistics.LiveObjects);
                 if (!isSetGone)
                 {
                     int count = (gone.Contains("1") ? 0 : 1) + (gone.Contains("2") ? 0 : 1);
@@ -301,8 +505,7 @@ public sealed class CreateMaterialTests
             Renderer2D renderer = Renderer2D.Create(rig.Options with { Device = device }).Value;
             MaterialSet2D set = MaterialSet2D.Create(new MaterialSet2DOptions { Renderer = renderer }).Value;
             int live = device.Statistics.LiveObjects;
-            Shader2D[] shaders = [.. Enumerable.Range(0, 6).Select(shader => shader < 4 ? 15 : 16).Select(count => set.CreateShader(
-                new ShaderPayloadBuilder { EntryPoints = [.. Enumerable.Range(0, count).Select(i => ($"e{i}", (ushort)2, (ushort)0, (ushort)0, (ushort)0, ShaderPayloadBuilder.ShortestCode))] }.Build(), "many").Value)];
+            Shader2D[] shaders = [.. Enumerable.Range(0, 6).Select(shader => shader < 4 ? 15 : 16).Select(count => set.CreateShader(ManyModules(count), "many").Value)];
             Assert.Equal(FrameStatus.Ready, device.BeginFrame(out CommandList commands));
             Assert.Equal(FrameStatus.Ready, device.SubmitFrame(commands));
             Assert.All(shaders[..4], shader => shader.Dispose());
@@ -318,6 +521,56 @@ public sealed class CreateMaterialTests
             renderer.Dispose();
             Assert.All(shaders, shader => Assert.True(shader.IsDisposed));
             device.ThrowIfLeaks();
+        }
+
+        memory.ThrowIfLeaks();
+    }
+
+    // A material whose shader is disposed: its sampler, buffer and layout and the shader's two modules go in this order, as many
+    // as the queue still has room for.
+    [Theory]
+    [InlineData(0, "material")]
+    [InlineData(1, "material")]
+    [InlineData(2, "material")]
+    [InlineData(3, "material")]
+    [InlineData(4, "material")]
+    [InlineData(0, "set")]
+    [InlineData(4, "set")]
+    public void QueueCannotGrow_NextDisposeGoesOnWithAMaterial(int room, string next)
+    {
+        using RendererRig rig = new();
+        PlanningAllocator memory = new();
+        using (GraphicsDevice device = GraphicsDevice.Create(rig.Backend, new GraphicsDeviceOptions { Logger = rig.Options.Logger, Allocator = memory }).Value)
+        {
+            using Renderer2D renderer = Renderer2D.Create(rig.Options with { Device = device }).Value;
+            using MaterialSet2D set = MaterialSet2D.Create(new MaterialSet2DOptions { Renderer = renderer }).Value;
+            int none = device.Statistics.LiveObjects;
+            Shader2D shader = set.CreateShader(_usable.Build(), "shader").Value;
+            Material material = set.CreateMaterial(Options(shader)).Value;
+            Shader2D[] others = [.. Enumerable.Range(0, 4).Select(i => set.CreateShader(ManyModules(i == 0 ? 16 - room : 16), "many").Value)];
+            Assert.Equal(FrameStatus.Ready, device.BeginFrame(out CommandList commands));
+            Assert.Equal(FrameStatus.Ready, device.SubmitFrame(commands));
+            Assert.All(others, other => other.Dispose());
+            shader.Dispose();
+            Assert.Equal(none + 5, device.Statistics.LiveObjects);
+
+            memory.FailAfter = 0;
+            Assert.Same(memory.Failure, Assert.Throws<InsufficientMemoryException>(material.Dispose));
+
+            // It is disposed all the same.
+            Assert.Equal(none + 5 - room, device.Statistics.LiveObjects);
+            Assert.Equal((true, false, default), (material.IsDisposed, set.TryGet(material.Handle, out _), set.Statistics));
+            if (next == "set")
+            {
+                set.Dispose();
+            }
+            else
+            {
+                material.Dispose();
+                Assert.Null(set.Newest);
+            }
+
+            Assert.Equal(none, device.Statistics.LiveObjects);
         }
 
         memory.ThrowIfLeaks();
@@ -343,8 +596,13 @@ public sealed class CreateMaterialTests
         using GpuOwnerRegistration probe = rig.Device.RegisterOwner(new LossProbe(device => seen.Add((device.Statistics.LiveObjects, set!.Statistics))));
         set = MaterialSet2D.Create(new MaterialSet2DOptions { Renderer = renderer, Logger = logger }).Value;
         int objects = rig.Device.Statistics.LiveObjects;
-        Shader2D[] shaders = [.. Enumerable.Range(0, shaderCount).Select(i => set.CreateShader(_cooked.Build(), $"shader {i}").Value)];
-        Material[] materials = [.. Enumerable.Range(0, materialCount).Select(_ => set.Add(new MaterialOptions2D { Kind = MaterialKind.SdfText }))];
+        Shader2D[] shaders = [.. Enumerable.Range(0, shaderCount).Select(i => set.CreateShader(_usable.Build(), $"shader {i}").Value)];
+
+        // Every second material uses the first of them, the others one that is disposed before the loss.
+        Shader2D held = set.CreateShader(_usable.Build(), "held").Value;
+        Material[] materials = [.. Enumerable.Range(0, materialCount).Select(i => set.CreateMaterial(Options(i % 2 == 1 ? shaders[0] : held)).Value)];
+        held.Dispose();
+        int made = (2 * shaderCount) + (3 * materialCount) + (materialCount > 0 ? 2 : 0);
         MaterialHandle[] handles = [.. materials.Select(material => material.Handle)];
 
         // Nothing changes until the recovery.
@@ -362,7 +620,7 @@ public sealed class CreateMaterialTests
         Assert.True(rig.Device.Recover().IsSuccess);
 
         // The device still counted every object then: the set destroyed none itself.
-        Assert.Equal([(objects + (3 * shaderCount), default)], seen);
+        Assert.Equal([(objects + made, default)], seen);
         Assert.Equal((objects, default), (rig.Device.Statistics.LiveObjects, set.Statistics));
         Assert.All(shaders, shader => Assert.True(shader.IsDisposed));
         Assert.All(materials, material => Assert.True(material.IsDisposed));
@@ -378,12 +636,13 @@ public sealed class CreateMaterialTests
                 Assert.Single(lines));
         }
 
-        // Their own disposal does nothing any more, and new ones can be made.
+        // New ones can be made, and the disposal of the old ones does nothing any more.
+        _ = set.CreateMaterial(Options(set.CreateShader(_usable.Build(), "new").Value)).Value;
+        Assert.All(materials, material => material.Dispose());
         Assert.All(shaders, shader => shader.Dispose());
-        _ = set.CreateShader(_cooked.Build(), "new").Value;
-        Assert.Equal((objects + 3, 1), (rig.Device.Statistics.LiveObjects, set.Statistics.Shaders));
+        Assert.Equal((objects + 5, new MaterialSet2DStatistics { Materials = 1, Shaders = 1 }), (rig.Device.Statistics.LiveObjects, set.Statistics));
 
-        // A second loss ends the new one alone.
+        // A second loss ends the new ones alone.
         rig.LoseDevice();
         if (sinkThrows)
         {
@@ -391,10 +650,26 @@ public sealed class CreateMaterialTests
         }
 
         Assert.True(rig.Device.Recover().IsSuccess);
-        Assert.Contains("0 materials and 1 shaders", lines[^1].Item3, StringComparison.Ordinal);
+        Assert.Contains("1 materials and 1 shaders", lines[^1].Item3, StringComparison.Ordinal);
     }
 
     private static MaterialSet2D NewSet(RendererRig rig) => MaterialSet2D.Create(new MaterialSet2DOptions { Renderer = rig.Renderer }).Value;
+
+    // Options that use everything the shader of _usable has, or nothing.
+    private static MaterialOptions2D Options(Shader2D shader, string which = "all") => new()
+    {
+        Kind = MaterialKind.Custom,
+        Shader = shader,
+        EntryPoint = "dissolve",
+        Parameters = which == "all" ? [new() { Name = "edge", Max = 1f, Value = new Vector4(0.25f, 0f, 0f, 0f) }] : [],
+        Textures = which == "all" ? [new() { Name = "glow" }, new() { Name = "noise" }] : [],
+    };
+
+    // A shader with many entry points, each with the shortest code.
+    private static byte[] ManyModules(int count) => new ShaderPayloadBuilder
+    {
+        EntryPoints = [.. Enumerable.Range(0, count).Select(i => ($"e{i}", (ushort)2, (ushort)0, (ushort)0, (ushort)0, ShaderPayloadBuilder.ShortestCode))],
+    }.Build();
 
     // The shortest code with one more word for each entry point, so no two have the same length or content.
     private static byte[] Code(int words) => [.. ShaderPayloadBuilder.ShortestCode, .. Enumerable.Range(1, words * 4).Select(i => (byte)(i * 7))];

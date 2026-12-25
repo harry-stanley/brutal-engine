@@ -10,6 +10,6 @@ public readonly record struct MaterialSet2DStatistics
     /// <summary>Gets the number of materials that aren't disposed.</summary>
     public int Materials { get; init; }
 
-    /// <summary>Gets the number of shaders that aren't disposed.</summary>
+    /// <summary>Gets the number of shaders that aren't disposed, whether or not a material still uses a disposed one.</summary>
     public int Shaders { get; init; }
 }

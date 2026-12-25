@@ -5,8 +5,8 @@ namespace BrutalEngine.Rendering2D.Materials;
 /// (docs/design/rendering2d-materials.md, section 1).
 /// </summary>
 /// <remarks>
-/// <see cref="Custom"/> is <c>default(MaterialKind)</c>. Nothing public makes materials yet, and nothing draws them. The
-/// values are fixed: new members are only ever added, never renumbered.
+/// <see cref="Custom"/> is <c>default(MaterialKind)</c>, and the only kind that <see cref="MaterialSet2D.CreateMaterial"/>
+/// makes for now. Nothing draws materials yet. The values are fixed: new members are only ever added, never renumbered.
 /// </remarks>
 public enum MaterialKind
 {

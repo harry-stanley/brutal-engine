@@ -6,8 +6,8 @@ namespace BrutalEngine.Rendering2D.Materials;
 /// </summary>
 /// <remarks>
 /// The output is linear colour with premultiplied alpha. <see cref="PremultipliedAlpha"/> is
-/// <c>default(MaterialBlend)</c>. Nothing public makes materials yet, and nothing draws them. The values are fixed: new
-/// members are only ever added, never renumbered.
+/// <c>default(MaterialBlend)</c>. Nothing draws materials yet. The values are fixed: new members are only ever added, never
+/// renumbered.
 /// </remarks>
 public enum MaterialBlend
 {

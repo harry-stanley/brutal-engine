@@ -1,6 +1,7 @@
 using System;
 using BrutalEngine.Core;
 using BrutalEngine.Graphics;
+using BrutalEngine.Rendering2D.Materials.Internal;
 
 namespace BrutalEngine.Rendering2D.Materials;
 
@@ -10,12 +11,13 @@ namespace BrutalEngine.Rendering2D.Materials;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A <see cref="MaterialSet2D"/> makes materials from <see cref="MaterialOptions2D"/>, and <see cref="Handle"/> is what stands
-/// for one in a sprite. Nothing public makes one yet, and nothing draws with one. Its parameters and textures can't be read or
-/// changed yet either.
+/// <see cref="MaterialSet2D.CreateMaterial"/> makes a material from <see cref="MaterialOptions2D"/>, and <see cref="Handle"/>
+/// is what stands for it in a sprite. Nothing draws with one yet: <see cref="Renderer2D.Prepare"/> refuses its handle. Its
+/// parameters and textures can't be read or changed yet either.
 /// </para>
 /// <para>
-/// Ownership: whoever has a material made disposes it. The set disposes those that are left when it is disposed itself.
+/// Ownership: whoever has a material made disposes it. The set disposes those that are left with itself, and all of them when
+/// the graphics device recovers from a loss.
 /// </para>
 /// <para>
 /// Threading: a material belongs to its set's thread. Every member checks that first, <see cref="Dispose"/> and
@@ -24,7 +26,7 @@ namespace BrutalEngine.Rendering2D.Materials;
 /// itself still work; the other members throw <see cref="ObjectDisposedException"/>.
 /// </para>
 /// <para>
-/// No member allocates, except when it throws.
+/// No member but <see cref="Dispose"/> allocates, except when it throws.
 /// </para>
 /// </remarks>
 public sealed class Material : IDisposable
@@ -34,6 +36,7 @@ public sealed class Material : IDisposable
     private readonly MaterialOptions2D _options;
     private readonly MaterialParameter2D[] _parameters;
     private readonly MaterialTextureEntry[] _textures;
+    private readonly MaterialGpuObjects? _gpuObjects;
     private MaterialHandle _handle;
     private bool _disposed;
 
@@ -42,7 +45,13 @@ public sealed class Material : IDisposable
     /// <param name="options">The options, which were checked for this set. Their lists aren't used.</param>
     /// <param name="parameters">The checked parameters. Not copied.</param>
     /// <param name="textures">The checked textures. Not copied.</param>
-    internal Material(MaterialSet2D set, MaterialOptions2D options, MaterialParameter2D[] parameters, MaterialTextureEntry[] textures)
+    /// <param name="gpuObjects">The GPU objects, which the material owns from here on, or <see langword="null"/> for none.</param>
+    internal Material(
+        MaterialSet2D set,
+        MaterialOptions2D options,
+        MaterialParameter2D[] parameters,
+        MaterialTextureEntry[] textures,
+        MaterialGpuObjects? gpuObjects = null)
     {
         _owner = ThreadAffinity.CurrentThread();
         _set = set;
@@ -51,6 +60,7 @@ public sealed class Material : IDisposable
         _options = options with { Parameters = [], Textures = [] };
         _parameters = parameters;
         _textures = textures;
+        _gpuObjects = gpuObjects;
     }
 
     /// <summary>Gets the handle that stands for the material.</summary>
@@ -128,20 +138,31 @@ public sealed class Material : IDisposable
     private Material? Newer { get; set; }
 
     /// <summary>
-    /// Ends the material and frees its place in the set: its handle is stale from then on. Calling it again does nothing.
+    /// Ends the material, frees its place in the set and destroys its GPU objects: its handle is stale from then on. Calling
+    /// it again does nothing.
     /// </summary>
+    /// <remarks>
+    /// The graphics device keeps each object until the frames that may use it have completed. The GPU objects of a shader that
+    /// is disposed go with the last of its materials. Works on a lost device, and after the device's own disposal.
+    /// </remarks>
     /// <exception cref="WrongThreadException">The calling thread isn't the set's.</exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The device had no memory to keep an object for later. The material is disposed and its place is free: another call,
+    /// or the set's <see cref="MaterialSet2D.Dispose"/>, destroys the rest.
+    /// </exception>
     public void Dispose()
     {
         _owner.ThrowIfNotCurrentThread("Material.Dispose");
-        if (_disposed)
-        {
-            return;
-        }
-
         _disposed = true;
-        _set.Release(this);
+        _ = _set.Table.Remove(_handle);
+
+        // The set forgets the material last: if this throws, the set's own Dispose goes on with it.
+        _gpuObjects?.Destroy();
+        _set.Forget(this);
     }
+
+    /// <summary>Has <see cref="Dispose"/> make no call to the device, whose recovery discards the GPU objects.</summary>
+    internal void ForgetGpuObjects() => _gpuObjects?.Forget();
 
     /// <summary>Gives the material its handle and its place as the set's newest.</summary>
     /// <param name="handle">The handle.</param>
@@ -153,7 +174,7 @@ public sealed class Material : IDisposable
         _ = older?.Newer = this;
     }
 
-    /// <summary>Takes the material out from between its neighbours.</summary>
+    /// <summary>Takes the material out from between its neighbours. Does nothing when it isn't among them any more.</summary>
     /// <param name="newest">The set's newest.</param>
     /// <returns>The set's newest without this one, or <see langword="null"/>.</returns>
     internal Material? Detach(Material? newest)
