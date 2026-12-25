@@ -21,9 +21,9 @@ public sealed partial class AssetDatabase
     /// <summary>
     /// Loads an asset on the calling thread, after everything it depends on, and returns when it's loaded: reads its
     /// content from its pack, checks it, and gives it to the loader of its kind. An asset that is loaded already isn't read
-    /// again, and one that is queued (<see cref="Load"/>) doesn't wait for its turn. What a worker thread has started isn't
-    /// loaded twice: this waits for it, unless that load was cancelled (<see cref="ProcessCompletions"/>). It never waits for
-    /// <see cref="AssetDatabaseOptions.MaxInFlightBytes"/>.
+    /// again, and one that is queued (<see cref="Load{T}(AssetId, AssetPriority)"/>) doesn't wait for its turn. What a
+    /// worker thread has started isn't loaded twice: this waits for it, unless that load was cancelled
+    /// (<see cref="ProcessCompletions"/>). It never waits for <see cref="AssetDatabaseOptions.MaxInFlightBytes"/>.
     /// </summary>
     /// <typeparam name="T">
     /// The type of the asset's object: exactly the one the loader of its kind is registered with, not a base type or an
@@ -72,8 +72,8 @@ public sealed partial class AssetDatabase
     /// </para>
     /// <para>
     /// Nothing is kept of an asset that fails or throws here, so the next call tries again. Only one that has a handle
-    /// already, from <see cref="Load"/>, has failed then: its state is <see cref="AssetState.Failed"/>, for whoever has the
-    /// handle.
+    /// already, from <see cref="Load{T}(AssetId, AssetPriority)"/>, has failed then: its state is
+    /// <see cref="AssetState.Failed"/>, for whoever has the handle.
     /// </para>
     /// <para>
     /// The dependencies are loaded in id order, depth first. An asset holds one reference to each of its own until it's
@@ -163,7 +163,7 @@ public sealed partial class AssetDatabase
     /// <returns>The object. The database owns it, so the caller never disposes it.</returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
-    /// <exception cref="ArgumentException">As for <see cref="TryGet"/>.</exception>
+    /// <exception cref="ArgumentException">As for <see cref="TryGet{T}(AssetHandle{T}, out T)"/>.</exception>
     /// <exception cref="StaleHandleException">No asset of this database has <paramref name="handle"/>.</exception>
     /// <exception cref="InvalidOperationException">
     /// The asset isn't loaded: the message names its state, and the error of one that has failed.
@@ -183,7 +183,7 @@ public sealed partial class AssetDatabase
     /// <returns>The id the asset was loaded with.</returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
-    /// <exception cref="ArgumentException">As for <see cref="TryGet"/>.</exception>
+    /// <exception cref="ArgumentException">As for <see cref="TryGet{T}(AssetHandle{T}, out T)"/>.</exception>
     /// <exception cref="StaleHandleException">No asset of this database has <paramref name="handle"/>.</exception>
     public AssetId GetId<T>(AssetHandle<T> handle)
         where T : class

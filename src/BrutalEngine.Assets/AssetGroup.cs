@@ -104,18 +104,21 @@ public sealed class AssetGroup : IDisposable
     private bool HasEnded => Node.List is null;
 
     /// <summary>
-    /// Queues an asset to be loaded, as <see cref="AssetDatabase.Load"/> does, and adds it to the group, which holds the
-    /// reference. An asset that the group already has gets no second one.
+    /// Queues an asset to be loaded, as <see cref="AssetDatabase.Load{T}(AssetId, AssetPriority)"/> does, and adds it to
+    /// the group, which holds the reference. An asset that the group already has gets no second one.
     /// </summary>
-    /// <typeparam name="T">The type of the asset's object, as for <see cref="AssetDatabase.Load"/>.</typeparam>
+    /// <typeparam name="T">
+    /// The type of the asset's object, as for <see cref="AssetDatabase.Load{T}(AssetId, AssetPriority)"/>.
+    /// </typeparam>
     /// <param name="id">The asset's id.</param>
     /// <param name="priority">
-    /// As for <see cref="AssetDatabase.Load"/>. A higher one raises an asset that is still loading, also when the group already
-    /// has it.
+    /// As for <see cref="AssetDatabase.Load{T}(AssetId, AssetPriority)"/>. A higher one raises an asset that is still
+    /// loading, also when the group already has it.
     /// </param>
     /// <returns>
-    /// The asset's handle, the same one as from the database; or the error of <see cref="AssetDatabase.Load"/>, and then the
-    /// group is as it was. An asset that fails later stays in the group (<see cref="FailedCount"/>).
+    /// The asset's handle, the same one as from the database; or the error of
+    /// <see cref="AssetDatabase.Load{T}(AssetId, AssetPriority)"/>, and then the group is as it was. An asset that fails
+    /// later stays in the group (<see cref="FailedCount"/>).
     /// </returns>
     /// <remarks>
     /// When the game has released the group's reference to an asset, a load of it repairs the group: it keeps the new reference
@@ -123,7 +126,7 @@ public sealed class AssetGroup : IDisposable
     /// dependants is left. Otherwise someone else has a reference too, and the group can't tell that its own is gone: it gives
     /// the new one back, as for every asset that it has.
     /// <para/>
-    /// Allocates as <see cref="AssetDatabase.Load"/> does, and when the group has to grow.
+    /// Allocates as <see cref="AssetDatabase.Load{T}(AssetId, AssetPriority)"/> does, and when the group has to grow.
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The group is disposed, or its database is.</exception>

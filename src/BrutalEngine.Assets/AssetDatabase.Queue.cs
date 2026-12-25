@@ -91,7 +91,7 @@ public sealed partial class AssetDatabase
     /// </returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
-    /// <exception cref="ArgumentException">As for <see cref="TryGet"/>.</exception>
+    /// <exception cref="ArgumentException">As for <see cref="TryGet{T}(AssetHandle{T}, out T)"/>.</exception>
     /// <exception cref="StaleHandleException">No asset of this database has <paramref name="handle"/>.</exception>
     public AssetState GetState<T>(AssetHandle<T> handle)
         where T : class
@@ -113,7 +113,7 @@ public sealed partial class AssetDatabase
     /// </returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
-    /// <exception cref="ArgumentException">As for <see cref="TryGet"/>.</exception>
+    /// <exception cref="ArgumentException">As for <see cref="TryGet{T}(AssetHandle{T}, out T)"/>.</exception>
     /// <exception cref="StaleHandleException">No asset of this database has <paramref name="handle"/>.</exception>
     /// <exception cref="InvalidOperationException">The asset hasn't failed: the message names its state.</exception>
     public EngineError GetError<T>(AssetHandle<T> handle)

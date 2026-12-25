@@ -366,7 +366,7 @@ public sealed class ReferenceCountTests : IDisposable
             switch (member)
             {
                 case "Load":
-                    _database.Load<Hero>(default).ToResult().ThrowIfFailed();
+                    _database.Load<Hero>(default(AssetId)).ToResult().ThrowIfFailed();
                     break;
                 case "LoadNow":
                     _database.LoadNow<Hero>(default).ToResult().ThrowIfFailed();

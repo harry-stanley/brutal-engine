@@ -556,7 +556,7 @@ public sealed class AssetDatabaseTests : IDisposable
         // The counts, and what a load and, for a group that has ended, a dispose of it throw.
         static string Describe(AssetGroup group)
         {
-            Exception? thrown = Record.Exception(() => group.Load<Hero>(default));
+            Exception? thrown = Record.Exception(() => group.Load<Hero>(default(AssetId)));
             if (thrown is not null)
             {
                 group.Dispose();
