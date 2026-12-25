@@ -267,8 +267,8 @@ public interface IAudioEngine : IDisposable
     /// add errors of its own.
     /// </para>
     /// <para>
-    /// The codecs are those of <see cref="Backend.IAudioBackend.Codecs"/>, which this call reads. An engine without a backend has none, so
-    /// every cooked stream fails there; a source that a game makes itself plays.
+    /// The codecs are those of <see cref="Backend.IAudioBackend.Codecs"/>, which this call reads. An engine without a backend has
+    /// none, so every cooked stream fails there; a source that a game makes itself plays.
     /// </para>
     /// </remarks>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
