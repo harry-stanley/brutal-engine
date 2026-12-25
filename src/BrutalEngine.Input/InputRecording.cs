@@ -52,8 +52,9 @@ public sealed class InputRecording
     /// </remarks>
     /// <param name="bytes">The whole file. Copied: it can change afterwards.</param>
     /// <returns>
-    /// The recording, or the first failure from the start of the file on, whose message names the value and its offset in the
-    /// file. <see cref="ErrorKind.Unsupported"/> when a newer version of the engine or of the game has recorded it: a higher
+    /// The recording, or the first failure, whose message names the value and its offset in the file. The checks go through the
+    /// file from its start, but the hash at its end comes right after the header, so a damaged file is called that.
+    /// <see cref="ErrorKind.Unsupported"/> when a newer version of the engine or of the game has recorded it: a higher
     /// version of the format or of the bindings, or something in it that this version can't replay (gamepads, custom
     /// controls, more than one player, and so far any frame).
     /// <see cref="ErrorKind.InvalidData"/> for everything else.

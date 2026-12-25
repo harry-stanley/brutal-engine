@@ -654,7 +654,7 @@ Every byte without a meaning is 0, or the file is refused where that byte is.
 **What fails how.** A failure is `InvalidData`, with two exceptions that are `Unsupported`:
 
 - **A newer version** of the format (2 or above; 0 is `InvalidData`), which is judged before the hash because the rest may be laid out differently, or of the user bindings, whose failure keeps its kind and its message.
-- **What the format has and nothing here can replay,** "recorded by a newer engine": 2 to 8 players, `GamepadAssignment` 1, `GamepadsWhileUnfocused`, a gamepad or a custom control in the start block, an event of a `Gamepad*` kind or of kind 65535, a capture bit in a frame's flags, and a reserved key that isn't 0. The issue that adds the feature lifts its refusal. What the format doesn't allow at all stays `InvalidData`: 0 or more than 8 players, an assignment above 1, any other flag bit, also beside one of these, and every other kind that isn't recorded.
+- **What the format has and nothing here can replay,** "recorded by a newer engine": 2 to 8 players, `GamepadAssignment` 1, `GamepadsWhileUnfocused`, a gamepad count or a custom control count above 0 in the start block (also one above its limit, because the count is all that is read), an event of a `Gamepad*` kind or of kind 65535, a capture bit in a frame's flags, and a reserved key that isn't 0. The issue that adds the feature lifts its refusal. What the format doesn't allow at all stays `InvalidData`: 0 or more than 8 players, an assignment above 1, any other flag bit, also beside one of these, and every other kind that isn't recorded.
 
 Once custom controls are read, `Read` refuses an index outside 0-63, one that is in the start block twice, and a value that is non-finite or outside [-1, 1].
 
