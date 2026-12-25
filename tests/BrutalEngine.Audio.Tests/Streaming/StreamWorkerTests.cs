@@ -422,21 +422,40 @@ public sealed class StreamWorkerTests
     public void ThreadThatCantStart_LeavesTheSource()
     {
         int starts = 0;
-        using StreamRig rig = new(startThread: _ => starts += starts == 0 ? throw new InsufficientMemoryException($"No thread, {++starts}.") : 1);
+        using StreamRig rig = new(startThread: _ => starts += starts < 2 ? throw new InsufficientMemoryException($"No thread, {++starts}.") : 1);
         List<string> calls = [];
         ScriptedSource source = new("a", calls, 10);
 
+        _ = Assert.Throws<InsufficientMemoryException>(rig.Worker.Start);
         _ = Assert.Throws<InsufficientMemoryException>(() => rig.Add(0, source));
 
         rig.Worker.RunOnce();
         Assert.Empty(calls);
-        Assert.True(rig.Worker.IsReleased(0));
+        Assert.Equal((true, false), (rig.Worker.IsReleased(0), rig.Worker.Has(source)));
 
         // The next one tries again, and all streams have one thread.
         StreamRing ring = rig.Add(0, source);
         _ = rig.Add(1, new ScriptedSource("b", null, 10));
         rig.Worker.RunOnce();
-        Assert.Equal((2, StreamState.Ended), (starts, ring.Look(out _)));
+        Assert.Equal((3, StreamState.Ended), (starts, ring.Look(out _)));
+    }
+
+    [Fact]
+    public void Has_FromTheHandoverToTheDisposal()
+    {
+        using StreamRig rig = new();
+        ScriptedSource[] sources = [new("a", null, 10), new("b", null, 10), new("c", null, 10)];
+        _ = rig.Add(1, sources[0]);
+        _ = rig.Add(3, sources[1]);
+        AssertHas(true, true, false);
+
+        // Released, but not disposed yet.
+        rig.Worker.Release(1);
+        AssertHas(true, true, false);
+        rig.Worker.RunOnce();
+        AssertHas(false, true, false);
+
+        void AssertHas(params bool[] expected) => Assert.Equal(expected, sources.Select(rig.Worker.Has));
     }
 
     [Fact]

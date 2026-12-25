@@ -13,8 +13,8 @@ namespace BrutalEngine.Audio.Streaming;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The owner thread calls every member but <see cref="RunOnce"/>, which is the stream thread's. The thread starts with the first
-/// stream, and makes a pass over all of them every 10 ms, or at once when one is added or released. It is a background thread,
+/// The owner thread calls every member but <see cref="RunOnce"/>, which is the stream thread's. The thread starts at the first
+/// <see cref="Start"/>, and makes a pass over all of them every 10 ms, or at once when one is added or released. It is a background thread,
 /// so it never keeps a process alive.
 /// </para>
 /// <para>
@@ -22,8 +22,8 @@ namespace BrutalEngine.Audio.Streaming;
 /// thread. The ring stays the owner's, who disposes it when <see cref="IsReleased"/> says that the slot is free.
 /// </para>
 /// <para>
-/// <see cref="Add"/> allocates a small record, and the thread with the first one. A pass allocates nothing itself, except for
-/// a failure.
+/// <see cref="Prepare"/> allocates a small record, and the first <see cref="Start"/> the thread. A pass allocates nothing itself,
+/// except for a failure.
 /// </para>
 /// </remarks>
 internal sealed class StreamWorker : IDisposable
@@ -62,27 +62,55 @@ internal sealed class StreamWorker : IDisposable
         _passMilliseconds = passMilliseconds;
     }
 
-    /// <summary>Hands a source over, to be started and read on the stream thread.</summary>
-    /// <param name="slot">A free slot.</param>
-    /// <param name="voice">The voice that a failure names.</param>
-    /// <param name="source">The source. If this throws, it stays the caller's, and nothing has changed.</param>
+    /// <summary>Makes what <see cref="Add"/> hands over. The source stays the caller's until then, and none of its members is called.</summary>
+    /// <param name="source">The source.</param>
     /// <param name="start">What the source is started with.</param>
-    /// <param name="ring">A new ring, which must stay until the slot is free again.</param>
+    /// <param name="ring">A new ring, which must stay until the slot of the source is free again.</param>
+    /// <exception cref="OutOfMemoryException">There was no memory.</exception>
+    internal StreamFeed Prepare(IAudioStreamSource source, in AudioStreamStart start, StreamRing ring) =>
+        new(source, in start, ring, _failures, _log);
+
+    /// <summary>
+    /// Starts the thread if that hasn't been done, so that <see cref="Add"/> can't fail. When this throws, nothing has changed,
+    /// and the next call tries again.
+    /// </summary>
     /// <exception cref="OutOfMemoryException">There was no memory, or the thread couldn't be started.</exception>
     /// <exception cref="ThreadStartException">The thread couldn't be started.</exception>
-    internal void Add(int slot, AudioVoice voice, IAudioStreamSource source, in AudioStreamStart start, StreamRing ring)
+    internal void Start()
     {
-        Debug.Assert(IsReleased(slot), "The caller waits until the slot is free.");
-        StreamFeed feed = new(voice, source, in start, ring, _failures, _log);
         if (_thread is null)
         {
             Thread thread = new(Run) { Name = ThreadName, IsBackground = true, Priority = ThreadPriority.AboveNormal };
             _startThread(thread);
             _thread = thread;
         }
+    }
 
+    /// <summary>Hands a source over, to be started and read on the stream thread. Never throws behind <see cref="Start"/>.</summary>
+    /// <param name="slot">A free slot.</param>
+    /// <param name="voice">The voice that a failure names.</param>
+    /// <param name="feed">What <see cref="Prepare"/> made for the source.</param>
+    internal void Add(int slot, AudioVoice voice, StreamFeed feed)
+    {
+        Debug.Assert(IsReleased(slot), "The caller waits until the slot is free.");
+        feed.Voice = voice;
         Volatile.Write(ref _feeds[slot], feed);
         _ = _wake.Set();
+    }
+
+    /// <summary>Gets whether a source was handed over and isn't disposed yet.</summary>
+    /// <param name="source">The source.</param>
+    internal bool Has(IAudioStreamSource source)
+    {
+        foreach (ref StreamFeed? feed in _feeds.AsSpan())
+        {
+            if (ReferenceEquals(Volatile.Read(ref feed)?.Source, source))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

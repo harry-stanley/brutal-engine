@@ -28,7 +28,6 @@ internal sealed class StreamFeed
     private const int MinSampleRate = 8_000;
     private const int MaxSampleRate = 192_000;
 
-    private readonly AudioVoice _voice;
     private readonly IAudioStreamSource _source;
     private readonly AudioStreamStart _start;
     private readonly StreamRing _ring;
@@ -40,28 +39,31 @@ internal sealed class StreamFeed
     private bool _isDone;
     private volatile bool _isReleased;
 
-    /// <summary>Takes over a source. Calls none of its members.</summary>
-    /// <param name="voice">The voice that a failure names.</param>
-    /// <param name="source">The source; disposed by <see cref="DisposeSource"/>.</param>
+    /// <summary>Gets a source ready to be taken over. Calls none of its members.</summary>
+    /// <param name="source">The source; disposed by <see cref="DisposeSource()"/>.</param>
     /// <param name="start">What the source is started with.</param>
     /// <param name="ring">The ring to fill, which nothing has been written to.</param>
     /// <param name="failures">Where a failure goes.</param>
     /// <param name="log">Where an exception from the source's disposal goes.</param>
     internal StreamFeed(
-        AudioVoice voice,
         IAudioStreamSource source,
         in AudioStreamStart start,
         StreamRing ring,
         ManagedRing<StreamEventEntry> failures,
         LogCategory log)
     {
-        _voice = voice;
         _source = source;
         _start = start;
         _ring = ring;
         _failures = failures;
         _log = log;
     }
+
+    /// <summary>Gets the source, to tell it from others. Any thread.</summary>
+    internal IAudioStreamSource Source => _source;
+
+    /// <summary>Gets or sets the voice that a failure names. Set once, before the stream thread sees the feed.</summary>
+    internal AudioVoice Voice { get; set; }
 
     /// <summary>Gets whether nobody needs the stream any more. Any thread.</summary>
     internal bool IsReleased => _isReleased;
@@ -106,17 +108,22 @@ internal sealed class StreamFeed
     }
 
     /// <summary>Disposes the source. Call it once, as the last member. Never throws: what the source throws is logged.</summary>
-    internal void DisposeSource()
+    internal void DisposeSource() => DisposeSource(_source, _log);
+
+    /// <summary>Disposes a source, one that never got a feed too. Never throws: what the source throws is logged.</summary>
+    /// <param name="source">The source, on which nothing else is called behind this.</param>
+    /// <param name="log">Where the exception goes.</param>
+    internal static void DisposeSource(IAudioStreamSource source, LogCategory log)
     {
         try
         {
-            _source.Dispose();
+            source.Dispose();
         }
 #pragma warning disable CA1031 // As above: one source's bug must not keep the others from being disposed.
         catch (Exception exception)
 #pragma warning restore CA1031
         {
-            Log(exception);
+            Log(source, log, exception);
         }
     }
 
@@ -194,7 +201,7 @@ internal sealed class StreamFeed
     private void Fail(EngineError error)
     {
         _isDone = true;
-        StreamEventEntry entry = new(_voice, error);
+        StreamEventEntry entry = new(Voice, error);
         if (_failures.TryWrite(in entry))
         {
             _failures.Publish();
@@ -207,13 +214,13 @@ internal sealed class StreamFeed
         _ring.Publish(0, StreamState.Failed);
     }
 
-    private void Log(Exception exception)
+    private static void Log(IAudioStreamSource source, LogCategory log, Exception exception)
     {
         try
         {
-            _log.Error($"The stream source {_source.GetType().ToString()} threw when it was disposed: {ExceptionText.Full(exception)}");
+            log.Error($"The stream source {source.GetType().ToString()} threw when it was disposed: {ExceptionText.Full(exception)}");
         }
-#pragma warning disable CA1031 // Throws when a sink of the logger has no memory left. This thread has nobody to pass that on to.
+#pragma warning disable CA1031 // Throws when a sink of the logger has no memory left. The stream thread has nobody to pass that on to, and a play that rejects a source is done all the same.
         catch (Exception)
 #pragma warning restore CA1031
         {
