@@ -8,8 +8,9 @@ namespace BrutalEngine.Cook.Assets;
 
 /// <summary>
 /// The assets folder on the disk. It doesn't list a link to a folder, so a walk never gets behind one: two links back to
-/// a folder above them would make a tree without a practical end, and one would give every file many times. The rest is the
-/// <see cref="DirectoryFileSystem"/>'s, so links to files work, and so does a root that is a link itself.
+/// a folder above them would make a tree without a practical end, and one would give every file many times. And it tells a
+/// link that leads nowhere from a file. The rest is the <see cref="DirectoryFileSystem"/>'s, so links to files work, and so
+/// does a root that is a link itself.
 /// </summary>
 /// <remarks>Safe to use from any thread, as <see cref="DirectoryFileSystem"/> is.</remarks>
 /// <param name="folder">The file system over the folder.</param>
@@ -20,7 +21,17 @@ internal sealed class AssetsFileSystem(DirectoryFileSystem folder, string root) 
     public bool IsReadOnly => folder.IsReadOnly;
 
     /// <inheritdoc/>
-    public Result<VfsEntryKind> GetEntryKind(string relativePath) => folder.GetEntryKind(relativePath);
+    /// <remarks>
+    /// A link is what it leads to, through any chain of links. One whose target is missing or can't be reached is
+    /// <see cref="VfsEntryKind.None"/>, although <see cref="List"/> has it as a file.
+    /// </remarks>
+    public Result<VfsEntryKind> GetEntryKind(string relativePath)
+    {
+        Result<VfsEntryKind> kind = folder.GetEntryKind(relativePath);
+        return kind.TryGetValue(out VfsEntryKind value) && value == VfsEntryKind.File && LeadsNowhere(new FileInfo(Path.Join(root, relativePath)))
+            ? VfsEntryKind.None
+            : kind;
+    }
 
     /// <inheritdoc/>
     public Result<byte[]> ReadAllBytes(string relativePath) => folder.ReadAllBytes(relativePath);
@@ -51,5 +62,19 @@ internal sealed class AssetsFileSystem(DirectoryFileSystem folder, string root) 
         return listed.IsSuccess && relativePath.Length > 0 && new DirectoryInfo(Path.Join(root, relativePath)).LinkTarget is not null
             ? new EngineError(ErrorKind.Unsupported, "it is a link to a folder, and those aren't followed")
             : listed;
+    }
+
+    /// <summary>Whether a file is a link without a file at its end.</summary>
+    private static bool LeadsNowhere(FileInfo file)
+    {
+        try
+        {
+            return file.LinkTarget is not null && file.ResolveLinkTarget(returnFinalTarget: true) is not { Exists: true };
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // The links can't be followed to an end, as those of a loop.
+            return true;
+        }
     }
 }

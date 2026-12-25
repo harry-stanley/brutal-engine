@@ -122,6 +122,56 @@ public sealed class AssetsFolderTests : IDisposable
             rig.Lines);
     }
 
+    /// <summary>
+    /// Links to nothing, to another such link, to itself and into a folder without access. Editors lock a file with the first
+    /// kind. The last three links lead to files: one that is empty, one that can't be read, and one with bytes.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LinksThatLeadNowhere(bool locked)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Creating symbolic links on Windows needs Developer Mode or elevation.");
+        Assert.SkipWhen(Environment.IsPrivilegedProcess, "Running as root, which ignores POSIX permissions.");
+        Write("assets/unclaimed.txt.meta");
+        Write("assets/z/lost.png.meta");
+        Write("elsewhere/secret.png");
+        File.WriteAllBytes(_temp.Combine("empty.png"), []);
+        Write("denied.png");
+        foreach ((string link, string target) in ((string, string)[])[
+            (".#hero.png", "someone@machine.123"), (".#notes.txt", "someone@machine.123"), ("chain.png", ".#hero.png"), ("far.png", _temp.Combine("elsewhere/secret.png")),
+            ("loop.png", "loop.png"), ("unclaimed.txt", "nothing"), ("z/lost.png", "nothing"),
+            ("ok1.shd", _temp.Combine("empty.png")), ("ok2.shd", _temp.Combine("denied.png")), ("ok3.shd", _temp.Combine("assets/hero.png"))])
+        {
+            File.CreateSymbolicLink(_temp.Combine($"assets/{link}"), target);
+        }
+
+        ScanRig rig = new();
+        ArchiveScratch.SetMode(_temp.Combine("denied.png"), UnixFileMode.None);
+        ArchiveScratch.SetMode(_temp.Combine("elsewhere"), UnixFileMode.None);
+        SourceScan scan;
+        VfsEntryKind[] kinds;
+        try
+        {
+            scan = Scan("assets", rig, locked);
+            VirtualFileSystem files = AssetsFolder.Mount(_temp.Combine("assets"), verifyCase: true).Value;
+            kinds = [.. ((string[])[".#hero.png", "far.png", "loop.png", "ok1.shd", "ok2.shd", "hero.png", "ui", "none"]).Select(p => files.GetEntryKind(VfsPath.Parse($"res://{p}")).Value)];
+        }
+        finally
+        {
+            ArchiveScratch.SetMode(_temp.Combine("elsewhere"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        string[] nowhere = ["assets/.#hero.png", "assets/chain.png", "assets/far.png", "assets/loop.png", "assets/unclaimed.txt", "assets/z/lost.png"];
+        Assert.Equal(nowhere.Select(link => $"{link}: error BEC1015: it leads nowhere: a link whose target is missing or can't be reached"), rig.Lines.Where(l => l.Contains("BEC1015", StringComparison.Ordinal)));
+        Assert.Equal(["assets/ok1.shd", "assets/ok2.shd", "assets/ok3.shd"], rig.Lines.Where(l => l.Contains("BEC1014", StringComparison.Ordinal)).Select(l => l[..14]));
+        Assert.Equal(locked ? 11 : 9, rig.Lines.Length);
+        Assert.Equal(locked ? [] : ["hero.png", "ui/button.png"], scan.Sources.Select(s => s.Path.RelativePath));
+        Assert.Empty(scan.Orphans);
+        Assert.Equal(CookExitCode.AssetErrors, scan.Findings.ToExitCode());
+        Assert.Equal([VfsEntryKind.None, VfsEntryKind.None, VfsEntryKind.None, VfsEntryKind.File, VfsEntryKind.File, VfsEntryKind.File, VfsEntryKind.Directory, VfsEntryKind.None], kinds);
+    }
+
     [Theory]
     [InlineData("assets/ui", "assets/ui", 7)]
     [InlineData("assets", "assets/", 3)]

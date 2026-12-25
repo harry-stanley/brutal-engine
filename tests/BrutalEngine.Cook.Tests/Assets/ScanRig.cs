@@ -134,7 +134,7 @@ internal sealed class ScanFolder : IFileSystem
         return Opening(relativePath) is { } error ? error : _files.OpenRead(relativePath);
     }
 
-    public Result<VfsEntryKind> GetEntryKind(string relativePath) => throw new NotSupportedException();
+    public Result<VfsEntryKind> GetEntryKind(string relativePath) => _files.GetEntryKind(relativePath);
 
     public Result<byte[]> ReadAllBytes(string relativePath) => throw new NotSupportedException();
 

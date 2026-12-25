@@ -40,7 +40,7 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
     /// <item><description>
     /// <c>BEC1015</c>: a folder that can't be listed or is a link (<see cref="CookFindings.MissingInput"/> when it is
     /// <c>res://</c> itself); a name that a <see cref="VfsPath"/> can't hold, unless it is a file's that would be passed over;
-    /// a source whose sidecar's path would be too long; a folder with the name of a source's sidecar; and a sidecar that
+    /// a source that is a link and leads nowhere; one whose sidecar's path would be too long; a folder with the name of a source's sidecar; and a sidecar that
     /// can't be read.
     /// </description></item>
     /// <item><description>
@@ -194,7 +194,12 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
         /// <param name="claim">The importer that claims the source. Null only when there is a sidecar.</param>
         private void LookAtSource(VfsPath path, VfsEntryKind sidecar, RegisteredImporter? claim)
         {
-            if (!VfsPath.TryParse($"{path}{Sidecar}", out VfsPath metaPath))
+            // First, so that no sidecar is made for a link that an editor uses as a lock and soon deletes.
+            if (files.GetEntryKind(path).TryGetValue(out VfsEntryKind kind) && kind == VfsEntryKind.None)
+            {
+                Report(path, "BEC1015", "it leads nowhere: a link whose target is missing or can't be reached");
+            }
+            else if (!VfsPath.TryParse($"{path}{Sidecar}", out VfsPath metaPath))
             {
                 Report(path, "BEC1015", "its name or path is too long for a .meta sidecar beside it");
             }
