@@ -1,6 +1,8 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Numerics;
 
@@ -141,6 +143,57 @@ internal sealed class TestFontBuilder
         .. "STARTFONT 2.1\nFONT BrutalTest\nSIZE 8 75 75\nFONTBOUNDINGBOX 8 8 0 0\n"u8,
         .. "STARTPROPERTIES 2\nFONT_ASCENT 8\nFONT_DESCENT 0\nENDPROPERTIES\nCHARS 1\n"u8,
     ];
+
+    /// <summary>
+    /// Writes a complete bitmap font in the BDF text format, with one glyph of 8 x 8 pixels: a font that FreeType opens and
+    /// that is neither TrueType nor CFF.
+    /// </summary>
+    public static byte[] Bdf() =>
+    [
+        .. BdfWithoutGlyphs(),
+        .. "STARTCHAR A\nENCODING 65\nSWIDTH 500 0\nDWIDTH 8 0\nBBX 8 8 0 0\nBITMAP\n"u8,
+        .. "FF\n81\n81\n81\n81\n81\n81\nFF\nENDCHAR\nENDFONT\n"u8,
+    ];
+
+    /// <summary>Writes a Mac resource file, as a <c>.dfont</c> is, with a font file as its <c>sfnt</c> resource.</summary>
+    /// <param name="dataOffset">Where the resource starts, at least 16. The file starts with this number.</param>
+    /// <param name="font">The font file.</param>
+    public static byte[] MacResource(int dataOffset, byte[] font)
+    {
+        // The header, the resource behind its length, and the map: 24 bytes, the places of its two lists, and the lists.
+        int length = 4 + font.Length;
+        return new Writer().U32((uint)dataOffset).U32((uint)(dataOffset + length)).U32((uint)length).U32(50).Zeros(dataOffset - 16)
+            .U32((uint)font.Length).Bytes(font)
+            .Zeros(24).U16(28).U16(50).U16(0).Ascii("sfnt").U16(0).U16(10).U16(128).U16(0xFFFF).Zeros(8).ToArray();
+    }
+
+    /// <summary>Writes a font file as a WOFF file with one more table, of zeros, which are packed.</summary>
+    /// <param name="font">The font file.</param>
+    /// <param name="zeros">The size of that table: a multiple of 4.</param>
+    public static byte[] Woff(byte[] font, int zeros)
+    {
+        using MemoryStream packed = new();
+        using (ZLibStream zip = new(packed, CompressionLevel.Optimal, leaveOpen: true))
+        {
+            zip.Write(new byte[zeros]);
+        }
+
+        int count = BinaryPrimitives.ReadUInt16BigEndian(font.AsSpan(4));
+        int start = 44 + (20 * (count + 1));
+        Writer directory = new();
+        Writer tables = new();
+        foreach (byte[] entry in font.Skip(12).Take(16 * count).Chunk(16))
+        {
+            (int offset, int length) = (BinaryPrimitives.ReadInt32BigEndian(entry.AsSpan(8)), BinaryPrimitives.ReadInt32BigEndian(entry.AsSpan(12)));
+            directory.Bytes(entry[..4]).U32((uint)(start + tables.Length)).U32((uint)length).U32((uint)length).U32(0);
+            tables.Bytes(font[offset..(offset + length)]).Align();
+        }
+
+        directory.Ascii("zzzz").U32((uint)(start + tables.Length)).U32((uint)packed.Length).U32((uint)zeros).U32(0);
+        tables.Bytes(packed.ToArray()).Align();
+        return new Writer().Ascii("wOFF").U32(0x0001_0000).U32((uint)(start + tables.Length)).U16(count + 1).U16(0)
+            .U32((uint)(font.Length + 16 + zeros)).U16(1).U16(0).Zeros(20).Bytes(directory.ToArray()).Bytes(tables.ToArray()).ToArray();
+    }
 
     /// <summary>Writes the font file.</summary>
     public byte[] Build() => Build(fileOffset: 0, unicodeCmap: true);

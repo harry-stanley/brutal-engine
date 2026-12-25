@@ -1,7 +1,23 @@
 #nullable enable
+BrutalEngine.Text.Font
+BrutalEngine.Text.Font.FamilyName.get -> string!
+BrutalEngine.Text.Font.GlyphCount.get -> int
+BrutalEngine.Text.Font.HasKerning.get -> bool
+BrutalEngine.Text.Font.IsScalable.get -> bool
+BrutalEngine.Text.Font.Name.get -> string!
+BrutalEngine.Text.Font.StyleName.get -> string!
+BrutalEngine.Text.Font.UnitsPerEm.get -> int
+BrutalEngine.Text.FontOptions
+BrutalEngine.Text.FontOptions.Equals(BrutalEngine.Text.FontOptions other) -> bool
+BrutalEngine.Text.FontOptions.FaceIndex.get -> int
+BrutalEngine.Text.FontOptions.FaceIndex.init -> void
+BrutalEngine.Text.FontOptions.FontOptions() -> void
+BrutalEngine.Text.FontOptions.Name.get -> string?
+BrutalEngine.Text.FontOptions.Name.init -> void
 BrutalEngine.Text.TextSystem
 BrutalEngine.Text.TextSystem.Dispose() -> void
 BrutalEngine.Text.TextSystem.FreeTypeVersion.get -> string!
+BrutalEngine.Text.TextSystem.LoadFont(System.ReadOnlySpan<byte> data, in BrutalEngine.Text.FontOptions options) -> BrutalEngine.Core.Result<BrutalEngine.Text.Font!>
 BrutalEngine.Text.TextSystem.Options.get -> BrutalEngine.Text.TextSystemOptions!
 BrutalEngine.Text.TextSystemOptions
 BrutalEngine.Text.TextSystemOptions.<Clone>$() -> BrutalEngine.Text.TextSystemOptions!
@@ -19,9 +35,14 @@ BrutalEngine.Text.TextSystemOptions.MaxDynamicPages.init -> void
 BrutalEngine.Text.TextSystemOptions.MaxFontBytes.get -> long
 BrutalEngine.Text.TextSystemOptions.MaxFontBytes.init -> void
 BrutalEngine.Text.TextSystemOptions.TextSystemOptions() -> void
+override BrutalEngine.Text.FontOptions.GetHashCode() -> int
 override BrutalEngine.Text.TextSystemOptions.Equals(object? obj) -> bool
 override BrutalEngine.Text.TextSystemOptions.GetHashCode() -> int
 override BrutalEngine.Text.TextSystemOptions.ToString() -> string!
+static BrutalEngine.Text.FontOptions.operator !=(BrutalEngine.Text.FontOptions left, BrutalEngine.Text.FontOptions right) -> bool
+static BrutalEngine.Text.FontOptions.operator ==(BrutalEngine.Text.FontOptions left, BrutalEngine.Text.FontOptions right) -> bool
 static BrutalEngine.Text.TextSystem.Create(BrutalEngine.Text.TextSystemOptions! options) -> BrutalEngine.Core.Result<BrutalEngine.Text.TextSystem!>
 static BrutalEngine.Text.TextSystemOptions.operator !=(BrutalEngine.Text.TextSystemOptions? left, BrutalEngine.Text.TextSystemOptions? right) -> bool
 static BrutalEngine.Text.TextSystemOptions.operator ==(BrutalEngine.Text.TextSystemOptions? left, BrutalEngine.Text.TextSystemOptions? right) -> bool
+~override BrutalEngine.Text.FontOptions.Equals(object obj) -> bool
+~override BrutalEngine.Text.FontOptions.ToString() -> string

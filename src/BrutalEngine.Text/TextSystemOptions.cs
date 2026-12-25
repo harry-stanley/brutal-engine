@@ -15,9 +15,8 @@ namespace BrutalEngine.Text;
 /// docs are checked when a text system is created from these options.
 /// </para>
 /// <para>
-/// The text system loads no fonts and has no atlases yet, so <see cref="AtlasPageSize"/>,
-/// <see cref="MaxDynamicPages"/>, <see cref="MaxCachedGlyphs"/> and <see cref="MaxFontBytes"/> are checked and kept,
-/// but limit nothing so far.
+/// The text system has no atlases yet, so <see cref="AtlasPageSize"/>, <see cref="MaxDynamicPages"/> and
+/// <see cref="MaxCachedGlyphs"/> are checked and kept, but limit nothing so far.
 /// </para>
 /// </remarks>
 public sealed record TextSystemOptions

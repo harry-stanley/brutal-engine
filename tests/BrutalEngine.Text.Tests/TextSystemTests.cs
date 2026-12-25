@@ -56,7 +56,7 @@ public sealed partial class TextSystemTests
     ];
 
     /// <summary>Every member that checks the owner thread and disposal, by the name its exception gives.</summary>
-    public static TheoryData<string> Members => ["TextSystem.Options", "TextSystem.FreeTypeVersion", DisposeMember];
+    public static TheoryData<string> Members => ["TextSystem.Options", "TextSystem.FreeTypeVersion", "TextSystem.LoadFont", DisposeMember];
 
     /// <summary>
     /// Each allocation a successful Create makes, counted from 1, with each exception it fails with: the one
@@ -687,6 +687,10 @@ public sealed partial class TextSystemTests
             case "TextSystem.FreeTypeVersion":
                 _ = system.FreeTypeVersion;
                 break;
+            case "TextSystem.LoadFont":
+                // Its other arguments are wrong as well: the thread and the disposal come before them.
+                _ = system.LoadFont([], new FontOptions { FaceIndex = -1 });
+                break;
             case DisposeMember:
                 system.Dispose();
                 break;
@@ -799,16 +803,18 @@ public sealed partial class TextSystemTests
     }
 
     /// <summary>Passes calls through, notes every block and every free, and fails the calls it's told to.</summary>
-    private sealed unsafe class ScriptedAllocator(INativeAllocator inner) : INativeAllocator
+    internal sealed unsafe class ScriptedAllocator(INativeAllocator inner) : INativeAllocator
     {
-        private int _calls;
         private int _refusedFrees;
 
+        /// <summary>The allocations asked for so far.</summary>
+        public int Calls { get; private set; }
+
         /// <summary>The allocation that throws, counted from 1; 0 fails none.</summary>
-        public int FailingCall { get; init; }
+        public int FailingCall { get; set; }
 
         /// <summary>The exception it throws.</summary>
-        public Type Failure { get; init; } = typeof(InsufficientMemoryException);
+        public Type Failure { get; set; } = typeof(InsufficientMemoryException);
 
         /// <summary>The size that <see cref="FailingCall"/> asked for; 0 until it did.</summary>
         public nuint FailedByteCount { get; private set; }
@@ -822,7 +828,7 @@ public sealed partial class TextSystemTests
         public int FreesToRefuse { get; set; }
 
         /// <summary>The block whose free throws, by its place in <see cref="Allocated"/>; -1 is none.</summary>
-        public int RefusedBlock { get; init; } = -1;
+        public int RefusedBlock { get; set; } = -1;
 
         /// <summary>The exception a refused free throws.</summary>
         public Type Refusal { get; init; } = typeof(InvalidOperationException);
@@ -838,7 +844,7 @@ public sealed partial class TextSystemTests
 
         public void* Allocate(nuint byteCount, nuint alignment, [CallerFilePath] string callerFile = "", [CallerLineNumber] int callerLine = 0)
         {
-            if (++_calls == FailingCall)
+            if (++Calls == FailingCall)
             {
                 FailedByteCount = byteCount;
                 throw (Exception)Activator.CreateInstance(Failure, "Injected allocation failure.")!;
@@ -874,12 +880,18 @@ public sealed partial class TextSystemTests
         }
     }
 
-    private sealed class RecordingSink : ILogSink
+    internal sealed class RecordingSink : ILogSink
     {
         public List<(LogLevel Level, string Category, string Message)> Entries { get; } = [];
 
-        public void Write(scoped in LogEntry entry) =>
+        /// <summary>Runs after each entry is noted, with their number so far; what it throws leaves the sink.</summary>
+        public Action<int>? OnWrite { get; init; }
+
+        public void Write(scoped in LogEntry entry)
+        {
             Entries.Add((entry.Level, entry.Category, System.Text.Encoding.UTF8.GetString(entry.Message)));
+            OnWrite?.Invoke(Entries.Count);
+        }
 
         public void Flush()
         {
