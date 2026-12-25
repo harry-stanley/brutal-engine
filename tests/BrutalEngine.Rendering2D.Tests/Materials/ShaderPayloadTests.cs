@@ -8,13 +8,16 @@ using BrutalEngine.Core;
 using BrutalEngine.Graphics;
 using BrutalEngine.Rendering2D.Materials;
 using BrutalEngine.Rendering2D.Materials.Internal;
+using CsCheck;
 using Xunit;
+using Xunit.Sdk;
 
 namespace BrutalEngine.Rendering2D.Tests.Materials;
 
 /// <summary>What a cooked shader contains, behind its header (docs/design/asset-pipeline.md, section 3).</summary>
 public sealed class ShaderPayloadTests
 {
+    private const ulong Seed = 0x5EED_1042;
     private const string All = "all stages";
     private const string Utf8Problem = "in the string table, expected valid UTF-8";
 
@@ -290,6 +293,49 @@ public sealed class ShaderPayloadTests
         Assert.True(ShaderPayload.Read(Broken(name, changes)).IsSuccess);
 
     [Fact]
+    public void AnyBytes_NeverThrow()
+    {
+        byte[][] valid = [.. new[] { "smallest", All, "fragment", "same names", "no vertex" }.Select(name => Payload(name).Build())];
+        Dictionary<string, int> reached = [];
+        for (uint stream = 0; stream < 40_000; stream++)
+        {
+            PCG pcg = new(stream, Seed);
+            byte[] payload = Damaged(valid[Next(pcg, valid.Length)], pcg, everything: stream % 20 == 0);
+            Result<ShaderPayload> read = ShaderPayload.Read(payload);
+
+            string rule;
+            bool same;
+            if (ShaderHeader.Read(payload).TryGetError(out EngineError headerError))
+            {
+                rule = "header";
+                same = read.TryGetError(out EngineError error) && error == headerError;
+            }
+            else
+            {
+                (string place, string field, string text) = FirstFailure(payload);
+                rule = place.Split('[')[0] + " " + field + text;
+                same = field.Length == 0
+                    ? read.TryGetValue(out ShaderPayload? content) && HasFieldsOf(payload, content)
+                    : read.TryGetError(out EngineError error) && error.Kind == ErrorKind.InvalidData
+                        && error.Message.StartsWith("shader payload: " + place + field, StringComparison.Ordinal)
+                        && error.Message.Contains(text, StringComparison.Ordinal);
+            }
+
+            reached[rule] = reached.GetValueOrDefault(rule) + 1;
+            if (!same)
+            {
+                string got = read.IsSuccess ? "success" : read.Error.ToString();
+                throw new XunitException($"PCG stream {stream} (seed 0x{Seed:X}): expected '{rule}', got {got} for {Convert.ToHexStringLower(payload)}");
+            }
+        }
+
+        // Valid payloads, header errors and each of the 33 rules, each a number of times.
+        string reach = string.Join("\n", reached.OrderBy(rule => rule.Value).Select(rule => $"{rule.Value} {rule.Key}"));
+        TestContext.Current.TestOutputHelper?.WriteLine(reach);
+        Assert.True(reached.Count == 35 && reached.Values.Min() >= 20 && reached[" "] >= 1_000, reach);
+    }
+
+    [Fact]
     public void Messages_InAnotherCulture_AreTheSame()
     {
         CultureInfo before = CultureInfo.CurrentCulture;
@@ -404,6 +450,168 @@ public sealed class ShaderPayloadTests
         }
 
         return payload;
+    }
+
+    // One to three changes behind the header, where a payload can also be all random first; one time in sixteen a byte of the
+    // header too.
+    private static byte[] Damaged(byte[] valid, PCG pcg, bool everything)
+    {
+        uint[] special = [0, 1, 2, 3, 4, 5, 11, 255, 256, 257, 0x8000, 0xFFFF, 0x1_0000, 0xFFFF_FFFC, 0xFFFF_FFFF];
+        byte[] p = [.. valid];
+        int code = (int)U32(valid, 64);
+        int strings = (int)U32(valid, 16);
+        for (int i = everything ? 48 : p.Length; i < p.Length; i++)
+        {
+            // Not the compiler tag, which is the header's.
+            p[i] = i >= strings && i < strings + 8 ? p[i] : (byte)Next(pcg, 256);
+        }
+
+        for (int i = Next(pcg, 3); i >= 0; i--)
+        {
+            int word = 48 + (4 * Next(pcg, (code - 48) / 4));
+            int entryPoint = 48 + (24 * Next(pcg, U16(valid, 4)));
+            switch (Next(pcg, 8))
+            {
+                case 0:
+                    p[48 + Next(pcg, code - 48)] = (byte)Next(pcg, Next(pcg, 2) == 0 ? 13 : 256);
+                    break;
+                case 1:
+                    ShaderPayloadBuilder.Replace(p, word, 4, special[Next(pcg, special.Length)]);
+                    break;
+                case 2:
+                    ShaderPayloadBuilder.Replace(p, word + (2 * Next(pcg, 2)), 2, special[Next(pcg, 12)]);
+                    break;
+                case 3: // the places and lengths of the code, a little off
+                    int field = entryPoint + 16 + (4 * Next(pcg, 2));
+                    ShaderPayloadBuilder.Replace(p, field, 4, (uint)(U32(valid, field) + (4 * Next(pcg, 5)) - 8));
+                    break;
+                case 4:
+                    p[(int)U32(valid, entryPoint + 16) + Next(pcg, 4)] = (byte)Next(pcg, 256);
+                    break;
+                case 5:
+                    p[strings + Next(pcg, p.Length - strings)] = (byte)(Next(pcg, 3) * 0x7F); // U+0000, U+007F, or not UTF-8
+                    break;
+                case 6: // one entry point's name for another
+                    valid.AsSpan(entryPoint + 8, 6).CopyTo(p.AsSpan(48 + (24 * Next(pcg, U16(valid, 4))) + 8));
+                    break;
+                default: // push constants for some of the stages
+                    ShaderPayloadBuilder.Replace(p, 10, 2, 4);
+                    ShaderPayloadBuilder.Replace(p, 12, 2, (uint)(1 + Next(pcg, 7)));
+                    break;
+            }
+        }
+
+        if (Next(pcg, 16) == 0)
+        {
+            p[Next(pcg, 48)] = (byte)Next(pcg, 256);
+        }
+
+        return p;
+    }
+
+    private static int Next(PCG pcg, int count) => Gen.Int[0, count - 1].Generate(pcg, null, out _);
+
+    private static int U16(byte[] p, int at) => p[at] + (256 * p[at + 1]);
+
+    private static long U32(byte[] p, int at) => U16(p, at) + (65_536L * U16(p, at + 2));
+
+    // A second reader, from the note's tables and the issue's order: the record of the first broken rule, the start of the
+    // message behind it, and a part of the rest. All three are empty for a valid payload.
+    private static (string Place, string Field, string Text) FirstFailure(byte[] p)
+    {
+        List<(bool Broken, string Place, string Field, string Text)> rules = [];
+        List<string> names = [];
+        string place = "";
+        long strings = U32(p, 16);
+        long next = 48 + (24 * U16(p, 4)) + (16 * U16(p, 6)) + (12 * U16(p, 8));
+        int stages = 0;
+        int at = 48;
+        for (int i = 0; i < U16(p, 4); i++, at += 24)
+        {
+            place = $"entryPoints[{i}].";
+            int stage = U16(p, at);
+            bool compute = stage == 4;
+            long offset = U32(p, at + 16);
+            long length = U32(p, at + 20);
+            Rule(stage is not (1 or 2 or 4), "stage ", "expected 1 (vertex)");
+            Rule(((U16(p, at + 2) > 0) != compute) || ((U16(p, at + 4) > 0) != compute) || ((U16(p, at + 6) > 0) != compute), "threadGroup", "compute");
+            string name = Name(at + 8, at + 12);
+            Rule(names.Contains(name), "name '", "is also entryPoints[");
+            Rule(U16(p, at + 14) != 0, "reserved at 14 ", "expected 0");
+            Rule(offset != next, "codeOffset ", ", the end of ");
+            Rule(length % 4 != 0 || length < 20, "codeLength ", "a multiple of 4");
+            Rule(offset + length > strings, "codeLength ", "expected at most ");
+            Rule(offset + 4 > p.Length || U32(p, (int)offset) != 0x0723_0203, "code starts ", "SPIR-V");
+            Rule(i == U16(p, 4) - 1 && offset + length != strings, "codeLength ", ", the StringTableOffset");
+            names.Add(name);
+            stages |= stage;
+            next = offset + length;
+        }
+
+        for (int i = 0; i < U16(p, 6); i++, at += 16)
+        {
+            place = $"bindings[{i}].";
+            int visibility = U16(p, at + 8);
+            Rule(i > 0 && U16(p, at) < U16(p, at - 16), "set ", "the set of ");
+            Rule(i > 0 && U16(p, at) == U16(p, at - 16) && U16(p, at + 2) <= U16(p, at - 14), "binding ", "in the same set");
+            Rule(p[at + 4] > 5, "type ", "BindingType");
+            Rule(p[at + 5] != 0, "reserved at 5 ", "expected 0");
+            Rule(U16(p, at + 6) == 0, "count ", "at least 1");
+            Rule(visibility == 0 || (visibility | stages) != stages, "visibility ", "stages");
+            _ = Name(at + 12, at + 10);
+        }
+
+        for (int i = 0; i < U16(p, 8); i++, at += 12)
+        {
+            place = $"vertexInputs[{i}].";
+            Rule(i > 0 && U16(p, at) <= U16(p, at - 12), "location ", "the location of ");
+            Rule(p[at + 2] > 10, "format ", "VertexFormat");
+            Rule(p[at + 3] != 0, "reserved at 3 ", "expected 0");
+            Rule(U16(p, at + 10) != 0, "reserved at 10 ", "expected 0");
+            _ = Name(at + 4, at + 8);
+        }
+
+        place = "";
+        Rule(U16(p, 8) > 0 && stages % 2 == 0, "VertexInputCount ", "vertex entry point");
+        Rule((U16(p, 12) | stages) != stages, "PushConstantStages ", "stages");
+        return rules.Where(rule => rule.Broken).Select(rule => (rule.Place, rule.Field, rule.Text)).FirstOrDefault(("", "", ""));
+
+        void Rule(bool broken, string field, string text) => rules.Add((broken, place, field, text));
+
+        string Name(int offsetAt, int lengthAt)
+        {
+            int length = U16(p, lengthAt);
+            long offset = U32(p, offsetAt);
+            bool inside = offset + length <= U32(p, 20);
+            byte[] bytes = inside ? p[(int)(strings + offset)..][..length] : [];
+
+            // A decoder replaces what isn't UTF-8, so the bytes don't come back.
+            string name = Encoding.UTF8.GetString(bytes);
+            Rule(length is < 1 or > 256, "nameLength ", "expected 1 to 256");
+            Rule(!inside, "nameLength ", ", the StringTableLength");
+            Rule(!Encoding.UTF8.GetBytes(name).SequenceEqual(bytes), "name, ", "valid UTF-8");
+            Rule(name.Contains('\0'), "name '", "has U+0000");
+            return name;
+        }
+    }
+
+    // Whether the content is what a valid payload has, and its code lies inside the payload.
+    private static bool HasFieldsOf(byte[] p, ShaderPayload content)
+    {
+        int bindings = 48 + (24 * U16(p, 4));
+        return content.EntryPoints.Length == U16(p, 4)
+            && content.Bindings.Length == U16(p, 6)
+            && content.VertexInputCount == U16(p, 8)
+            && content.PushConstantSize == U16(p, 10)
+            && (int)content.PushConstantStages == U16(p, 12)
+            && content.EntryPoints.Index().All(e => ((int)e.Item.Stage, e.Item.Name) == (U16(p, 48 + (24 * e.Index)), Text(56 + (24 * e.Index), 60 + (24 * e.Index))))
+            && content.Code.Index().All(c => (c.Item.Offset, c.Item.Length) == (U32(p, 64 + (24 * c.Index)), U32(p, 68 + (24 * c.Index))) && (long)c.Item.Offset + c.Item.Length <= p.Length)
+            && content.Bindings.Index().All(b => HasBinding(b.Item, bindings + (16 * b.Index)));
+
+        bool HasBinding(in ShaderBinding2D b, int at) =>
+            (b.Set, b.Binding, (int)b.Type, b.Count, (int)b.Visibility, b.Name) == (U16(p, at), U16(p, at + 2), p[at + 4], U16(p, at + 6), U16(p, at + 8), Text(at + 12, at + 10));
+
+        string Text(int offsetAt, int lengthAt) => Encoding.UTF8.GetString(p, (int)(U32(p, 16) + U32(p, offsetAt)), U16(p, lengthAt));
     }
 
     private static void AssertFails(string message, byte[] payload, ErrorKind kind = ErrorKind.InvalidData)
