@@ -231,7 +231,7 @@ public sealed partial class InputRecorderTests
     }
 
     // The recording so far, which can be read back.
-    private static byte[] BytesOf(InputRecorder recorder)
+    internal static byte[] BytesOf(InputRecorder recorder)
     {
         byte[] bytes = recorder.ToRecording().ToBytes();
         Assert.Equal(bytes, InputRecording.Read(bytes).Value.ToBytes());
