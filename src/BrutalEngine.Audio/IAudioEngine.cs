@@ -107,9 +107,9 @@ public interface IAudioEngine : IDisposable
     /// Hands the calls made since the last update to the mixer, together and in the order they were made, then lets go of
     /// the voices that have finished: their slots are free for new voices, and their clips are no longer referenced. A stolen
     /// voice reads finished at once, but its clip stays referenced until the mixer is done with its fade: the first update
-    /// after that lets go of it, unless a play already has. A stream's memory is freed by the first update that finds its
-    /// source disposed, which the stream thread does once an update has let go of the voice. <see cref="Events"/> then lists
-    /// what ended. The update also disposes the effects that <see cref="SetBusEffect"/> replaced, and the buses and effects
+    /// after that lets go of it, unless a play already has. Then the stream thread disposes the source of a stream, and the
+    /// first update that finds it disposed frees the stream's memory, again unless a play already has. <see cref="Events"/>
+    /// then lists what ended. The update also disposes the effects that <see cref="SetBusEffect"/> replaced, and the buses and effects
     /// that <see cref="ApplySetup"/> replaced, once the mixer has let go of them.
     /// </summary>
     /// <remarks>

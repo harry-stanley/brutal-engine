@@ -53,8 +53,8 @@ namespace BrutalEngine.Audio;
 /// them), keeps its new size, and logs the first growth once, at <c>Warning</c> in the <c>Audio</c> category. Apart from a
 /// growth and a call that throws, <see cref="Update"/>, <see cref="Events"/>, the play of a clip, the calls that take a voice and
 /// those that find a bus allocate nothing. An update that disposes replaced buses and effects frees their memory. The play of a
-/// stream allocates its ring, 128 KiB of native memory that the update frees which finds its source disposed, a small record, and the
-/// stream thread when it is the first.
+/// stream allocates its ring, 128 KiB of native memory that is freed once its source is disposed, a small record, and the stream
+/// thread when it is the first.
 /// <see cref="Setup"/> allocates when it is first read after a change.
 /// <see cref="Dispose"/> frees the native memory.
 /// </para>
