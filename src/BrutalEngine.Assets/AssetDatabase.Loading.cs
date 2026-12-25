@@ -35,7 +35,7 @@ public sealed partial class AssetDatabase
     /// no reference. An asset that has failed already isn't loaded again: when none of the first three fits, it gives the
     /// error it has (<see cref="GetError"/>).
     /// <list type="number">
-    /// <item><see cref="ErrorKind.NotFound"/>: no mounted pack has the asset.</item>
+    /// <item><see cref="ErrorKind.NotFound"/>: the asset isn't in the catalogue (<see cref="Contains"/>).</item>
     /// <item><see cref="ErrorKind.Unsupported"/>: no loader is registered for its kind.</item>
     /// <item><see cref="ErrorKind.InvalidData"/>: the loader of its kind makes another type than <typeparamref name="T"/>.</item>
     /// <item>
@@ -48,7 +48,7 @@ public sealed partial class AssetDatabase
     /// <item><see cref="ErrorKind.InvalidData"/>: it depends on itself, through other assets. The message names the cycle.</item>
     /// <item>
     /// The error of the first dependency that can't be loaded, with the message <c>dependency &lt;id&gt; failed: ...</c>.
-    /// Nothing is loaded yet when no mounted pack has a dependency, when its kind has no loader, when it's on a cycle, or
+    /// Nothing is loaded yet when a dependency isn't in the catalogue, when its kind has no loader, when it's on a cycle, or
     /// when it has failed already.
     /// </item>
     /// <item><see cref="ErrorKind.Unavailable"/>: its pack is disposed.</item>

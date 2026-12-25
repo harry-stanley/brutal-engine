@@ -79,7 +79,10 @@ public sealed partial class AssetDatabase
         return Result.Success;
     }
 
-    /// <summary>Unmounts a pack: removes its assets, and no others, from the catalogue. It doesn't dispose the pack.</summary>
+    /// <summary>
+    /// Unmounts a pack: removes its assets, and no others, from the catalogue. One that also has a source stays there. It
+    /// doesn't dispose the pack.
+    /// </summary>
     /// <param name="pack">A pack mounted in this database. It can be mounted again.</param>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>

@@ -114,9 +114,10 @@ public sealed record AssetDatabaseOptions
     /// </para>
     /// <para>
     /// What is wrong with a file stops neither <see cref="AssetDatabase.Create"/> nor the assets of the others. The log has an
-    /// error for each folder that can't be listed, each name that can't be part of a <see cref="VfsPath"/>, each sidecar that
-    /// has no file or a wrong ending, and each one that the importer can't read, also because it throws. The assets of these
-    /// aren't known. Files without a sidecar aren't assets, and one line tells how many there are.
+    /// error for each folder that can't be listed, each sidecar that has no file or a wrong ending, each one that the importer
+    /// can't read, also because it throws, and each folder, sidecar and file with a sidecar whose name can't be part of a
+    /// <see cref="VfsPath"/>. The assets of these aren't known. Files without a sidecar aren't assets, and one line tells how
+    /// many there are, without those that have such a name.
     /// </para>
     /// <para>
     /// An id that is declared more than once is logged too, and loading it fails with <see cref="ErrorKind.InvalidData"/>. An
