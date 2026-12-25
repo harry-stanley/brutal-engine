@@ -209,6 +209,21 @@ public sealed partial class AssetDatabase
         }
     }
 
+    // Cancels a load that a worker has. It is cancelled also when this throws, which only a log call does.
+    private void Cancel(AssetRecord record, AssetLoad load)
+    {
+        try
+        {
+            load.Cancel();
+        }
+        catch (AggregateException thrown)
+        {
+            // Each by itself, because the text of one can throw, and the others would go with it.
+            string texts = string.Join(Environment.NewLine, thrown.InnerExceptions.Select(ExceptionText.Full));
+            _log.Error($"Asset {record.Id}: what its loader {record.Loader.LoaderType} registered with the cancellation token threw; the load is cancelled all the same: {texts}");
+        }
+    }
+
     // Takes a reference to an asset, which may have none and wait for its unload.
     private void TakeReference(AssetRecord record)
     {
@@ -291,30 +306,29 @@ public sealed partial class AssetDatabase
     // depends on.
     private void ReleaseAll()
     {
+        ExceptionDispatchInfo? first = null;
         if (Workers is not null)
         {
+            // In this order, because a worker whose load ends early would take the next one.
+            Workers.StopStarting();
+            foreach (AssetRecord record in _assets.Values.Where(record => record.Load is not null))
+            {
+                Try(() => Cancel(record, record.Load!));
+            }
+
             // What was never published depends on what was, so it counts as loaded last. An exception that came with a load
             // goes with it.
             Workers.Stop();
             while (Workers.TryTakeArrived(out AssetLoad? load))
             {
                 Keep(_assets[load.Id], load);
+                load.Cancellation!.Dispose();
             }
         }
 
-        ExceptionDispatchInfo? first = null;
         foreach (AssetRecord record in _assets.Values.OrderByDescending(record => record.LoadNumber))
         {
-            try
-            {
-                ReleaseObject(record, AssetReleaseReason.DatabaseDisposed);
-            }
-#pragma warning disable CA1031 // A disposed database can't be disposed again, so the other objects would never be released: the first exception is thrown once they are.
-            catch (Exception exception)
-#pragma warning restore CA1031
-            {
-                first ??= ExceptionDispatchInfo.Capture(exception);
-            }
+            Try(() => ReleaseObject(record, AssetReleaseReason.DatabaseDisposed));
         }
 
         // A disposed database that is still referenced keeps no object alive.
@@ -324,5 +338,19 @@ public sealed partial class AssetDatabase
         _queue.Clear();
         _ready.Clear();
         first?.Throw();
+
+        void Try(Action step)
+        {
+            try
+            {
+                step();
+            }
+#pragma warning disable CA1031 // A disposed database can't be disposed again, so the other objects would never be released: the first exception is thrown once they are.
+            catch (Exception exception)
+#pragma warning restore CA1031
+            {
+                first ??= ExceptionDispatchInfo.Capture(exception);
+            }
+        }
     }
 }

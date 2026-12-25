@@ -33,6 +33,10 @@ internal enum AssetLoadStage
 /// is set; after the first one, only when that failed, and the second does nothing then.
 /// </para>
 /// <para>
+/// A load that has a <see cref="Cancellation"/> can be cancelled at any time. It looks at the token before each step, and
+/// between reading and decompressing, and does nothing more once that is cancelled. What came of it by then is still there.
+/// </para>
+/// <para>
 /// It needs nothing of the asset database, so any thread can run a step, and the two steps can run on different threads,
 /// one after the other.
 /// </para>
@@ -49,8 +53,26 @@ internal sealed class AssetLoad(AssetPack pack, int index, LoaderSlot loader, Lo
     // The content for a loader that takes bytes, between the two steps.
     private byte[] _data = [];
 
+    private CancellationToken Token => Cancellation?.Token ?? CancellationToken.None;
+
+    // Nobody gets to see it, because the asset is gone.
+    private EngineError Stopped => new(ErrorKind.Cancelled, $"asset {Id}: its load was cancelled");
+
     /// <summary>The asset's id.</summary>
     internal AssetId Id { get; } = pack.GetEntry(index).Id;
+
+    /// <summary>
+    /// The source of the loader's token, for a load that is handed over. Whoever takes its result disposes it, once no step
+    /// runs any more; that of a load which no worker has started has nothing to dispose. <see langword="null"/> for a load
+    /// that nothing can cancel.
+    /// </summary>
+    internal CancellationTokenSource? Cancellation { get; init; }
+
+    /// <summary>
+    /// Whether <see cref="Cancel"/> was called. Only for the owner thread, which decides by this what becomes of the result:
+    /// the steps may have ended before they could see the token.
+    /// </summary>
+    internal bool IsCancelled { get; private set; }
 
     /// <summary>Who has it.</summary>
     internal AssetLoadStage Stage { get; set; }
@@ -72,7 +94,8 @@ internal sealed class AssetLoad(AssetPack pack, int index, LoaderSlot loader, Lo
 
     /// <summary>
     /// The error of the pack or of the loader, as it was given; <see cref="ErrorKind.Unavailable"/> when the pack is disposed;
-    /// <see cref="ErrorKind.Unspecified"/> when the loader threw, or returned <see langword="null"/> as its object.
+    /// <see cref="ErrorKind.Unspecified"/> when the loader threw, or returned <see langword="null"/> as its object;
+    /// <see cref="ErrorKind.Cancelled"/> when the load noticed that it was cancelled.
     /// </summary>
     internal EngineError? Error { get; private set; }
 
@@ -90,6 +113,17 @@ internal sealed class AssetLoad(AssetPack pack, int index, LoaderSlot loader, Lo
 
     /// <summary>Whether nothing has come of it yet. After <see cref="Read"/>, the loader is still to be called then.</summary>
     internal bool IsOpen => Asset is null && Error is null && Exception is null;
+
+    /// <summary>
+    /// Cancels the load, on the owner thread, while another thread may run a step. This calls what the loader has registered
+    /// with the token.
+    /// </summary>
+    /// <exception cref="AggregateException">What that threw. The load is cancelled all the same.</exception>
+    internal void Cancel()
+    {
+        IsCancelled = true;
+        Cancellation!.Cancel();
+    }
 
     /// <summary>
     /// Runs what a worker does of a load: everything for a loader that runs on workers, and only the reading for one that
@@ -121,7 +155,11 @@ internal sealed class AssetLoad(AssetPack pack, int index, LoaderSlot loader, Lo
     {
         try
         {
-            if (reads)
+            if (Token.IsCancellationRequested)
+            {
+                Error = Stopped;
+            }
+            else if (reads)
             {
                 ReadContent();
             }
@@ -158,7 +196,7 @@ internal sealed class AssetLoad(AssetPack pack, int index, LoaderSlot loader, Lo
 
             // Opening the pack checked that Length is at most Array.MaxLength.
             _data = GC.AllocateUninitializedArray<byte>((int)pack.GetEntry(index).Length);
-            if (pack.ReadContent(index, _data).TryGetError(out EngineError unread))
+            if (pack.ReadUnlessCancelled(index, _data, Token).TryGetError(out EngineError unread))
             {
                 Error = unread;
             }
@@ -175,7 +213,7 @@ internal sealed class AssetLoad(AssetPack pack, int index, LoaderSlot loader, Lo
     {
         AssetPackEntry entry = pack.GetEntry(index);
         AssetLoadContext context = new(
-            entry.Id, entry.Kind, entry.Path ?? entry.Id.ToString(), _data, Content, dependencies.Ids, dependencies, CancellationToken.None);
+            entry.Id, entry.Kind, entry.Path ?? entry.Id.ToString(), _data, Content, dependencies.Ids, dependencies, Token);
         try
         {
             Result<object> made = loader.Load(in context);
@@ -191,6 +229,11 @@ internal sealed class AssetLoad(AssetPack pack, int index, LoaderSlot loader, Lo
                 Error = new EngineError(
                     ErrorKind.Unspecified, $"asset {entry.Id}: its loader {loader.LoaderType} returned null as the loaded object");
             }
+        }
+        catch (OperationCanceledException) when (Token.IsCancellationRequested)
+        {
+            // Whichever token it names: a loader can have linked its own to this one.
+            Error = Stopped;
         }
 #pragma warning disable CA1031 // A loader is the game's code, and its bugs fail one asset (docs/design/assets.md section 4): any exception becomes the asset's error, and is logged.
         catch (Exception exception)
