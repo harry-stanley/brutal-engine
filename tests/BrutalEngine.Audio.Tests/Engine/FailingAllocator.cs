@@ -20,6 +20,9 @@ internal sealed unsafe class FailingAllocator(INativeAllocator inner) : INativeA
     /// <summary>The allocations that succeeded.</summary>
     public int Allocations { get; private set; }
 
+    /// <summary>The calls of <see cref="Free"/>.</summary>
+    public int Frees { get; private set; }
+
     public void* Allocate(nuint byteCount, nuint alignment, [CallerFilePath] string callerFile = "", [CallerLineNumber] int callerLine = 0)
     {
         Action? before = BeforeNext;
@@ -42,5 +45,9 @@ internal sealed unsafe class FailingAllocator(INativeAllocator inner) : INativeA
         return memory;
     }
 
-    public void Free(void* memory) => inner.Free(memory);
+    public void Free(void* memory)
+    {
+        Frees++;
+        inner.Free(memory);
+    }
 }

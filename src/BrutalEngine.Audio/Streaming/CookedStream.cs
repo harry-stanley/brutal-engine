@@ -278,9 +278,14 @@ internal sealed unsafe class CookedStream : IAudioStreamSource
         }
         finally
         {
+            // Without a block the allocator isn't called: a source that was never played may be disposed on any thread, and
+            // when the allocator is gone.
             void* block = _block;
             _block = null;
-            _allocator.Free(block);
+            if (block != null)
+            {
+                _allocator.Free(block);
+            }
         }
     }
 }

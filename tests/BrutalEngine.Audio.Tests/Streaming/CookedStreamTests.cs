@@ -154,6 +154,8 @@ public sealed class CookedStreamTests
     [InlineData("start frame", ErrorKind.InvalidData, "stream payload: StartFrame 1000, expected 0 to 999")]
     [InlineData("loop start frame", ErrorKind.InvalidData, "stream payload: LoopStartFrame 1000, expected 0 to 999")]
     [InlineData("start frame, loop start frame", ErrorKind.InvalidData, "stream payload: StartFrame 1000, expected 0 to 999")]
+    [InlineData("start frame below 0", ErrorKind.InvalidData, "stream payload: StartFrame -1, expected 0 to 999")]
+    [InlineData("loop start frame below 0", ErrorKind.InvalidData, "stream payload: LoopStartFrame -2, expected 0 to 999")]
     [InlineData("backend fails", ErrorKind.Native, "no decoder")]
     [InlineData("backend throws", null, "no such file")]
     public void FailedStep_LeavesNothing(string step, ErrorKind? kind, string message)
@@ -181,7 +183,9 @@ public sealed class CookedStreamTests
         int blocks = rig.EngineMemory.LiveAllocationCount;
         IAudioStreamSource source = rig.Engine.OpenStream(payload);
         rig.Allocator.FailAfter = step[0] == 'm' ? 0 : -1;
-        AudioStreamStart start = new(step[0] == 's' ? 1_000 : 0, 0, step.EndsWith("loop start frame", StringComparison.Ordinal) ? 1_000 : -1);
+        bool isBelow = step.EndsWith("below 0", StringComparison.Ordinal);
+        AudioStreamStart start = new(
+            step[0] != 's' ? 0 : isBelow ? -1 : 1_000, 0, !step.Contains("loop start frame", StringComparison.Ordinal) ? -1 : isBelow ? -2 : 1_000);
         EngineError error = default;
 
         Exception? thrown = Record.Exception(() => Assert.True(source.Start(in start).TryGetError(out error)));
@@ -239,20 +243,21 @@ public sealed class CookedStreamTests
         Assert.Equal(1, backend.Disposals);
     }
 
-    // The longest file there can be. Where the sound is too long to be read here, the decoder ends early, and the message has the
-    // length.
+    // The longest file there can be, with its own loop start at its last frame but one. Where the sound is too long to be read
+    // here, the decoder ends early, and the message has the length.
     [Theory]
     [InlineData(long.MaxValue - 1, 0, 0, -1, 1, null)]
     [InlineData(long.MaxValue - 1, 3, long.MaxValue - 3, -1, 10, null)]
     [InlineData(long.MaxValue - 3, 0, long.MaxValue - 1, -1, 3, null)]
     [InlineData(long.MaxValue - 3, int.MaxValue, long.MaxValue - 1, 10, 0, "stream ended at frame 10 of 2147483650")]
+    [InlineData(long.MaxValue - 3, int.MaxValue, -1, 10, 0, "stream ended at frame 10 of 4294967297")]
     [InlineData(0, 0, 0, 10, 0, "stream ended at frame 10 of 9223372036854775807")]
     [InlineData(0, 2, 0, 10, 0, "stream ended at frame 10 of 27670116110564327421")]
     [InlineData(0, int.MaxValue, 0, 10, 0, "stream ended at frame 10 of 19807040628566084396238503936")]
     [InlineData(0, -1, 0, 10, 0, "stream ended at frame 10, but it loops without end")]
     public void LongestSound_KeepsItsLength(long start, int loops, long loopStart, int endsAt, int frames, string? message)
     {
-        using PayloadStream payload = Stream(_payload with { FrameCount = long.MaxValue }, "");
+        using PayloadStream payload = Stream(_payload with { FrameCount = long.MaxValue, LoopStart = long.MaxValue - 2 }, "");
         using EngineRig rig = new(backend: new DecodingBackend { EndsAt = endsAt < 0 ? null : endsAt });
         using IAudioStreamSource source = rig.Engine.OpenStream(payload);
         Assert.True(source.Start(new AudioStreamStart(start, loops, loopStart)).IsSuccess);
@@ -360,11 +365,15 @@ public sealed class CookedStreamTests
             blocks = 0;
         }
 
+        int frees = rig.Allocator.Frees;
         Exception? thrown = Record.Exception(source.Dispose);
 
         Assert.Equal(state.EndsWith("throws", StringComparison.Ordinal) ? typeof(InvalidTimeZoneException) : null, thrown?.GetType());
         source.Dispose();
         Assert.Equal((1, isStarted ? 1 : 0, blocks), (payload.Disposals, backend.Disposals, rig.EngineMemory.LiveAllocationCount));
+
+        // Any thread may dispose one that was never started, also when the allocator is gone: so it isn't called.
+        Assert.Equal(isStarted ? 1 : 0, rig.Allocator.Frees - frees);
         _ = Assert.Throws<InvalidOperationException>(() => source.Start(default));
         _ = Assert.Throws<InvalidOperationException>(() => source.Read(new float[2]));
     }
