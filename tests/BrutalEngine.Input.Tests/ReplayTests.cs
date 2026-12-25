@@ -23,9 +23,10 @@ public sealed partial class ReplayTests
     private const string Contexts = Game + " | menu: ok key:Space; point vector2=mouse-position:X,mouse-position:Y | chat text: send key:Return";
 
     // What a service has done before the replay. Every part of the first one has to go: pending edges, half a notch and a skip,
-    // and an entry that the map can't take. In the second one no key can be held.
+    // and an entry that the map can't take. A rebind that has been applied doesn't stand in the way. In the second one no key can
+    // be held.
     private const string Used =
-        "load run 0 key:Q & gone 0 key:F; push menu; push chat; WindowMouseEntered +S/s +W/q +mouse:Right +Q +Q text:x wheel=0,1.5 move=7,8; skip";
+        "listen run; +F2; apply keep; load run 0 key:Q & gone 0 key:F; push menu; push chat; WindowMouseEntered +S/s +W/q +mouse:Right +Q +Q text:x wheel=0,1.5 move=7,8; skip";
 
     private const string Unfocused = "WindowFocusLost";
 
@@ -46,7 +47,7 @@ public sealed partial class ReplayTests
     [InlineData("move=1.5,-2")]
     [InlineData("WindowMouseEntered")]
     [InlineData("WindowFocusLost")]
-    [InlineData("set jump 0 key:E; set jump 2 mouse:Left; set run 0 none; set move 0 Up key:Q")]
+    [InlineData("set jump 0 key:E; set jump 2 mouse:Left; set run 0 none; set move 0 Up key:Q; set move 0 Down key:Z")]
     [InlineData("load jump 0 key:E & gone 0 key:F & run 0 ?pad:A")]
     [InlineData("push menu; push chat; set jump 0 key:E; WindowMouseEntered +W/w +Space/x +E +E/x +mouse:Right move=3,4 wheel=0,0.5 text:hi")]
     public void RecordingAfterCreate_StartsTheSame(string calls)
