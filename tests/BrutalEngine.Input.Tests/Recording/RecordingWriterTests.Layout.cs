@@ -64,6 +64,22 @@ public sealed partial class RecordingWriterTests
         Assert.Equal([0xFF, 0x01, 0, 0, 0, 0, 0xFF, 0x01], bytes[(64 + 74 + (510 * 8))..(64 + 74 + (511 * 8))]);
     }
 
+    // The length of the bindings, and the whole block's, need more than 16 bits.
+    [Fact]
+    public void StartBlock_ManyBindings()
+    {
+        UserBindings bindings = Bindings("m", [.. Enumerable.Range(0, 1024).Select(i =>
+            new UserBindingsEntry(new(FormattableString.Invariant($"action-{i}"), 0, CompositePart.None, InputControl.ForKey(Scancode.Space)), null))]);
+        byte[] json = bindings.ToJson();
+        Assert.True(json.Length > ushort.MaxValue);
+
+        byte[] bytes = new RecordingWriter(256 * 1024, new() { MapHash = _mapHash, Bindings = bindings }).ToRecording().ToBytes();
+
+        Assert.Equal((uint)bytes.Length - 64 - Hash, U32(bytes, 12));
+        Assert.Equal((uint)json.Length, U32(bytes, 65));
+        Assert.Equal(json, bytes[69..(69 + json.Length)]);
+    }
+
     // The header and the start block that Writer() makes, 144 bytes.
     private static byte[] Empty() =>
     [
