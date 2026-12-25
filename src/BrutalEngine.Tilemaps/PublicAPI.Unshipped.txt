@@ -17,6 +17,13 @@ BrutalEngine.Tilemaps.TileChange.TileChange() -> void
 BrutalEngine.Tilemaps.TileChange.TileChange(BrutalEngine.Tilemaps.TileCoord Cell, BrutalEngine.Tilemaps.TileCell Value) -> void
 BrutalEngine.Tilemaps.TileChange.Value.get -> BrutalEngine.Tilemaps.TileCell
 BrutalEngine.Tilemaps.TileChange.Value.init -> void
+BrutalEngine.Tilemaps.TileChangeList
+BrutalEngine.Tilemaps.TileChangeList.Add(BrutalEngine.Tilemaps.TileCoord cell, BrutalEngine.Tilemaps.TileCell value) -> void
+BrutalEngine.Tilemaps.TileChangeList.Changes.get -> System.ReadOnlySpan<BrutalEngine.Tilemaps.TileChange>
+BrutalEngine.Tilemaps.TileChangeList.Clear() -> void
+BrutalEngine.Tilemaps.TileChangeList.Count.get -> int
+BrutalEngine.Tilemaps.TileChangeList.Dispose() -> void
+BrutalEngine.Tilemaps.TileChangeList.TileChangeList(BrutalEngine.Core.Memory.INativeAllocator? allocator = null) -> void
 BrutalEngine.Tilemaps.TileCoord
 BrutalEngine.Tilemaps.TileCoord.Deconstruct(out int X, out int Y) -> void
 BrutalEngine.Tilemaps.TileCoord.Equals(BrutalEngine.Tilemaps.TileCoord other) -> bool
