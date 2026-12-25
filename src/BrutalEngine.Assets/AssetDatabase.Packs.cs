@@ -4,6 +4,7 @@ using System.Linq;
 using BrutalEngine.Assets.Internal;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
 
 namespace BrutalEngine.Assets;
 
@@ -25,7 +26,9 @@ public sealed partial class AssetDatabase
     /// asset with the same id. Nothing of the pack is mounted then.
     /// </returns>
     /// <remarks>
-    /// Reads only what opening the pack read, so it reads no file and doesn't notice a pack that is disposed. Allocates.
+    /// Reads only what opening the pack read, so it reads no file and doesn't notice a pack that is disposed. An asset that
+    /// also has a source (<see cref="AssetDatabaseOptions.Importer"/>) still comes from there, and the log says so for each
+    /// one at <see cref="LogLevel.Debug"/>. Allocates.
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
@@ -52,6 +55,15 @@ public sealed partial class AssetDatabase
                 return new EngineError(
                     ErrorKind.InvalidData,
                     $"{pack.Name}: the pack can't be mounted, because asset {id} is also in {mounted.Pack!.Name}, which is mounted");
+            }
+        }
+
+        // Before anything changes, because a log call can throw.
+        for (int i = 0; i < pack.EntryCount; i++)
+        {
+            if (_sources.TryGetValue(pack.GetEntry(i).Id, out SourceAsset? source))
+            {
+                _log.Debug($"Asset {pack.GetEntry(i).Id} comes from its source {source.Path}, and not from {pack.Name}.");
             }
         }
 

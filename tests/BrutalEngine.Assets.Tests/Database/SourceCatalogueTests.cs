@@ -220,6 +220,59 @@ public sealed partial class SourceCatalogueTests : IDisposable
         Assert.Equal(new EngineError(ErrorKind.InvalidData, $"asset {Id(1)}: it is declared {found}"), database.LoadNow<BytesAsset>(Id(1)).Error);
     }
 
+    // The pack has assets 1 and 2 as other kinds than the source has them. It is mounted before anything asks for the source, or
+    // while that has a handle.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Source_ShadowsThePack(bool hasHandle)
+    {
+        using AssetPack pack = Open(Entry(1, "hero"), Entry(2, "hero"), Entry(3, "BLOB"));
+        _rig.AddSource("a.png", (Id(1), "BLOB"), (Id(2), "anim"));
+        using AssetDatabase database = AssetDatabase.Create(_rig.Options).Value;
+        AssetHandle<BytesAsset> handle = hasHandle ? database.Load<BytesAsset>(Id(1)).Value : default;
+
+        database.MountPack(pack).ThrowIfFailed();
+
+        Assert.Equal(["BLOB", "anim", "BLOB"], Kinds(database, 1, 2, 3));
+        Assert.Equal(
+            [
+                $"Debug Assets: Asset {Id(1)} comes from its source res://a.png, and not from game.bepack.",
+                $"Debug Assets: Asset {Id(2)} comes from its source res://a.png, and not from game.bepack.",
+            ],
+            _rig.Sink.Entries);
+
+        // An asset with a handle would keep the pack mounted, if it were the pack's.
+        Assert.Equal(hasHandle, database.Load<BytesAsset>(Id(1)).Value == handle);
+        database.UnmountPack(pack);
+        Assert.Equal(["BLOB", "anim", null], Kinds(database, 1, 2, 3));
+    }
+
+    [Fact]
+    public void Source_KeepsTheRulesOfMounting()
+    {
+        using AssetPack pack = Open(Entry(1, "BLOB"), Entry(2, "BLOB"));
+        using AssetPack other = AssetPack.Open(new MemoryStream(PackWriter.Write([Entry(1, "BLOB")])), "other.bepack").Value;
+        _rig.AddSource("a.png", (Id(1), "BLOB"));
+        using AssetDatabase database = AssetDatabase.Create(_rig.Options).Value;
+        database.MountPack(pack).ThrowIfFailed();
+
+        // Two packs with the same asset clash all the same.
+        EngineError clash = database.MountPack(other).Error;
+
+        Assert.Equal((ErrorKind.InvalidData, $"other.bepack: the pack can't be mounted, because asset {Id(1)} is also in game.bepack, which is mounted"), (clash.Kind, clash.Message));
+        Assert.Single(_rig.Sink.Entries);
+
+        // A log call that throws leaves nothing of the pack behind.
+        using Logger full = new(new LoggerOptions { Sinks = [new FullSink()], MinimumLevel = LogLevel.Debug });
+        using AssetDatabase unlogged = AssetDatabase.Create(_rig.Options with { Logger = full }).Value;
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.Throws<InsufficientMemoryException>(() => unlogged.MountPack(pack));
+            Assert.Equal(["BLOB", null], Kinds(unlogged, 1, 2));
+        }
+    }
+
     private static AssetPack Open(params PackEntry[] entries) => AssetPack.Open(new MemoryStream(PackWriter.Write(entries)), "game.bepack").Value;
 
     // The kind of each asset, or null for one that isn't in the catalogue.
