@@ -16,14 +16,16 @@ namespace BrutalEngine.Input.Tests;
 /// processors: <c>key:Lctrl key:S scale=0.5,1</c>. A composite is its kind, then its parts in the order of
 /// <see cref="CompositePart"/>: <c>axis1d=key:A,key:D</c>. A frame is key events: <c>+W</c> for a press, <c>-W</c> for a
 /// release and <c>~W</c> for a repeat, with the keycode the event reports after a slash: <c>+W/w</c>. <c>move=3,4</c> is the
-/// mouse's motion, <c>wheel=0,1</c> a turn of the wheel, and <c>+mouse:Left</c> a press of a mouse button.
+/// mouse's motion, <c>wheel=0,1</c> a turn of the wheel, and <c>+mouse:Left</c> a press of a mouse button. <c>text:é</c> is
+/// text, and an event of the window has the name of its kind: <c>WindowFocusLost</c>. It is one of window 7.
 /// </summary>
-internal sealed class ButtonRig(InputMap map, IReadOnlyList<string>? initialContexts = null, ILogSink? sink = null)
+internal sealed class ButtonRig(InputMap map, IReadOnlyList<string>? initialContexts = null, ILogSink? sink = null, WindowId window = default)
 {
     public InputService Service { get; } = new(new()
     {
         Map = map,
         InitialContexts = initialContexts,
+        Window = window,
         Logger = sink is null ? null : new(new() { Sinks = [sink] }),
     });
 
@@ -85,6 +87,12 @@ internal sealed class ButtonRig(InputMap map, IReadOnlyList<string>? initialCont
         InputBatch batch = new(64);
         foreach (string text in events.Split(' ', StringSplitOptions.RemoveEmptyEntries))
         {
+            if (text.StartsWith("text:", StringComparison.Ordinal) || text.StartsWith("Window", StringComparison.Ordinal))
+            {
+                _ = text[0] == 't' ? batch.Text(text[5..]) : batch.In(new(7)).Add(Enum.Parse<PlatformEventKind>(text)).In(default);
+                continue;
+            }
+
             if (text.Split('=', ',') is [string kind, string x, string y])
             {
                 (float amountX, float amountY) = (float.Parse(x, CultureInfo.InvariantCulture), float.Parse(y, CultureInfo.InvariantCulture));

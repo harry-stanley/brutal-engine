@@ -6,7 +6,8 @@ namespace BrutalEngine.Input.Recording;
 
 /// <summary>
 /// The state of an input service when a recording starts: what goes into the header and the start block
-/// (docs/design/input.md, section 7). Checks nothing: a service has no state that the format can't hold.
+/// (docs/design/input.md, section 7). Checks nothing: <see cref="InputService.StartRecording"/> refuses the only state that
+/// couldn't be read back, too many changed bindings.
 /// </summary>
 internal readonly ref struct RecordingStart
 {

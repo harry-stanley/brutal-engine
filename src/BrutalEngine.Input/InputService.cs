@@ -64,10 +64,10 @@ namespace BrutalEngine.Input;
 /// </para>
 /// <para>
 /// The constructor, <see cref="SetMap"/>, <see cref="StartRebind"/>, <see cref="RebindOperation.Apply"/>,
-/// <see cref="SetBinding"/>, <see cref="ResetBinding"/>, <see cref="ResetBindings"/>, <see cref="GetUserBindings"/> and
-/// <see cref="ApplyUserBindings"/> allocate, so they don't belong in a frame of gameplay. No other member allocates, except
-/// when it throws, and <see cref="BeginFrame"/> when a rebind completes with conflicts. The service holds no native resource,
-/// so there is nothing to dispose.
+/// <see cref="SetBinding"/>, <see cref="ResetBinding"/>, <see cref="ResetBindings"/>, <see cref="GetUserBindings"/>,
+/// <see cref="ApplyUserBindings"/> and <see cref="StartRecording"/> allocate, so they don't belong in a frame of gameplay. No
+/// other member allocates, except when it throws, and <see cref="BeginFrame"/> when a rebind completes with conflicts. The
+/// service holds no native resource, so there is nothing to dispose.
 /// </para>
 /// </remarks>
 public sealed partial class InputService
@@ -221,16 +221,26 @@ public sealed partial class InputService
     /// <param name="events">
     /// The events of one pump. Read here and not kept, so the platform can pump again after this returns.
     /// </param>
-    /// <param name="frameDelta">The time since the last frame, zero or more. Checked, and not used yet.</param>
+    /// <param name="frameDelta">The time since the last frame, zero or more. Checked, and so far only a recording keeps it.</param>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <paramref name="frameDelta"/> is negative. No event was applied, <see cref="Frame"/> and <see cref="Text"/> read as
     /// before, the frame doesn't count, and a skip noted by <see cref="MarkBatchesSkipped"/> still stands.
     /// </exception>
+    /// <exception cref="ArgumentException">
+    /// An event's text isn't in <paramref name="events"/>, which can't happen with a batch of a
+    /// <see cref="PlatformEventBuffer"/>. During a recording (<see cref="StartRecording"/>) nothing has changed then. Without
+    /// one, the events before it have been applied.
+    /// </exception>
     public void BeginFrame(PlatformEventBatch events, TimeSpan frameDelta)
     {
         _owner.ThrowIfNotCurrentThread("InputService.BeginFrame");
         ArgumentOutOfRangeException.ThrowIfLessThan(frameDelta, TimeSpan.Zero);
+        if (_recorder?.TryAddFrame(events, frameDelta, _devices.Window, _devices.IsSkipPending) == false)
+        {
+            _recorder = null;
+        }
+
         _evaluator.BeginFrame();
         _text.Clear();
         ActionListener listener = new(this, IsTextOnTop ? _text : null);
@@ -269,6 +279,10 @@ public sealed partial class InputService
         _owner.ThrowIfNotCurrentThread("InputService.BeginFixedStep");
         _evaluator.BeginFixedStep();
         _fixedStepCount++;
+        if (_recorder?.TryAddFixedStep() == false)
+        {
+            _recorder = null;
+        }
     }
 
     /// <summary>
@@ -381,6 +395,10 @@ public sealed partial class InputService
     /// The last operation of <see cref="StartRebind"/> is cancelled, whether it listens or has completed. One that is applied
     /// stays so.
     /// </para>
+    /// <para>
+    /// A map with other content ends a recording (<see cref="StartRecording"/>), because a recording belongs to one map, and
+    /// <see cref="InputRecorder.IsTruncated"/> is <see langword="true"/> then. With a map of the same content it goes on.
+    /// </para>
     /// </remarks>
     /// <param name="map">The new map. Kept, not copied: a map is immutable, and services can share one.</param>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
@@ -399,6 +417,7 @@ public sealed partial class InputService
         InputMapDefinition bindings = BindingOverrides.PutOn(map.Definition, kept);
         _actions.Add(map);
         _rebind?.Cancel();
+        bool isSameContent = map.ContentHash.SequenceEqual(_map.ContentHash);
         _mapContexts = _contexts.Add(map);
         _keptEntries = map.Name == _map.Name ? _keptEntries : [];
         _map = map;
@@ -407,6 +426,11 @@ public sealed partial class InputService
         Bindings = bindings;
         _evaluator = CreateEvaluator();
         _text.Clear();
+        if (!isSameContent)
+        {
+            _recorder?.Truncate();
+            _recorder = null;
+        }
 
         // Last, because a sink can throw.
         if (dropped.Length > 0)

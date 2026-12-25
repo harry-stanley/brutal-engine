@@ -307,6 +307,7 @@ public sealed partial class InputServiceTests
             "ResetBindings()" => Run(service.ResetBindings),
             "GetUserBindings()" => service.GetUserBindings(),
             "ApplyUserBindings(UserBindings)" => service.ApplyUserBindings(valid ? new("player", []) : null!),
+            "StartRecording(InputRecorderOptions)" => service.StartRecording(valid ? new() : null!),
             "GetContextAt(Int32)" => service.GetContextAt(valid ? 0 : -1),
             "get_Kind()" => view.Kind,
             "IsPressed(ButtonAction)" => view.IsPressed(button),

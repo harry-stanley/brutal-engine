@@ -13,6 +13,9 @@ internal sealed class FrameText(int capacity)
     private int _length;
     private bool _isCut;
 
+    /// <summary>The most bytes that a frame's text can have.</summary>
+    public int Capacity => _bytes.Length;
+
     /// <summary>The text so far. Valid until the next <see cref="Clear"/>.</summary>
     public ReadOnlySpan<byte> Bytes => _bytes.AsSpan(0, _length);
 
