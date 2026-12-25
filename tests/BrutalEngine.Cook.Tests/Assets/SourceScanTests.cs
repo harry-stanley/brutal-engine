@@ -82,10 +82,12 @@ public sealed class SourceScanTests
         { "ui", "a:b.png", false, "assets/ui: error BEC1015: 'a:b.png' can't be part of a path: rename it" },
         { "ui", "con.old.PNG", false, "assets/ui: error BEC1015: 'con.old.PNG' can't be part of a path: rename it" },
         { "ui", "a.b:c.png", false, "assets/ui: error BEC1015: 'a.b:c.png' can't be part of a path: rename it" },
+        { "ui", "a:b.atlas.json", false, "assets/ui: error BEC1015: 'a:b.atlas.json' can't be part of a path: rename it" },
         { "ui", _long, false, $"assets/ui: error BEC1015: '{_long}' can't be part of a path: rename it" },
         { "ui", "a/b.png", false, "assets/ui: error BEC1015: 'a/b.png' can't be part of a path: rename it" },
         { "ui", ".", true, "assets/ui: error BEC1015: '.' can't be part of a path: rename it" },
         { "ui", "a:b.txt", false, null },
+        { "ui", "a:b.json", false, null },
         { "ui", "a:b.png.", false, null },
         { "ui", ":", false, null },
     };
@@ -188,6 +190,7 @@ public sealed class SourceScanTests
 
         SourceScan scan = rig.Run();
 
+        Assert.Equal(during is null ? CookFindings.Cancelled : CookFindings.Cancelled | CookFindings.AssetErrors, scan.Findings);
         Assert.Equal(CookExitCode.Cancelled, scan.Findings.ToExitCode());
         Assert.Equal(during is null ? [] : ["", "b"], rig.Folder.Listed);
         Assert.Equal(during is null ? [] : ["0.png"], scan.Sources.Select(s => s.RelativePath));

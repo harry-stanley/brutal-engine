@@ -24,11 +24,12 @@ internal sealed class ScanRig
     /// <summary>What the scan printed.</summary>
     public string[] Lines => _output.Lines;
 
-    /// <summary>Two importers: one for <c>.png</c>, and one for the extension of temporary files.</summary>
+    /// <summary>Three importers: for <c>.png</c>, for an extension with two dots, and for the extension of temporary files.</summary>
     public static ImporterRegistry Registry()
     {
         ImporterRegistry registry = new();
         registry.Add(new ScanImporter("image", ".png"));
+        registry.Add(new ScanImporter("atlas", ".atlas.json"));
         registry.Add(new ScanImporter("odd", ".betmp"));
         registry.Freeze();
         return registry;
