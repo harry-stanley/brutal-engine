@@ -1,0 +1,177 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using BrutalEngine.Cook.Assets;
+using BrutalEngine.Cook.Tests.Archive;
+using BrutalEngine.Cook.Tests.Shaders;
+using BrutalEngine.Core;
+using BrutalEngine.Platform.Vfs;
+using Xunit;
+
+namespace BrutalEngine.Cook.Tests.Assets;
+
+/// <summary><see cref="AssetsFolder"/>, and scans of real folders.</summary>
+public sealed class AssetsFolderTests : IDisposable
+{
+    private readonly TempDirectory _temp = new();
+
+    public AssetsFolderTests()
+    {
+        Write("assets/hero.png");
+        Write("assets/ui/button.png");
+        Write("elsewhere/far.png");
+    }
+
+    public void Dispose() => _temp.Dispose();
+
+    /// <summary>The folder's path below the scratch folder, and what the refusal says about it, or null when it is mounted.</summary>
+    [Theory]
+    [InlineData("assets", false, null)]
+    [InlineData("assets/", false, null)]
+    [InlineData("assets", true, null)]
+    [InlineData("missing", false, "the folder '*' wasn't found")]
+    [InlineData("missing/", true, "the folder '*' wasn't found")]
+    [InlineData("assets/hero.png/below", false, "the folder '*' wasn't found")]
+    [InlineData("assets/hero.png", false, "'*' is a file, not a folder")]
+    [InlineData("assets/hero.png/", true, "'*' is a file, not a folder")]
+    public void Mount(string directory, bool isRelative, string? refusal)
+    {
+        string given = _temp.Combine(directory);
+        given = isRelative ? Path.GetRelativePath(Directory.GetCurrentDirectory(), given) : given;
+
+        Result<VirtualFileSystem> mounted = AssetsFolder.Mount(given, verifyCase: false);
+
+        if (refusal is null)
+        {
+            Assert.Equal([1], mounted.Value.ReadAllBytes(VfsPath.Parse("res://ui/button.png")).Value);
+        }
+        else
+        {
+            Assert.Equal(new EngineError(ErrorKind.NotFound, refusal.Replace("*", given, StringComparison.Ordinal)), mounted.Error);
+        }
+    }
+
+    /// <summary>A link that leads nowhere, to itself and to a file. On Linux the first two exist as files too.</summary>
+    [Theory]
+    [InlineData("nowhere")]
+    [InlineData("link")]
+    [InlineData("assets/hero.png")]
+    public void Mount_LinkToNoFolder_IsNotFound(string target)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Creating symbolic links on Windows needs Developer Mode or elevation.");
+        string link = _temp.Combine("link");
+        File.CreateSymbolicLink(link, target);
+
+        Assert.Equal(new EngineError(ErrorKind.NotFound, $"the folder '{link}' wasn't found"), AssetsFolder.Mount(link, verifyCase: false).Error);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Mounted_IsReadOnlyAndChecksLetterCaseWhenAsked(bool verifyCase)
+    {
+        VirtualFileSystem files = AssetsFolder.Mount(_temp.Combine("assets"), verifyCase).Value;
+        var hero = VfsPath.Parse("res://hero.png");
+
+        Assert.Equal(VfsEntryKind.File, files.GetEntryKind(hero).Value);
+        using (Stream stream = files.OpenRead(hero).Value)
+        {
+            Assert.Equal(1, stream.ReadByte());
+        }
+
+        Assert.Equal(
+            [new VfsEntry("button.png", VfsEntryKind.File, 1)],
+            files.List(VfsPath.Parse("res://ui")).Value);
+        EngineError[] refused = [files.WriteAllBytes(hero, [2]).Error, files.Delete(hero).Error, files.CreateDirectory(VfsPath.Parse("res://hero.png/new")).Error];
+        Assert.All(refused, e => Assert.Equal(ErrorKind.Unsupported, e.Kind));
+        Assert.All(refused, e => Assert.Contains("'hero.png", e.Message, StringComparison.Ordinal));
+        Assert.Contains("'hero.png/new'", refused[2].Message, StringComparison.Ordinal);
+        if (verifyCase || !OperatingSystem.IsWindows())
+        {
+            EngineError wrongCase = files.ReadAllBytes(VfsPath.Parse("res://Hero.png")).Error;
+            Assert.Equal(verifyCase, wrongCase.Message.Contains("letter case", StringComparison.Ordinal));
+        }
+    }
+
+    /// <summary>
+    /// A link back to the folder above, one to a folder elsewhere, one to another link and one to a file, in an assets folder
+    /// that is a link. With a second link back, a walk that follows them wouldn't end, and this row would hang.
+    /// </summary>
+    [Fact]
+    public void LinksToFolders_AreNotFollowed()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Creating symbolic links on Windows needs Developer Mode or elevation.");
+        Directory.CreateSymbolicLink(_temp.Combine("assets/ui/back"), "..");
+        Directory.CreateSymbolicLink(_temp.Combine("assets/far"), _temp.Combine("elsewhere"));
+        Directory.CreateSymbolicLink(_temp.Combine("assets/chain"), "far");
+        File.CreateSymbolicLink(_temp.Combine("assets/linked.png"), _temp.Combine("elsewhere/far.png"));
+        Directory.CreateSymbolicLink(_temp.Combine("root"), "assets");
+        PrinterRig output = new(isJson: false);
+
+        SourceScan scan = Scan("root", output);
+
+        Assert.Equal(["hero.png", "linked.png", "ui/button.png"], scan.Sources.Select(s => s.RelativePath));
+        Assert.Equal(CookFindings.AssetErrors, scan.Findings);
+        Assert.Equal(
+            [
+                "assets/chain: error BEC1015: it is a link to a folder, and those aren't followed",
+                "assets/far: error BEC1015: it is a link to a folder, and those aren't followed",
+                "assets/ui/back: error BEC1015: it is a link to a folder, and those aren't followed",
+            ],
+            output.Lines);
+    }
+
+    [Theory]
+    [InlineData("assets/ui", "assets/ui", 7)]
+    [InlineData("assets", "assets/", 3)]
+    public void FolderWithoutAccess(string folder, string printed, int exitCode)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Denies listing with POSIX permissions.");
+        Assert.SkipWhen(Environment.IsPrivilegedProcess, "Running as root, which ignores POSIX permissions, so listing can't be denied.");
+        string denied = _temp.Combine(folder);
+        PrinterRig output = new(isJson: false);
+        SourceScan scan;
+        ArchiveScratch.SetMode(denied, UnixFileMode.UserExecute);
+        try
+        {
+            scan = Scan("assets", output);
+        }
+        finally
+        {
+            ArchiveScratch.SetMode(denied, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        Assert.StartsWith($"{printed}: error BEC1015: the folder can't be listed: ", Assert.Single(output.Lines), StringComparison.Ordinal);
+        Assert.Equal((CookExitCode)exitCode, scan.Findings.ToExitCode());
+    }
+
+    [Fact]
+    public void Scan_WritesNothing()
+    {
+        Write("assets/notes.txt");
+        Write("assets/.0123456789abcdef.betmp");
+        Dictionary<string, string> before = Snapshot();
+
+        SourceScan scan = Scan("assets", new PrinterRig(isJson: false));
+
+        Assert.Equal(["hero.png", "ui/button.png"], scan.Sources.Select(s => s.RelativePath));
+        Assert.Equal(before, Snapshot());
+    }
+
+    private SourceScan Scan(string folder, PrinterRig output) =>
+        SourceScan.Run(AssetsFolder.Mount(_temp.Combine(folder), verifyCase: false).Value, ScanRig.Registry(), output.Printer, TestContext.Current.CancellationToken);
+
+    /// <summary>Creates a file with one byte, and its folders.</summary>
+    private void Write(string path)
+    {
+        string full = _temp.Combine(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllBytes(full, [1]);
+    }
+
+    /// <summary>Every file and folder below the scratch folder, with a file's bytes.</summary>
+    private Dictionary<string, string> Snapshot() =>
+        new DirectoryInfo(_temp.Combine(".")).EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, RecurseSubdirectories = true })
+            .ToDictionary(info => info.FullName, info => info is FileInfo ? Convert.ToHexString(File.ReadAllBytes(info.FullName)) : "folder");
+}
