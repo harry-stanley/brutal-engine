@@ -4,6 +4,7 @@ using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using BrutalEngine.Core;
 using BrutalEngine.Core.Memory;
 using BrutalEngine.Graphics;
 using BrutalEngine.Rendering2D.Internal.Planning;
@@ -288,6 +289,76 @@ public sealed class RetainedPlanTests
         {
             batch.SetInstance(0, Square(30f, 20f, 2f));
             Assert.Equal(1, SpritePlanner.Plan(packet.Sprites, _view, 0, modes, scratch, 0, packet.Retained).Batches.Length);
+        }
+    }
+
+    [Theory]
+    [InlineData("disposed", false)]
+    [InlineData("disposed", true)]
+    [InlineData("material", false)]
+    [InlineData("material", true)]
+    public void StaleDraws_Throw(string what, bool byPlanView)
+    {
+        // The second view's packet has the faulty draw behind a good one, on a layer the view doesn't draw.
+        using RetainedBatch2D good = NewBatch(Square(0f, 0f, 1f));
+        using RetainedBatch2D bad = NewBatch(Square(0f, 0f, 1f));
+        using FramePacket2D first = new(new FramePacket2DOptions { Name = "Hud" });
+        first.Add(At(1f));
+        first.AddRetained(good, DrawAt(1f));
+        using FramePacket2D second = new(new FramePacket2DOptions { Name = "Tiles" });
+        second.Add(At(1f));
+        second.AddRetained(good, DrawAt(1f));
+        RenderView2D[] views = [View(first), View(second) with { Layers = 1 }];
+        TargetSize[] sizes = [new(10, 10), new(10, 10)];
+        using FramePlan plan = new(new PlanningAllocator(), 2, 10);
+        RetainedDraw2D hidden = DrawAt(1f) with { Layer = new RenderLayer(5) };
+        MaterialHandle stale = new(3, 1);
+        second.AddRetained(bad, what == "material" && !byPlanView ? hidden with { Material = stale } : hidden);
+        if (byPlanView)
+        {
+            plan.Plan(views, sizes, _batched);
+            Assert.Equal((2, 2), (plan.Count, plan.InstanceCount));
+            if (what == "material")
+            {
+                second.Clear();
+                second.AddRetained(good, hidden);
+                second.AddRetained(bad, hidden with { Material = stale });
+            }
+        }
+
+        if (what == "disposed")
+        {
+            bad.Dispose();
+            ObjectDisposedException e = Assert.Throws<ObjectDisposedException>(Prepare);
+            Assert.Equal(typeof(RetainedBatch2D).FullName, e.ObjectName);
+            Assert.Contains("views[1]: the batch of retained draw 1 of packet 'Tiles' is disposed.", e.Message, StringComparison.Ordinal);
+        }
+        else
+        {
+            StaleHandleException e = Assert.Throws<StaleHandleException>(Prepare);
+            Assert.Contains($"views[1]: retained draw 1 of packet 'Tiles' has the stale material {stale}.", e.Message, StringComparison.Ordinal);
+        }
+
+        Assert.Equal((0, 0), (plan.Count, plan.InstanceCount));
+
+        // Without the draw the views can be planned again. With a stale sprite too, that one is named.
+        second.Clear();
+        plan.Plan(views, sizes, _batched);
+        Assert.Equal((2, 1), (plan.Count, plan.InstanceCount));
+        second.AddRetained(good, hidden with { Material = stale });
+        second.Add(At(1f) with { Material = stale });
+        Assert.Contains("views[1]: entry 0 of packet", Assert.Throws<StaleHandleException>(() => plan.Plan(views, sizes, _batched)).Message, StringComparison.Ordinal);
+
+        void Prepare()
+        {
+            if (byPlanView)
+            {
+                plan.PlanView(1, new TargetSize(20, 20));
+            }
+            else
+            {
+                plan.Plan(views, sizes, _batched);
+            }
         }
     }
 

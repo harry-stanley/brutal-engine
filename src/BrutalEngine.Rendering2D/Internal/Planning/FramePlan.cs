@@ -112,7 +112,10 @@ internal sealed unsafe class FramePlan : IDisposable
     /// <paramref name="views"/> is the one an exception names, wherever it is drawn. The views share the texture and
     /// material slots of section 3, given in drawing order. A view with no pixel is kept, with nothing to draw.
     /// </remarks>
-    /// <exception cref="ObjectDisposedException">The plan or a view's packet is disposed.</exception>
+    /// <exception cref="ObjectDisposedException">
+    /// The plan or a view's packet is disposed. Or the batch of a retained draw, drawn or not, has been since it was added: the
+    /// message names the view, the packet and the draw, as for a stale material.
+    /// </exception>
     /// <exception cref="WrongThreadException">A view's packet belongs to another thread.</exception>
     /// <exception cref="InvalidOperationException">
     /// There are more views than <see cref="Renderer2DOptions.MaxViews"/>, or together they draw more sprites than
@@ -126,7 +129,8 @@ internal sealed unsafe class FramePlan : IDisposable
     /// </exception>
     /// <exception cref="StaleHandleException">
     /// An entry of a view's packet, drawn or not, has a material other than the built-in one: nothing issues others yet. The
-    /// message names the first view that has the packet, the packet and the entry. Each packet is checked once.
+    /// message names the first view that has the packet, the packet and the entry. Each packet is checked once, its sprites
+    /// before its retained draws.
     /// </exception>
     /// <exception cref="OutOfMemoryException">The allocator can't provide the memory to grow.</exception>
     public void Plan(ReadOnlySpan<RenderView2D> views, ReadOnlySpan<TargetSize> sizes, ReadOnlySpan<LayerSortMode> layerModes)
@@ -166,7 +170,7 @@ internal sealed unsafe class FramePlan : IDisposable
 
                 if (!isChecked)
                 {
-                    CheckMaterials(views[i].Packet, i);
+                    CheckEntries(views[i].Packet, i);
                 }
 
                 // Only past views with a higher order, so views with equal orders keep the order they were given in.
@@ -208,7 +212,10 @@ internal sealed unsafe class FramePlan : IDisposable
     /// doesn't, but that view's <see cref="PlannedView.PacketVersion"/> shows the change.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="place"/> has no view. The plan stays as it is.</exception>
-    /// <exception cref="ObjectDisposedException">The packet of this view or of one before it is disposed.</exception>
+    /// <exception cref="ObjectDisposedException">
+    /// The packet of this view or of one before it is disposed. Or the batch of a retained draw is: for this view as for
+    /// <see cref="Plan"/>; for one before it only when the draw's layer is drawn, and the message doesn't name the draw.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
     /// The views would draw more sprites than <see cref="Renderer2DOptions.MaxInstancesPerFrame"/> together.
     /// </exception>
@@ -226,7 +233,7 @@ internal sealed unsafe class FramePlan : IDisposable
         {
             ref PlannedView view = ref _views[_places[place]];
             view.Camera = Check(view.View, _places[place], size);
-            CheckMaterials(view.View.Packet, _places[place]);
+            CheckEntries(view.View.Packet, _places[place]);
 
             // The slots as a new Plan would have them when it comes to this view.
             _scratch.BeginFrame();
@@ -307,8 +314,9 @@ internal sealed unsafe class FramePlan : IDisposable
         }
     }
 
-    // Throws for the first entry whose material isn't the built-in one, naming the first view that has the packet.
-    private static void CheckMaterials(FramePacket2D packet, int index)
+    // Throws for the first sprite whose material isn't the built-in one, then for the first retained draw with such a material
+    // or a disposed batch, naming the first view that has the packet.
+    private static void CheckEntries(FramePacket2D packet, int index)
     {
         ReadOnlySpan<Sprite2D> sprites = packet.Sprites;
         for (int i = 0; i < sprites.Length; i++)
@@ -318,6 +326,23 @@ internal sealed unsafe class FramePlan : IDisposable
                 throw new StaleHandleException(string.Create(
                     CultureInfo.InvariantCulture,
                     $"views[{index}]: entry {i} of packet '{packet.Name}' has the stale material {sprites[i].Material}."));
+            }
+        }
+
+        ReadOnlySpan<RetainedEntry> retained = packet.Retained;
+        for (int i = 0; i < retained.Length; i++)
+        {
+            if (retained[i].Batch.IsDisposed)
+            {
+                throw new ObjectDisposedException(typeof(RetainedBatch2D).FullName, string.Create(
+                    CultureInfo.InvariantCulture, $"views[{index}]: the batch of retained draw {i} of packet '{packet.Name}' is disposed."));
+            }
+
+            if (!retained[i].Draw.Material.IsDefault)
+            {
+                throw new StaleHandleException(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"views[{index}]: retained draw {i} of packet '{packet.Name}' has the stale material {retained[i].Draw.Material}."));
             }
         }
     }
