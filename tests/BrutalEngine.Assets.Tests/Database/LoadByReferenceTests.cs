@@ -73,6 +73,42 @@ public sealed class LoadByReferenceTests : IDisposable
         Assert.Equal("priority", refused.ParamName);
     }
 
+    // For assets 1 and 2, which the group doesn't have yet, and for asset 3, which it has.
+    [Fact]
+    public void Load_ByAGroup_PassesThePriorityOn()
+    {
+        _ = _group.Load(Ref<Hero>(1), AssetPriority.Low).Value;
+        _ = _group.Load(Ref<Hero>(2)).Value;
+        _ = _group.Load(Ref<Hero>(3), AssetPriority.Low).Value;
+        _ = _group.Load(Ref<Hero>(3), AssetPriority.High).Value;
+
+        _database.ProcessCompletions();
+
+        Assert.Equal(["3", "2", "1"], _heroes.Calls.Select(call => call.Name));
+    }
+
+    // An asset keeps the place of its first load in the group, whichever overload loads it first and which one again. The
+    // group's Dispose, which gives the reference of the last asset back first, shows the order.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Load_ByAGroup_BothOverloadsGiveTheSamePlace(bool isReferenceFirst)
+    {
+        AssetHandle<Hero> first = LoadEither(1, isReferenceFirst);
+        AssetHandle<Hero> second = LoadEither(2, isReferenceFirst);
+        Assert.Equal(first, LoadEither(1, !isReferenceFirst));
+        Assert.Equal((2, 1, 1), (_group.Count, _database.GetReferenceCount(first), _database.GetReferenceCount(second)));
+        _database.ProcessCompletions();
+
+        _group.Dispose();
+        _database.ProcessCompletions();
+
+        Assert.Equal(["2", "1"], _heroes.Released.Select(released => released.Asset.Name));
+
+        AssetHandle<Hero> LoadEither(int number, bool byReference) =>
+            (byReference ? _group.Load(Ref<Hero>(number)) : _group.Load<Hero>(Id(number))).Value;
+    }
+
     // With a valid priority, and with an undefined one, which is reported second.
     [Theory]
     [InlineData(false, 0)]
