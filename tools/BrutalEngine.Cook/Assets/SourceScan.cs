@@ -1,8 +1,6 @@
 using System;
-using System.Buffers;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
 using System.Threading;
 using BrutalEngine.Assets;
 using BrutalEngine.Core;
@@ -79,16 +77,8 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
     /// <summary>One scan, and what it has found so far.</summary>
     private sealed class Scan(VirtualFileSystem files, ImporterRegistry registry, bool locked, CancellationToken cancellation)
     {
-        private const string Sidecar = ".meta";
-
-        // The limits that VfsPath documents, in UTF-8.
-        private const int MaxNameBytes = 255;
-        private const int MaxPathBytes = 1024;
-
         // The most sidecars that the line about a shared id names.
         private const int MaxNamed = 8;
-
-        private static readonly SearchValues<char> _hexadecimal = SearchValues.Create("0123456789abcdef");
 
         private readonly List<SourceEntry> _sources = [];
         private readonly List<VfsPath> _orphans = [];
@@ -146,7 +136,7 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
 
                     if (kind == VfsEntryKind.Directory)
                     {
-                        if (PathIn(folder, name) is { } inner)
+                        if (SidecarRules.PathIn(folder, name) is { } inner)
                         {
                             folders.Push(inner);
                         }
@@ -156,7 +146,7 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
                             ReportName(folder, name);
                         }
                     }
-                    else if (!IsTemporary(name) && !name.Equals(Sidecar, StringComparison.OrdinalIgnoreCase))
+                    else if (!SidecarRules.IsTemporary(name) && !name.Equals(SidecarRules.Ending, StringComparison.OrdinalIgnoreCase))
                     {
                         LookAtFile(folder, name, siblings);
                     }
@@ -167,16 +157,16 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
         /// <summary>Decides what a file is, from its name and those beside it.</summary>
         private void LookAtFile(VfsPath folder, string name, Dictionary<string, VfsEntryKind> siblings)
         {
-            VfsEntryKind sidecar = siblings.GetValueOrDefault(name + Sidecar);
-            if (PathIn(folder, name) is not { } path)
+            VfsEntryKind sidecar = siblings.GetValueOrDefault(name + SidecarRules.Ending);
+            if (SidecarRules.PathIn(folder, name) is not { } path)
             {
-                _isComplete &= !IsSidecar(name);
-                if (IsSidecar(name) || sidecar == VfsEntryKind.File || IsClaimed(name))
+                _isComplete &= !SidecarRules.IsSidecar(name);
+                if (SidecarRules.IsSidecar(name) || sidecar == VfsEntryKind.File || IsClaimed(name))
                 {
                     ReportName(folder, name);
                 }
             }
-            else if (IsSidecar(name))
+            else if (SidecarRules.IsSidecar(name))
             {
                 LookAtSidecar(path, siblings);
             }
@@ -193,12 +183,7 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
         /// <summary>Reports a sidecar that belongs to no file. One that does is read with its source.</summary>
         private void LookAtSidecar(VfsPath path, Dictionary<string, VfsEntryKind> siblings)
         {
-            string source = path.Name[..^Sidecar.Length];
-            string? problem = !path.Name.EndsWith(Sidecar, StringComparison.Ordinal) ? "a sidecar's name ends in .meta in lower case: rename it"
-                : IsSidecar(source) ? $"'{source}' is a sidecar itself and can't have one: delete it"
-                : siblings.GetValueOrDefault(source) != VfsEntryKind.File || IsTemporary(source) ? $"there is no file '{source}' beside it: move it to its file, or delete it"
-                : null;
-            if (problem is not null)
+            if (SidecarRules.DescribeOrphan(path.Name, siblings) is { } problem)
             {
                 _orphans.Add(path);
                 Report(path, "BEC1005", problem);
@@ -217,13 +202,13 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
             {
                 Report(path, "BEC1015", NotFound);
             }
-            else if (!VfsPath.TryParse($"{path}{Sidecar}", out VfsPath metaPath))
+            else if (!VfsPath.TryParse($"{path}{SidecarRules.Ending}", out VfsPath metaPath))
             {
-                Report(path, "BEC1015", "its name or path is too long for a .meta sidecar beside it");
+                Report(path, "BEC1015", SidecarRules.TooLong);
             }
             else if (sidecar == VfsEntryKind.Directory)
             {
-                Report(metaPath, "BEC1015", "a folder has the name of this sidecar: rename it");
+                Report(metaPath, "BEC1015", SidecarRules.FolderInPlace);
             }
             else if (sidecar == VfsEntryKind.File || claim is null)
             {
@@ -294,8 +279,7 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
                     }
                     else
                     {
-                        string known = string.Join(", ", registry.Ids.Select(id => $"'{id}'"));
-                        Report(sidecar, "BEC1004", $"the importer '{meta.Importer}' isn't registered; {(known.Length == 0 ? "no importer is" : $"registered are {known}")}");
+                        Report(sidecar, "BEC1004", SidecarRules.DescribeUnknown(registry, meta.Importer));
                     }
                 }
             }
@@ -334,16 +318,6 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
             return problems;
         }
 
-        /// <summary>Gives the path of an entry, or null when its name or the path breaks a rule of <see cref="VfsPath"/>.</summary>
-        private static VfsPath? PathIn(VfsPath folder, string name)
-        {
-            // The parser would take a name such as "." or "a/b" for something else.
-            return VfsPath.TryParse(StartOf(folder) + name, out VfsPath path) && string.Equals(path.Name, name, StringComparison.Ordinal) ? path : null;
-        }
-
-        /// <summary>Gives what stands in front of a name in a folder.</summary>
-        private static string StartOf(VfsPath folder) => folder.RelativePath.Length == 0 ? "res://" : $"{folder}/";
-
         /// <summary>Whether an importer would claim a file, if its name could be part of a path.</summary>
         private bool IsClaimed(string name)
         {
@@ -357,19 +331,6 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
 
             return false;
         }
-
-        /// <summary>Whether a name has a sidecar's ending, in whatever letters.</summary>
-        private static bool IsSidecar(string name) => name.EndsWith(Sidecar, StringComparison.OrdinalIgnoreCase);
-
-        /// <summary>
-        /// Whether a name is one that <see cref="DirectoryFileSystem"/> gives a file until it is written: a dot, 16
-        /// hexadecimal digits in lower case and <c>.betmp</c>.
-        /// </summary>
-        private static bool IsTemporary(string name) =>
-            name.Length == 23
-            && name[0] == '.'
-            && !name.AsSpan(1, 16).ContainsAnyExcept(_hexadecimal)
-            && name.EndsWith(".betmp", StringComparison.Ordinal);
 
         private bool IsCancelled()
         {
@@ -390,12 +351,7 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
             Report(folder, "BEC1015", message, folder.RelativePath.Length == 0 ? CookFindings.MissingInput : CookFindings.AssetErrors);
         }
 
-        private void ReportName(VfsPath folder, string name)
-        {
-            int bytes = Encoding.UTF8.GetByteCount(name);
-            bool isTooLong = bytes > MaxNameBytes || Encoding.UTF8.GetByteCount(StartOf(folder)) + bytes > MaxPathBytes;
-            Report(folder, "BEC1015", $"'{name}' can't be part of a path: {(isTooLong ? "its name or path is too long" : "rename it")}");
-        }
+        private void ReportName(VfsPath folder, string name) => Report(folder, "BEC1015", SidecarRules.DescribeName(folder, name, name));
 
         private void Report(VfsPath file, string code, string message, CookFindings finding = CookFindings.AssetErrors) =>
             Add(new ImportDiagnostic { Severity = DiagnosticSeverity.Error, Code = code, Message = message, File = file }, finding);
