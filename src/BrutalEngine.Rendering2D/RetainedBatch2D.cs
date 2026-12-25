@@ -23,8 +23,10 @@ namespace BrutalEngine.Rendering2D;
 /// </para>
 /// <para>
 /// Edits: a draw shows the batch as it is at <see cref="Renderer2D.Record"/>, not at <see cref="Renderer2D.Prepare"/>,
-/// which only decides by the bounds it had then whether a view shows it. When a batch is recorded, edited and recorded
-/// again in one frame of the device, both draws show the edit, because every upload of a frame comes before its draws.
+/// which only decides by the bounds it had then whether a view shows it. For a view that <see cref="Renderer2D.Record"/>
+/// plans again, because its window was resized, the bounds of that moment decide. When a batch is recorded, edited and
+/// recorded again in one frame of the device, both draws show the edit, because every upload of a frame comes before its
+/// draws.
 /// </para>
 /// <para>
 /// An instance is given as a <see cref="Sprite2D"/> in batch space, the space of <see cref="LocalBounds"/>, which each draw
@@ -44,11 +46,14 @@ namespace BrutalEngine.Rendering2D;
 /// thread first in every build and throws <see cref="WrongThreadException"/> naming the member; then every member but
 /// <see cref="Dispose"/> throws <see cref="ObjectDisposedException"/> once the batch is disposed; argument checks come last.
 /// </para>
-/// <para>Allocation: no member allocates managed memory, except the exception when one throws.</para>
 /// <para>
-/// Device loss: a batch keeps its instances and can be edited, but one from before a
-/// <see cref="GraphicsDevice.Recover"/> has lost its buffer: <see cref="Renderer2D.Record"/> throws an
-/// <see cref="ArgumentException"/> when it has to draw one with instances. Dispose it and create another.
+/// Allocation: no member allocates managed memory, except the exception when one throws, and <see cref="Dispose"/> what
+/// <see cref="GraphicsDevice.Destroy(BufferHandle)"/> does while a frame is open or writes are pending.
+/// </para>
+/// <para>
+/// Device loss: a batch keeps its instances and can be edited while the device is lost.
+/// <see cref="GraphicsDevice.Recover"/> gives it a new buffer, into which the next <see cref="Renderer2D.Record"/> that draws
+/// it uploads all instances.
 /// </para>
 /// </remarks>
 public sealed unsafe class RetainedBatch2D : IDisposable
@@ -152,9 +157,9 @@ public sealed unsafe class RetainedBatch2D : IDisposable
     }
 
     /// <summary>
-    /// Whether instances have changed since <see cref="Renderer2D.Record"/> last uploaded the batch. A failed upload
-    /// leaves it <see langword="true"/>. <see langword="false"/> while there is no instance: a new batch and one set to
-    /// no instances have nothing to upload.
+    /// Whether instances have changed since <see cref="Renderer2D.Record"/> last uploaded the batch, or a recovery of the
+    /// device has discarded what was uploaded. A failed upload leaves it <see langword="true"/>. <see langword="false"/>
+    /// while there is no instance: a new batch and one set to no instances have nothing to upload.
     /// </summary>
     /// <exception cref="WrongThreadException">Called from a thread other than the creating thread.</exception>
     /// <exception cref="ObjectDisposedException">The batch is disposed.</exception>
@@ -275,28 +280,41 @@ public sealed unsafe class RetainedBatch2D : IDisposable
     /// </summary>
     /// <remarks>
     /// A frame that already draws the batch may still use the buffer: the device keeps it until that frame has completed.
-    /// Works on a lost device.
+    /// Works on a lost device, and while another resource owner is called in its recovery.
     /// </remarks>
     /// <exception cref="WrongThreadException">
     /// Called from a thread other than the creating thread, even when the batch is already disposed.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The device was disposed first. The batch is disposed all the same.</exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The device had no memory to queue the destruction of the buffer. The batch is disposed all the same, but its buffer
+    /// stays until the device is disposed, which reports it as a leak.
+    /// </exception>
     public void Dispose()
     {
         _owner.ThrowIfNotCurrentThread("RetainedBatch2D.Dispose");
-        Node.List?.Remove(Node);
+        if (IsDisposed)
+        {
+            return;
+        }
 
-        // The allocator ignores the null pointer of an earlier call.
-        _allocator.Free(_instances);
+        // Before the two calls that can throw, so a later call frees and destroys nothing again.
+        SpriteInstance* instances = _instances;
+        BufferHandle buffer = Buffer;
         _instances = null;
         _count = 0;
-
-        // Last, because it can throw.
-        BufferHandle buffer = Buffer;
         Buffer = default;
-        if (!buffer.IsNull)
+        Node.List?.Remove(Node);
+        try
         {
-            _device!.Destroy(buffer);
+            _allocator.Free(instances);
+        }
+        finally
+        {
+            if (!buffer.IsNull)
+            {
+                _device!.Destroy(buffer);
+            }
         }
     }
 

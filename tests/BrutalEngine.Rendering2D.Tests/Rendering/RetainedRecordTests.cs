@@ -448,27 +448,6 @@ public sealed class RetainedRecordTests
         Assert.Equal([6f, 6f], rig.LastPasses().Select(pass => Assert.Single(Assert.Single(pass.Draws).Instances).Row2.X));
     }
 
-    // Until a recovery makes the buffers again, a batch from before it is refused, and nothing else is.
-    [Fact]
-    public void Record_AfterARecovery_RefusesAnOlderBatch()
-    {
-        using RendererRig rig = new();
-        SwapchainHandle swapchain = rig.NewSwapchain();
-        RetainedBatch2D old = rig.NewBatch(RendererRig.At(0f, default), RendererRig.At(1f, default));
-        Assert.True(rig.Draw(RendererRig.View(swapchain, Packet(rig, old))).Result.IsSuccess);
-        rig.LoseDevice();
-        Assert.True(rig.Device.Recover().IsSuccess);
-        Assert.Equal((2, true), (old.Count, old.IsDirty));
-
-        ArgumentException e = Assert.Throws<ArgumentException>(() => rig.Draw(RendererRig.View(swapchain, Packet(rig, old))));
-
-        Assert.Equal("buffer", e.ParamName);
-        Assert.Empty(rig.LastPasses());
-        old.Dispose();
-        RecordedFrame next = rig.Draw(RendererRig.View(swapchain, Packet(rig, rig.NewBatch(RendererRig.At(3f, default)))));
-        Assert.Equal(3f, Assert.Single(Assert.Single(Assert.Single(next.Passes).Draws).Instances).Row2.X);
-    }
-
     [Fact]
     public void Frames_DoNotAllocate()
     {

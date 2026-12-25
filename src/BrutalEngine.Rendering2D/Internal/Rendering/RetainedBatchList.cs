@@ -101,6 +101,28 @@ internal sealed class RetainedBatchList(GraphicsDevice device, INativeAllocator 
     }
 
     /// <inheritdoc/>
-    /// <remarks>Makes nothing: a batch from before the loss has no buffer from then on, so drawing it throws.</remarks>
-    public Result OnDeviceRecreated(GraphicsDevice device) => Result.Success;
+    /// <remarks>
+    /// Makes a buffer for every batch that has none, in the order the batches were created, up to the first failure. The next
+    /// <see cref="Renderer2D.Record"/> that draws a batch uploads all of it.
+    /// </remarks>
+    public Result OnDeviceRecreated(GraphicsDevice device)
+    {
+        foreach (RetainedBatch2D batch in _batches)
+        {
+            // Another owner may have made a batch in this recovery already.
+            if (!batch.Buffer.IsNull)
+            {
+                continue;
+            }
+
+            // After a failure the loop ends: a DeviceLost handler may have disposed batches.
+            Result made = batch.CreateBuffer(device);
+            if (made.IsFailure)
+            {
+                return made;
+            }
+        }
+
+        return Result.Success;
+    }
 }

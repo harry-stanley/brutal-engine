@@ -30,7 +30,8 @@ namespace BrutalEngine.Rendering2D;
 /// </para>
 /// <para>
 /// Device loss: the renderer is a resource owner of its device. <see cref="GraphicsDevice.Recover"/> makes its GPU objects
-/// again, or returns the device's error for the first one it can't make. The layers' sort modes stay. A handler of
+/// again, then the buffers of its retained batches, or returns the device's error for the first one it can't make. The
+/// layers' sort modes and the batches' instances stay. A handler of
 /// <see cref="GraphicsDevice.DeviceLost"/> can run inside <see cref="Record"/> and may call every member there: the renderer
 /// has no plan then, and one that the handler prepares is kept for the next <see cref="Record"/>.
 /// </para>
@@ -397,7 +398,8 @@ public sealed class Renderer2D : IDisposable
     /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
     /// <exception cref="ObjectDisposedException">
     /// The renderer is disposed; or a view's packet, or the batch of a retained draw in one, drawn or not, since
-    /// <see cref="Prepare"/>. Nothing was recorded. The views are checked in drawing order, in each the packet first.
+    /// <see cref="Prepare"/>. Nothing was recorded. The views are checked in drawing order, in each the packet first, then
+    /// draw by draw whether the batch is disposed and whether it has a buffer.
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// There is no plan: <see cref="Prepare"/> wasn't called since the last <see cref="Record"/>, or it threw. Or a view's
@@ -415,8 +417,10 @@ public sealed class Renderer2D : IDisposable
     /// </exception>
     /// <exception cref="ArgumentException">
     /// A drawn sprite or batch has no texture (<see cref="WhiteTexture"/> is one for sprites of one colour), or one that
-    /// can't be sampled. Or a drawn batch with instances is from before a recovery of the device. Or an image has no
-    /// size, as <c>default(SwapchainImage)</c>, or a format that isn't one of the two sRGB ones.
+    /// can't be sampled. Or an image has no size, as <c>default(SwapchainImage)</c>, or a format that isn't one of the two
+    /// sRGB ones. Or the batch of a retained draw, drawn or not, has no buffer, because the last recovery of the device
+    /// hasn't made it: the message names the packet and the draw, and nothing was recorded. A recovery that succeeds makes
+    /// it.
     /// </exception>
     /// <exception cref="OutOfMemoryException">
     /// The device's tables, the frame's commands or, for a view that is planned again, the plan couldn't grow.
@@ -489,6 +493,10 @@ public sealed class Renderer2D : IDisposable
     /// The device was disposed first, while the renderer still had its GPU objects. The renderer, its batches and its
     /// material set are disposed all the same, without the warning.
     /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The device had no memory to queue the destruction of a GPU object. The renderer, its batches and its material set are
+    /// disposed all the same, but objects can stay until the device is disposed, which reports them as leaks.
+    /// </exception>
     public void Dispose()
     {
         _owner.ThrowIfNotCurrentThread("Renderer2D.Dispose");
@@ -560,7 +568,7 @@ public sealed class Renderer2D : IDisposable
         }
     }
 
-    // Before the first pass, so that one changed packet or disposed batch leaves nothing recorded.
+    // Before the first pass, so that one changed packet or unusable batch leaves nothing recorded.
     private void ThrowIfPacketsChanged()
     {
         for (int place = 0; place < _plan.Count; place++)
@@ -582,6 +590,14 @@ public sealed class Renderer2D : IDisposable
                 {
                     throw new ObjectDisposedException(typeof(RetainedBatch2D).FullName, string.Create(
                         CultureInfo.InvariantCulture, $"Renderer2D.Record: the batch of retained draw {i} of packet '{packet.Name}' was disposed after Prepare."));
+                }
+
+                // On a lost device nothing is drawn anyway, and Record says so.
+                if (packet.Retained[i].Batch.Buffer.IsNull && !_device.IsLost)
+                {
+                    throw new ArgumentException(string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"Renderer2D.Record: the batch of retained draw {i} of packet '{packet.Name}' has no buffer: the last recovery of the device hasn't made it."));
                 }
             }
         }
