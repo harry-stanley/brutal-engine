@@ -24,6 +24,7 @@ public sealed class StreamVoiceTests
     [InlineData(2, 48_000, 48_000, 1f, 20_000, "stop")]
     [InlineData(2, 48_000, 48_000, 1f, 20_000, "pause")]
     [InlineData(1, 48_000, 48_000, 0.75f, 30_000, "changes")]
+    [InlineData(2, 48_000, 48_000, 0.75f, 20_000, "pitch and stop")]
     [InlineData(2, 48_000, 48_000, 1.7f, 1, "plain")]
     [InlineData(1, 48_000, 48_000, 1f, 4_096, "plain")]
     [InlineData(1, 192_000, 22_050, 4f, 200_000, "options")]
@@ -55,6 +56,10 @@ public sealed class StreamVoiceTests
             {
                 case "stop":
                     Assert.True(rig.Engine.Stop(voice, new AudioTime(2_345), 0.05f));
+                    break;
+                case "pitch and stop":
+                    // The stop comes inside the block in which the pitch ramps.
+                    Assert.True(rig.Engine.SetPitch(voice, 4f) && rig.Engine.Stop(voice, new AudioTime(1_124), 0.05f));
                     break;
                 case "pause":
                     Assert.True(rig.Engine.SetPaused(voice, true));
