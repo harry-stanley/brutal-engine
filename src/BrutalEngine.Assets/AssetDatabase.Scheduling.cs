@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using BrutalEngine.Assets.Internal;
@@ -117,6 +118,12 @@ public sealed partial class AssetDatabase
         record.Load = null;
         try
         {
+            if (load.Imported is ImportedContent content)
+            {
+                TakeImport(record, content);
+                return;
+            }
+
             // The loader would be given what is lost.
             bool isLost = HasLostDependency(record);
             if (!isLost && (isWanted || record.References > 0))
@@ -246,13 +253,19 @@ public sealed partial class AssetDatabase
     }
 
     // Looks up a request: finds everything it needs that isn't loaded, and what of that can run. When this throws, the
-    // request has failed, and the others are as they were, or raised.
-    private void LookUp(AssetRecord request, (int Priority, long Number) rank)
+    // request has failed, and the others are as they were, or raised. After its import, an asset is looked up once more, like a
+    // request, and what is needed for the request before it still is.
+    private void LookUp(AssetRecord request, (int Priority, long Number) rank, bool isImported = false)
     {
-        _needed.Clear();
+        if (!isImported)
+        {
+            _needed.Clear();
+        }
+
+        int first = _needed.Count;
         try
         {
-            DependencyWalk.Plan plan = FindLoads(request.Id, isLookup: true);
+            DependencyWalk.Plan plan = FindLoads(request.Id, isLookup: true, isImported);
             if (plan.Problem is not null)
             {
                 Fail(request, plan.Problem);
@@ -267,6 +280,12 @@ public sealed partial class AssetDatabase
             foreach (AssetId id in plan.Assets)
             {
                 AssetRecord record = TryGetRecord(id, out AssetRecord? known) ? known : Add(id);
+                if (record.IsLookedUp)
+                {
+                    // It waits already.
+                    continue;
+                }
+
                 _needed.Add(record);
                 Wait(record);
                 record.Rank = rank;
@@ -276,19 +295,24 @@ public sealed partial class AssetDatabase
                 }
             }
 
-            // What was looked up before, for another request, isn't in the plan.
-            foreach (AssetRecord record in _needed)
+            // What was looked up before, for another request, wasn't added.
+            foreach (AssetRecord record in _needed.Skip(first))
             {
                 foreach (AssetRecord dependency in record.Dependencies)
                 {
                     Raise(dependency, rank);
                 }
             }
+
+            if (isImported)
+            {
+                MoveWaitersBehind(request);
+            }
         }
         catch (Exception exception)
         {
             // The request isn't queued any more, so nothing would ever load it.
-            foreach (AssetRecord record in _needed)
+            foreach (AssetRecord record in _needed.Skip(first))
             {
                 LetGoOfDependencies(record);
             }
@@ -300,19 +324,19 @@ public sealed partial class AssetDatabase
 
     // Finds what to load for an asset that is neither loaded nor failed, or why it can't be loaded. A lookup leaves out what
     // was looked up before.
-    private DependencyWalk.Plan FindLoads(AssetId id, bool isLookup)
+    private DependencyWalk.Plan FindLoads(AssetId id, bool isLookup, bool isImported = false)
     {
         // Nothing is loaded for an asset whose own content is certain to be refused.
         CatalogueEntry source = Find(id);
         return CheckContent(id, source, _loaders[source.Kind]).TryGetError(out EngineError refused)
             ? new DependencyWalk.Plan([], []) { Problem = new AssetFailure(refused) }
-            : DependencyWalk.Find(id, new Catalogue(this, isLookup));
+            : DependencyWalk.Find(id, new Catalogue(this, isLookup, isImported));
     }
 
     // Makes an asset hold its dependencies, and wait for those that aren't loaded. When this throws, it does neither.
     private void Wait(AssetRecord record)
     {
-        ReadOnlySpan<AssetId> ids = Find(record.Id).Dependencies;
+        ReadOnlySpan<AssetId> ids = DependenciesOf(record.Id);
         var dependencies = new AssetRecord[ids.Length];
         var waits = new LinkedListNode<AssetRecord>[ids.Length];
         for (int i = 0; i < ids.Length; i++)
@@ -376,7 +400,8 @@ public sealed partial class AssetDatabase
                 return;
             }
 
-            AssetLoad load = new(source.Pack!, source.Index, record.Loader, new LoadedDependencies(record.Dependencies), _log)
+            SourceLoad? from = source.Source is SourceAsset asset ? new SourceLoad(record.Id, asset, _importer!, record.Import) : null;
+            AssetLoad load = new(source.Pack, source.Index, record.Loader, new LoadedDependencies(record.Dependencies), _log, from)
             {
                 Record = record,
                 Cancellation = workers is null ? null : new CancellationTokenSource(),
@@ -389,6 +414,12 @@ public sealed partial class AssetDatabase
             }
 
             load.Read();
+            if (load.Imported is ImportedContent content)
+            {
+                TakeImport(record, content);
+                return;
+            }
+
             load.CallLoader();
             Publish(record, load);
         }
@@ -444,6 +475,7 @@ public sealed partial class AssetDatabase
         record.Content = load.Content;
         record.LoadNumber = _loadNumber++;
         record.Asset = load.Asset;
+        record.Import = null;
     }
 
     // Makes an asset a failed one, for good, and with it all that wait for it, directly or not. Does nothing for one that is
@@ -464,8 +496,15 @@ public sealed partial class AssetDatabase
 
     private void FailWaiting()
     {
-        while (_failing.TryDequeue(out AssetRecord? waiter, out _))
+        while (_failing.TryDequeue(out AssetRecord? waiter, out long place))
         {
+            if (place != waiter.Place)
+            {
+                // Something it depends on was imported meanwhile, so it has another place.
+                _failing.Enqueue(waiter, waiter.Place);
+                continue;
+            }
+
             FailAlone(waiter, FailureOfDependant(waiter));
         }
     }
@@ -473,6 +512,7 @@ public sealed partial class AssetDatabase
     private void FailAlone(AssetRecord record, AssetFailure failure)
     {
         record.Failure = failure;
+        record.Import = null;
         CountCompleted();
         CountFailed(record);
         LoadQueue.Remove(record);

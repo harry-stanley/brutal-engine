@@ -117,7 +117,8 @@ public sealed partial class AssetDatabase
     /// This never waits for a worker: a result that arrives during the call is taken by the next one. Taking results also makes
     /// room for the loads that wait for <see cref="AssetDatabaseOptions.MaxInFlightBytes"/>. A loader that runs on
     /// the owner thread (<see cref="AssetLoadThread.OwnerThread"/>) is called here, with the bytes that a worker has read. An
-    /// asset is <see cref="AssetState.Loaded"/> or <see cref="AssetState.Failed"/> once its result is taken. When it has
+    /// asset is <see cref="AssetState.Loaded"/> or <see cref="AssetState.Failed"/> once its result is taken; one whose source
+    /// was imported (<see cref="AssetDatabaseOptions.Importer"/>) is loaded only with the result after that. When it has
     /// failed, so has everything that waits for it. Then the assets whose dependencies are loaded now, and those queued since
     /// the last call, are handed over: the ones of a higher priority first, each after what it depends on. A load since the
     /// last call also raises what was handed over before and hasn't been started
@@ -160,10 +161,10 @@ public sealed partial class AssetDatabase
     /// call, after the ones that waited already.
     /// </para>
     /// <para>
-    /// An exception from a loader's <c>Release</c>, or from what a loader has registered with a token that is cancelled here,
-    /// is logged as an error. Its asset is unloaded all the same, and so are the ones after it. When the log call throws too,
-    /// as it does when a log sink runs out of memory, that exception reaches the caller: the asset is still unloaded, and the
-    /// next call unloads the ones after it.
+    /// An exception from a loader's <c>Release</c>, or from what a loader or the importer has registered with a token that is
+    /// cancelled here, is logged as an error. Its asset is unloaded all the same, and so are the ones after it. When the log
+    /// call throws too, as it does when a log sink runs out of memory, that exception reaches the caller: the asset is still
+    /// unloaded, and the next call unloads the ones after it.
     /// </para>
     /// <para>With no result, nothing queued and nothing to unload, this allocates nothing, however much is on its way.</para>
     /// </remarks>
@@ -233,7 +234,8 @@ public sealed partial class AssetDatabase
         {
             // Each by itself, because the text of one can throw, and the others would go with it.
             string texts = string.Join(Environment.NewLine, thrown.InnerExceptions.Select(ExceptionText.Full));
-            _log.Error($"Asset {record.Id}: what its loader {record.Loader.LoaderType} registered with the cancellation token threw; the load is cancelled all the same: {texts}");
+            string owner = record.Import is null && _sources.ContainsKey(record.Id) ? "importer" : $"loader {record.Loader.LoaderType}";
+            _log.Error($"Asset {record.Id}: what its {owner} registered with the cancellation token threw; the load is cancelled all the same: {texts}");
         }
     }
 
@@ -389,6 +391,7 @@ public sealed partial class AssetDatabase
         _cancelled.Clear();
         _queue.Clear();
         _ready.Clear();
+        _needed.Clear();
         first?.Throw();
 
         void Try(Action step)
