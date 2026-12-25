@@ -13,7 +13,9 @@ internal static class MaterialOptionsCheck
 {
     private const int MaxParameters = 16;
     private const int MaxTextures = 4;
-    private const int MaxNameLength = 64;
+
+    /// <summary>The most characters of a material's, an entry point's and a shader's name.</summary>
+    internal const int MaxNameLength = 64;
 
     /// <summary>Checks the options and copies their lists. Only the copies are checked, so what is returned is valid.</summary>
     /// <param name="options">The options.</param>

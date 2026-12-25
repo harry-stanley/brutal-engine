@@ -1,10 +1,12 @@
 using System;
 using System.Buffers;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using BrutalEngine.Core;
 using BrutalEngine.Graphics;
+using BrutalEngine.Rendering2D.Materials.Internal;
 
 namespace BrutalEngine.Rendering2D.Materials;
 
@@ -14,7 +16,9 @@ namespace BrutalEngine.Rendering2D.Materials;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A material set will make shaders from cooked ones. Nothing public makes one yet.
+/// <see cref="MaterialSet2D.CreateShader"/> makes shaders from cooked ones, for the materials of the same set. Its caller
+/// owns the shader and disposes it; the set disposes those that are left with itself, and all of them when the graphics
+/// device recovers from a loss.
 /// </para>
 /// <para>
 /// A shader belongs to the thread that made it. Every member throws <see cref="WrongThreadException"/> on any other thread,
@@ -37,6 +41,7 @@ public sealed class Shader2D : IDisposable
     private readonly ShaderBinding2D[] _bindings;
     private readonly int _pushConstantSize;
     private readonly ShaderStages _pushConstantStages;
+    private readonly ShaderModules? _modules;
     private bool _disposed;
 
     /// <summary>Makes a shader that belongs to the calling thread.</summary>
@@ -46,18 +51,22 @@ public sealed class Shader2D : IDisposable
     /// <param name="pushConstantSize">The size of the push constants in bytes, or 0 for none.</param>
     /// <param name="pushConstantStages">The stages that use the push constants.</param>
     /// <param name="set">The set that makes the shader, or <see langword="null"/> for none.</param>
+    /// <param name="modules">The shader's GPU objects, which it owns from here on, or <see langword="null"/> for none.</param>
     /// <remarks>
-    /// Nothing is checked: whoever reads a cooked shader has done that. Only the order of the bindings is asserted, in a
-    /// debug build.
+    /// Only the name is checked: whoever reads a cooked shader has checked the rest. The order of the bindings is asserted,
+    /// in a debug build.
     /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is <see langword="null"/>.</exception>
     internal Shader2D(
         string name,
         ReadOnlySpan<ShaderEntryPoint2D> entryPoints,
         ReadOnlySpan<ShaderBinding2D> bindings,
         int pushConstantSize,
         ShaderStages pushConstantStages,
-        MaterialSet2D? set = null)
+        MaterialSet2D? set = null,
+        ShaderModules? modules = null)
     {
+        ArgumentNullException.ThrowIfNull(name);
         Debug.Assert(AreInOrder(bindings), "The bindings must ascend by set, then binding, each once.");
         _owner = ThreadAffinity.CurrentThread();
         _name = name;
@@ -65,13 +74,18 @@ public sealed class Shader2D : IDisposable
         _bindings = bindings.ToArray();
         _pushConstantSize = pushConstantSize;
         _pushConstantStages = pushConstantStages;
+        _modules = modules;
         Set = set;
+        Node = new LinkedListNode<Shader2D>(this);
     }
 
     /// <summary>
     /// The set that made the shader, the only one whose materials can use it, or <see langword="null"/>. Checks nothing.
     /// </summary>
     internal MaterialSet2D? Set { get; }
+
+    /// <summary>The shader's place in its set's list, which has it until the shader is disposed. Checks nothing.</summary>
+    internal LinkedListNode<Shader2D> Node { get; }
 
     /// <summary>Gets the name that messages give the shader. It still answers after <see cref="Dispose"/>.</summary>
     /// <exception cref="WrongThreadException">The calling thread isn't the one that made the shader.</exception>
@@ -169,13 +183,28 @@ public sealed class Shader2D : IDisposable
         }
     }
 
-    /// <summary>Ends the shader. Calling it again does nothing.</summary>
+    /// <summary>Ends the shader and destroys its GPU objects. Calling it again does nothing.</summary>
+    /// <remarks>
+    /// The graphics device keeps each object until the frames that may use it have completed. Works on a lost device, and
+    /// after the device's own disposal.
+    /// </remarks>
     /// <exception cref="WrongThreadException">The calling thread isn't the one that made the shader.</exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The device had no memory to keep an object for later. The shader is disposed, but its set still counts it: another
+    /// call, or the set's <see cref="MaterialSet2D.Dispose"/>, destroys the rest.
+    /// </exception>
     public void Dispose()
     {
         _owner.ThrowIfNotCurrentThread("Shader2D.Dispose");
         _disposed = true;
+
+        // The set forgets the shader last: if this throws, the set's own Dispose goes on with it.
+        _modules?.Destroy();
+        Node.List?.Remove(Node);
     }
+
+    /// <summary>Has <see cref="Dispose"/> make no call to the device, whose recovery discards the GPU objects.</summary>
+    internal void ForgetGpuObjects() => _modules?.Forget();
 
     /// <summary>Whether bindings ascend by set, then binding. The same binding twice doesn't.</summary>
     internal static bool AreInOrder(ReadOnlySpan<ShaderBinding2D> bindings)

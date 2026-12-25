@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Graphics;
 using BrutalEngine.Rendering2D.Materials.Internal;
+using static System.FormattableString;
 
 namespace BrutalEngine.Rendering2D.Materials;
 
@@ -14,13 +16,14 @@ namespace BrutalEngine.Rendering2D.Materials;
 /// <para>
 /// The set makes the materials that sprites name by their <see cref="MaterialHandle"/>, and finds them by it. Nothing public
 /// makes one yet, and nothing draws with one: <see cref="Renderer2D.Prepare"/> still refuses every handle but
-/// <see langword="default"/>, with a set as without one. The set will make the shaders too.
+/// <see langword="default"/>, with a set as without one. The set makes the shaders of materials too
+/// (<see cref="CreateShader"/>).
 /// </para>
 /// <para>
 /// Ownership: the caller of <see cref="Create"/> owns the set and disposes it before the renderer. A renderer that is
 /// disposed first disposes its set, and logs a warning. A renderer has one set at a time: another can be created once the
-/// first is disposed. Whoever has a material made disposes it, and the set disposes those that are left with itself, the
-/// newest first.
+/// first is disposed. Whoever has a material or a shader made disposes it. The set disposes those that are left with
+/// itself: the materials, the newest first, then the shaders.
 /// </para>
 /// <para>
 /// Threading: the set belongs to the renderer's thread. Every instance member checks that first, <see cref="Dispose"/>
@@ -28,13 +31,18 @@ namespace BrutalEngine.Rendering2D.Materials;
 /// throws <see cref="ObjectDisposedException"/> once the set is disposed.
 /// </para>
 /// <para>
-/// Device loss: the set has no GPU objects yet, so it stays as it is when the device is lost or recovered.
+/// Device loss: <see cref="GraphicsDevice.Recover"/> disposes every material and shader of the set as it starts, and the
+/// set logs one warning with their numbers if there were any. The set stays, and new ones can be made once the device is
+/// back; an old handle finds none of them. Until then nothing changes, except that the set can't make a shader.
 /// </para>
 /// </remarks>
 public sealed class MaterialSet2D : IDisposable
 {
     private readonly ThreadAffinity _owner;
     private readonly Renderer2D _renderer;
+    private readonly GraphicsDevice _device;
+    private readonly LinkedList<Shader2D> _shaders = new();
+    private GpuOwnerRegistration? _registration;
     private bool _disposed;
 
     // On the renderer's thread, which Create has checked.
@@ -42,6 +50,7 @@ public sealed class MaterialSet2D : IDisposable
     {
         _owner = ThreadAffinity.CurrentThread();
         _renderer = renderer;
+        _device = renderer.Device;
         Log = log;
         Table = new MaterialTable<Material>(maxMaterials);
     }
@@ -58,6 +67,20 @@ public sealed class MaterialSet2D : IDisposable
             return _renderer;
         }
     }
+
+    /// <summary>Gets how many materials and shaders the set has now. Allocates nothing.</summary>
+    /// <exception cref="WrongThreadException">Called from a thread other than the renderer's.</exception>
+    /// <exception cref="ObjectDisposedException">The set is disposed, by its caller or by its renderer.</exception>
+    public MaterialSet2DStatistics Statistics
+    {
+        get
+        {
+            ThrowIfUnusable("MaterialSet2D.Statistics");
+            return Counts;
+        }
+    }
+
+    private MaterialSet2DStatistics Counts => new() { Materials = Table.Count, Shaders = _shaders.Count };
 
     /// <summary>The category the set's messages go to.</summary>
     internal LogCategory Log { get; }
@@ -114,10 +137,68 @@ public sealed class MaterialSet2D : IDisposable
                 "MaterialSet2D.Create: the renderer already has a material set. Dispose that one before creating another.");
         }
 
-        // The link comes last: the logger can throw.
+        // The link comes last: the logger and the registration can throw.
         MaterialSet2D set = new(renderer, options.Logger?.CreateCategory("Rendering2D.Materials") ?? renderer.Log, options.MaxMaterials);
+        set._registration = set._device.RegisterOwner(new DeviceOwner(set));
         renderer.Materials = set;
         return set;
+    }
+
+    /// <summary>Makes a shader from a cooked one, for the materials of this set.</summary>
+    /// <param name="payload">The cooked shader, an <c>SHDR</c> payload. Only read during the call.</param>
+    /// <param name="name">The name that messages give the shader, 1 to 64 characters. It needn't be unique.</param>
+    /// <returns>
+    /// The shader, owned by the caller; or the first of these errors, with nothing made:
+    /// <list type="bullet">
+    /// <item><see cref="ErrorKind.Unavailable"/> while the device is lost.</item>
+    /// <item>
+    /// <see cref="ErrorKind.InvalidData"/> for a payload that breaks a rule of its format, and
+    /// <see cref="ErrorKind.Unsupported"/> for a newer version. The message starts with the shader's name.
+    /// </item>
+    /// <item>The device's own error when it can't make a shader module, unchanged.</item>
+    /// </list>
+    /// </returns>
+    /// <remarks>
+    /// Load-time work, which allocates. The shader has a GPU shader module for each entry point. Of the code only the length
+    /// and the first word are checked, so load shaders from the game's own packs only.
+    /// </remarks>
+    /// <exception cref="WrongThreadException">Called from a thread other than the renderer's.</exception>
+    /// <exception cref="ObjectDisposedException">The set is disposed, or the device is.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is empty or longer than 64 characters.</exception>
+    public Result<Shader2D> CreateShader(ReadOnlySpan<byte> payload, string name)
+    {
+        ThrowIfUnusable("MaterialSet2D.CreateShader");
+        ArgumentNullException.ThrowIfNull(name);
+        if (name.Length is 0 or > MaterialOptionsCheck.MaxNameLength)
+        {
+            throw new ArgumentException(
+                Invariant($"The name has {name.Length} characters, but it must have 1 to {MaterialOptionsCheck.MaxNameLength}."), nameof(name));
+        }
+
+        if (_device.IsLost)
+        {
+            return new EngineError(
+                ErrorKind.Unavailable, "MaterialSet2D.CreateShader: the device is lost. Recover it before creating a shader.");
+        }
+
+        Result<ShaderPayload> read = ShaderPayload.Read(payload);
+        if (!read.TryGetValue(out ShaderPayload? content))
+        {
+            return new EngineError(read.Error.Kind, $"Shader '{Shader2D.Shown(name)}': {read.Error.Message}");
+        }
+
+        // The modules come last, so that nothing after them can fail.
+        ShaderModules modules = new(_device, content.EntryPoints.Length);
+        Shader2D shader = new(
+            name, content.EntryPoints, content.Bindings, content.PushConstantSize, content.PushConstantStages, this, modules);
+        if (modules.Make(name, payload, content).TryGetError(out EngineError error))
+        {
+            return error;
+        }
+
+        _shaders.AddFirst(shader.Node);
+        return shader;
     }
 
     /// <summary>Finds a material by its handle.</summary>
@@ -175,21 +256,33 @@ public sealed class MaterialSet2D : IDisposable
     }
 
     /// <summary>
-    /// Disposes the set with the materials that are left in it, and takes it from its renderer, which can then have another.
-    /// Later calls do nothing; every other member then throws.
+    /// Disposes the set with the materials and shaders that are left in it, and takes it from its renderer, which can then
+    /// have another. Later calls do nothing; every other member then throws.
     /// </summary>
+    /// <remarks>Works on a lost device, and after the device's own disposal.</remarks>
     /// <exception cref="WrongThreadException">
     /// Called from a thread other than the renderer's, even when the set is already disposed.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The device had no memory to keep an object for later. The set is disposed, and another call goes on with the rest.
     /// </exception>
     public void Dispose()
     {
         _owner.ThrowIfNotCurrentThread("MaterialSet2D.Dispose");
-        if (_disposed)
+        _disposed = true;
+        DisposeAll();
+
+        // It can have another set by now.
+        if (_renderer.Materials == this)
         {
-            return;
+            _renderer.Materials = null;
         }
 
-        _disposed = true;
+        _registration?.Dispose();
+    }
+
+    private void DisposeAll()
+    {
         Material? next;
         for (Material? material = Newest; material is not null; material = next)
         {
@@ -197,12 +290,43 @@ public sealed class MaterialSet2D : IDisposable
             material.Dispose();
         }
 
-        _renderer.Materials = null;
+        LinkedListNode<Shader2D>? nextShader;
+        for (LinkedListNode<Shader2D>? shader = _shaders.First; shader is not null; shader = nextShader)
+        {
+            nextShader = shader.Next;
+            shader.Value.Dispose();
+        }
+    }
+
+    // A recovery has started: the device discards every object itself, so nothing here calls it.
+    private void EndAll()
+    {
+        MaterialSet2DStatistics ended = Counts;
+        foreach (Shader2D shader in _shaders)
+        {
+            shader.ForgetGpuObjects();
+        }
+
+        DisposeAll();
+
+        // Last, because it can throw.
+        if (ended != default)
+        {
+            Log.Warning($"The device was lost, which ended what the material set had: {ended.Materials} materials and {ended.Shaders} shaders. Make them again.");
+        }
     }
 
     private void ThrowIfUnusable(string apiName)
     {
         _owner.ThrowIfNotCurrentThread(apiName);
         ObjectDisposedException.ThrowIf(_disposed, this);
+    }
+
+    // The set's side of a device loss, kept out of its public type.
+    private sealed class DeviceOwner(MaterialSet2D set) : IGpuResourceOwner
+    {
+        public void OnDeviceLost(GraphicsDevice device) => set.EndAll();
+
+        public Result OnDeviceRecreated(GraphicsDevice device) => Result.Success;
     }
 }
