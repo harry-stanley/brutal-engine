@@ -22,7 +22,8 @@ public sealed record AssetDatabaseOptions
 
     /// <summary>
     /// The most bytes an asset's uncompressed content may have. Loading an asset with more fails with
-    /// <see cref="ErrorKind.Unsupported"/>, before anything of it is read or a buffer allocated.
+    /// <see cref="ErrorKind.Unsupported"/>, before anything of it is read or a buffer allocated. How long a source's content is
+    /// shows only once it's imported.
     /// </summary>
     /// <value>From 1 to <see cref="Array.MaxLength"/>; 1,610,612,736 (1.5 GiB) by default.</value>
     public long MaxAssetBytes { get; init; } = 3L << 29;
@@ -47,6 +48,11 @@ public sealed record AssetDatabaseOptions
     /// when a worker starts its load until the call that takes the result is done with it. That is so for a load that fails
     /// too, and for one that was cancelled meanwhile. An asset whose loader takes a stream
     /// (<see cref="AssetContentMode.Stream"/>) counts 0, because nothing is read for it.
+    /// </para>
+    /// <para>
+    /// A source (<see cref="Importer"/>) counts its imported bytes, from when its import returns until the call that takes it. So
+    /// imports that run at the same time can go past this together. While the asset then waits for what it depends on, and
+    /// while its loader runs, it counts 0: a large one would otherwise keep its own dependencies from starting.
     /// </para>
     /// <para>
     /// With nothing counted any load starts, so an asset that is larger than this still loads, and nothing starts beside it.
@@ -123,7 +129,14 @@ public sealed record AssetDatabaseOptions
     /// An id that is declared more than once is logged too, and loading it fails with <see cref="ErrorKind.InvalidData"/>. An
     /// id that a mounted pack has as well is loaded from its source.
     /// </para>
-    /// <para>Loading an asset from its source isn't supported yet: it fails with <see cref="ErrorKind.Unsupported"/>.</para>
+    /// <para>
+    /// Loading a source takes two steps on the worker threads: its import, and then, once everything it turned out to depend on
+    /// is loaded, its loader with the imported bytes. So it takes one <see cref="AssetDatabase.ProcessCompletions"/> more than
+    /// an asset in a pack. The importer gets the token of the load. An error it returns is the asset's. When it throws, or
+    /// returns <see langword="null"/>, the asset fails with <see cref="ErrorKind.Unspecified"/>, which is also logged as an
+    /// error. Every load after an unload imports again. An importer that the database calls on its owner thread can't change the
+    /// database, as a loader can't.
+    /// </para>
     /// </remarks>
     /// <value><see langword="null"/> by default: a database that knows only the assets of the mounted packs.</value>
     public IAssetImporter? Importer { get; init; }

@@ -33,6 +33,11 @@ internal enum AssetLoadStage
 /// is set; after the first one, only when that failed, and the second does nothing then.
 /// </para>
 /// <para>
+/// An asset that comes from a source needs two loads. The first one is its import, which ends with
+/// <see cref="Imported"/> set instead of an object, or with one of the other two, and never calls the loader. The second one
+/// has what was imported.
+/// </para>
+/// <para>
 /// A load that has a <see cref="Cancellation"/> can be cancelled at any time. It looks at the token before each step, and
 /// between reading and decompressing, and does nothing more once that is cancelled. What came of it by then is still there.
 /// </para>
@@ -41,17 +46,19 @@ internal enum AssetLoadStage
 /// one after the other.
 /// </para>
 /// </remarks>
-/// <param name="pack">The pack that has the asset.</param>
+/// <param name="pack">The pack that has the asset, or <see langword="null"/> when there is a <paramref name="source"/>.</param>
 /// <param name="index">
 /// The asset's entry in <paramref name="pack"/>. It is uncompressed when <paramref name="loader"/> takes its content as a stream.
 /// </param>
 /// <param name="loader">The loader of the entry's kind.</param>
 /// <param name="dependencies">What the loader is given of the entry's dependencies: all of them, and no others.</param>
 /// <param name="log">Gets one <see cref="LogLevel.Error"/> line, with the stack, when the loader throws.</param>
-internal sealed class AssetLoad(AssetPack pack, int index, LoaderSlot loader, LoadedDependencies dependencies, LogCategory log)
+/// <param name="source">What the load needs of an asset that comes from a source; <see langword="null"/> for one in a pack.</param>
+internal sealed class AssetLoad(
+    AssetPack? pack, int index, LoaderSlot loader, LoadedDependencies dependencies, LogCategory log, SourceLoad? source = null)
 {
     // The content for a loader that takes bytes, between the two steps.
-    private byte[] _data = [];
+    private ReadOnlyMemory<byte> _data;
 
     private CancellationToken Token => Cancellation?.Token ?? CancellationToken.None;
 
@@ -59,7 +66,10 @@ internal sealed class AssetLoad(AssetPack pack, int index, LoaderSlot loader, Lo
     private EngineError Stopped => new(ErrorKind.Cancelled, $"asset {Id}: its load was cancelled");
 
     /// <summary>The asset's id.</summary>
-    internal AssetId Id { get; } = pack.GetEntry(index).Id;
+    internal AssetId Id { get; } = source?.Id ?? pack!.GetEntry(index).Id;
+
+    /// <summary>What the import made, once it has succeeded. Whoever takes the result keeps it for the second load.</summary>
+    internal ImportedContent? Imported { get; private set; }
 
     /// <summary>
     /// What the load is made for, which only the owner thread uses: once it's cancelled, the database finds that asset by its
@@ -85,14 +95,15 @@ internal sealed class AssetLoad(AssetPack pack, int index, LoaderSlot loader, Lo
 
     /// <summary>
     /// How many bytes it counts while it's on its way: the stored and the uncompressed length of its content, and 0 for a
-    /// loader that takes a stream, for which nothing is read.
+    /// loader that takes a stream, for which nothing is read. Also 0 for a source: how much its import gives shows only
+    /// when it returns, and the load after that reads nothing.
     /// </summary>
     internal long Size { get; } =
-        loader.Traits.Content == AssetContentMode.Stream ? 0 : pack.GetEntry(index).StoredLength + pack.GetEntry(index).Length;
+        source is not null || loader.Traits.Content == AssetContentMode.Stream ? 0 : pack!.GetEntry(index).StoredLength + pack.GetEntry(index).Length;
 
     /// <summary>
     /// How many bytes it counts now: its <see cref="Size"/> from when a worker starts it until its result is done with, and
-    /// otherwise 0. Only <see cref="AssetWorkers"/> changes it, under its lock.
+    /// those of <see cref="Imported"/> from when the import has returned; otherwise 0. Only <see cref="AssetWorkers"/> changes it, under its lock.
     /// </summary>
     internal long InFlightBytes { get; set; }
 
@@ -131,7 +142,7 @@ internal sealed class AssetLoad(AssetPack pack, int index, LoaderSlot loader, Lo
     internal void Read() => Run(reads: true);
 
     /// <summary>Whether nothing has come of it yet. After <see cref="Read"/>, the loader is still to be called then.</summary>
-    internal bool IsOpen => Asset is null && Error is null && Exception is null;
+    internal bool IsOpen => Asset is null && Error is null && Exception is null && Imported is null;
 
     /// <summary>
     /// Cancels the load, on the owner thread, while another thread may run a step. This calls what the loader has registered
@@ -167,7 +178,7 @@ internal sealed class AssetLoad(AssetPack pack, int index, LoaderSlot loader, Lo
             Run(reads: false);
         }
 
-        _data = [];
+        _data = default;
     }
 
     private void Run(bool reads)
@@ -201,21 +212,46 @@ internal sealed class AssetLoad(AssetPack pack, int index, LoaderSlot loader, Lo
         }
     }
 
+    private void ReadSource(SourceLoad from)
+    {
+        if (from.Imported is not ImportedContent content)
+        {
+            Result<ImportedContent> made = from.Importer.Import(from.Id, from.Asset, Token);
+            Imported = made.GetValueOrDefault(null!);
+            Error = made.IsSuccess ? null : made.Error;
+        }
+        else if (loader.Traits.Content == AssetContentMode.Stream)
+        {
+            Content = new AssetContentSource(from.Id, content.Data);
+        }
+        else
+        {
+            _data = content.Data;
+        }
+    }
+
     private void ReadContent()
     {
+        if (source is not null)
+        {
+            ReadSource(source);
+            return;
+        }
+
         try
         {
             if (loader.Traits.Content == AssetContentMode.Stream)
             {
                 // Reads nothing: this only checks that the pack isn't disposed.
-                Content = new AssetContentSource(pack, index);
-                pack.ReadView(0, []);
+                Content = new AssetContentSource(pack!, index);
+                pack!.ReadView(0, []);
                 return;
             }
 
             // Opening the pack checked that Length is at most Array.MaxLength.
-            _data = GC.AllocateUninitializedArray<byte>((int)pack.GetEntry(index).Length);
-            if (pack.ReadUnlessCancelled(index, _data, Token).TryGetError(out EngineError unread))
+            byte[] data = GC.AllocateUninitializedArray<byte>((int)pack!.GetEntry(index).Length);
+            _data = data;
+            if (pack.ReadUnlessCancelled(index, data, Token).TryGetError(out EngineError unread))
             {
                 Error = unread;
             }
@@ -224,15 +260,16 @@ internal sealed class AssetLoad(AssetPack pack, int index, LoaderSlot loader, Lo
         {
             Error = new EngineError(
                 ErrorKind.Unavailable,
-                $"asset {pack.GetEntry(index).Id}: its content can't be read, because its pack {pack.Name}, or the pack's stream, is disposed");
+                $"asset {Id}: its content can't be read, because its pack {pack!.Name}, or the pack's stream, is disposed");
         }
     }
 
     private void MakeAsset()
     {
-        AssetPackEntry entry = pack.GetEntry(index);
-        AssetLoadContext context = new(
-            entry.Id, entry.Kind, entry.Path ?? entry.Id.ToString(), _data, Content, dependencies.Ids, dependencies, Token);
+        (AssetKind kind, string name) = source is not null
+            ? (source.Asset.Kind, source.Asset.Path.RelativePath)
+            : (pack!.GetEntry(index).Kind, pack.GetEntry(index).Path ?? Id.ToString());
+        AssetLoadContext context = new(Id, kind, name, _data.Span, Content, dependencies.Ids, dependencies, Token);
         try
         {
             Result<object> made = loader.Load(in context);
@@ -246,7 +283,7 @@ internal sealed class AssetLoad(AssetPack pack, int index, LoaderSlot loader, Lo
             if (Asset is null)
             {
                 Error = new EngineError(
-                    ErrorKind.Unspecified, $"asset {entry.Id}: its loader {loader.LoaderType} returned null as the loaded object");
+                    ErrorKind.Unspecified, $"asset {Id}: its loader {loader.LoaderType} returned null as the loaded object");
             }
         }
         catch (OperationCanceledException) when (Token.IsCancellationRequested)
@@ -258,9 +295,9 @@ internal sealed class AssetLoad(AssetPack pack, int index, LoaderSlot loader, Lo
         catch (Exception exception)
 #pragma warning restore CA1031
         {
-            log.Error($"Asset {entry.Id} failed to load, because its loader {loader.LoaderType} threw: {ExceptionText.Full(exception)}");
+            log.Error($"Asset {Id} failed to load, because its loader {loader.LoaderType} threw: {ExceptionText.Full(exception)}");
             Error = new EngineError(
-                ErrorKind.Unspecified, $"asset {entry.Id}: its loader {loader.LoaderType} threw: {ExceptionText.Message(exception)}");
+                ErrorKind.Unspecified, $"asset {Id}: its loader {loader.LoaderType} threw: {ExceptionText.Message(exception)}");
         }
     }
 }
