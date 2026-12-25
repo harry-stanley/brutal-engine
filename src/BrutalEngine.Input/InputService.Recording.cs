@@ -97,8 +97,7 @@ public sealed partial class InputService
     // A writer that has the state of the service.
     private RecordingWriter CreateWriter(InputRecorderOptions options)
     {
-        UserBindings bindings = new(_map.Name, [.. CollectChanges()]);
-        Result<byte[]> json = bindings.ToReadableJson();
+        Result<byte[]> json = new UserBindings(_map.Name, [.. CollectChanges()]).ToReadableJson();
         if (!json.IsSuccess)
         {
             throw new InvalidOperationException($"Can't start a recording, because nothing could open it: {json.Error.Message}");
@@ -109,7 +108,7 @@ public sealed partial class InputService
         {
             MapHash = _map.ContentHash,
             Contexts = _stack.Select(_contexts.NameOf).ToArray(),
-            Bindings = bindings,
+            BindingsJson = json.Value,
             IsFocused = _devices.IsFocused,
             IsInWindow = mouse.IsInWindow,
             TextCapacityBytes = _text.Capacity,
@@ -118,7 +117,7 @@ public sealed partial class InputService
                 .Select(key => new HeldKey(key, _devices.KeycodeOf(key))).ToArray(),
             HeldButtons = mouse.Buttons,
         };
-        long needed = RecordingWriter.SizeOf(in start, json.Value.Length);
+        long needed = RecordingWriter.SizeOf(in start);
         return needed <= options.CapacityBytes
             ? new RecordingWriter(options.CapacityBytes, in start)
             : throw new ArgumentException(

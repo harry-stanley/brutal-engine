@@ -215,7 +215,7 @@ public sealed partial class RecordingReadTests
         Assert.Contains("context name at offset 70: there twice", InputRecording.Read(WithContexts(apart)).Error.Message, StringComparison.Ordinal);
 
         static byte[] WithContexts(string[] names) =>
-            new RecordingWriter(1024, new() { MapHash = new byte[32], Contexts = names, Bindings = new("m", []), TextCapacityBytes = 8192 })
+            new RecordingWriter(1024, new() { MapHash = new byte[32], Contexts = names, BindingsJson = new UserBindings("m", []).ToJson(), TextCapacityBytes = 8192 })
                 .ToRecording().ToBytes();
     }
 

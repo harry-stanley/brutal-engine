@@ -17,8 +17,8 @@ internal readonly ref struct RecordingStart
     /// <summary>The names of the contexts on the stack, the bottom one first: at most 16.</summary>
     internal ReadOnlySpan<string> Contexts { get; init; }
 
-    /// <summary>What the player changed in the map's bindings.</summary>
-    internal required UserBindings Bindings { get; init; }
+    /// <summary>What the player changed in the map's bindings, as <see cref="UserBindings.ToJson"/> writes it.</summary>
+    internal required ReadOnlySpan<byte> BindingsJson { get; init; }
 
     /// <summary>Whether the input window has the focus.</summary>
     internal bool IsFocused { get; init; }
