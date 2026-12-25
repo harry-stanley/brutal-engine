@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using BrutalEngine.Core.Memory;
 
 namespace BrutalEngine.Tilemaps;
 
@@ -16,7 +17,10 @@ public sealed record TilemapStorage
     private const int MaxNameLength = 64;
 
     /// <summary>Gets how many cells a chunk has on each side.</summary>
-    /// <value>8, 16, 32 (the default) or 64. The chunks, square blocks of cells, come with the layers.</value>
+    /// <value>
+    /// 8, 16, 32 (the default) or 64. Chunks are the square blocks in which a layer keeps its cells. One takes memory from the
+    /// first filled cell in it on, for all its cells.
+    /// </value>
     public int ChunkSize { get; init; } = 32;
 
     /// <summary>Gets how many texels make one world unit.</summary>
@@ -26,6 +30,13 @@ public sealed record TilemapStorage
     /// <see cref="float"/>. That rules out only numbers below about 1.2e-35.
     /// </value>
     public float PixelsPerUnit { get; init; } = 1;
+
+    /// <summary>Gets where the memory for the cells of the map's layers comes from.</summary>
+    /// <value>
+    /// An allocator, or <see langword="null"/>, the default, for a <see cref="HeapAllocator"/> of the map's own. The map
+    /// doesn't own it: it has to work until the map is disposed. The map calls it on its own thread only.
+    /// </value>
+    public INativeAllocator? Allocator { get; init; }
 
     /// <summary>Gets the map's name, for messages. It needn't be unique.</summary>
     /// <value>1 to 64 characters; <c>Tilemap</c> unless set.</value>

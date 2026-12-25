@@ -16,9 +16,10 @@ namespace BrutalEngine.Tilemaps;
 /// can't have other defaults.
 /// </para>
 /// <para>
-/// The style holds any value: setting a member checks nothing, and no map takes a style yet. The limits given with the
-/// members are the ones a map will hold it to. An immutable value, safe to use from any thread. No member allocates,
-/// except the generated <c>ToString</c>.
+/// The style holds any value: setting a member checks nothing. <see cref="Tilemap.AddLayer"/> and the setter of
+/// <see cref="TileLayer.Style"/> hold it to the limits given with the members, and throw an
+/// <see cref="System.ArgumentOutOfRangeException"/> that names the member and the layer. An immutable value, safe to use from
+/// any thread. No member allocates, except the generated <c>ToString</c>.
 /// </para>
 /// </remarks>
 public readonly record struct TileLayerStyle

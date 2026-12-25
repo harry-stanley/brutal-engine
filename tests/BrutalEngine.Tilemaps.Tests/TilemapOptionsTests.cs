@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using BrutalEngine.Core.Memory;
 using Xunit;
 
 namespace BrutalEngine.Tilemaps.Tests;
@@ -71,7 +72,7 @@ public sealed class TilemapOptionsTests
 
         Assert.NotNull(options.Tilesets);
         Assert.Empty(options.Tilesets);
-        Assert.Equal(new TilemapStorage { ChunkSize = 32, PixelsPerUnit = 1, Name = "Tilemap" }, options.Storage);
+        Assert.Equal(new TilemapStorage { ChunkSize = 32, PixelsPerUnit = 1, Allocator = null, Name = "Tilemap" }, options.Storage);
 
         // Each of these differs in one member; the last two are lists with the same tileset in them.
         TilemapOptions[] all =
@@ -82,6 +83,7 @@ public sealed class TilemapOptionsTests
             options with { Storage = new TilemapStorage { ChunkSize = 8 } },
             options with { Storage = new TilemapStorage { PixelsPerUnit = 16 } },
             options with { Storage = new TilemapStorage { Name = "tilemap" } },
+            options with { Storage = new TilemapStorage { Allocator = new HeapAllocator() } },
             options with { Tilesets = [_tileset] },
             options with { Tilesets = [_tileset] },
         ];
