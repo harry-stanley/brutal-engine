@@ -15,11 +15,12 @@ namespace BrutalEngine.Input.Recording;
 /// </remarks>
 internal sealed class RecordingWriter
 {
-    // Everything from _used on is still 0: a frame that doesn't fit writes nothing. So padding needs no writing.
+    // Everything from _used on is 0: a frame that doesn't fit writes nothing, and one that is taken back is cleared. So padding
+    // needs no writing.
     private readonly byte[] _buffer;
     private int _used;
 
-    // Where the last frame starts, or 0 before the first one: the header is there.
+    // Where the last frame starts, or 0 before the first one and after one was taken back: the header is there.
     private int _lastFrame;
     private long _frameCount;
 
@@ -29,17 +30,9 @@ internal sealed class RecordingWriter
     /// <exception cref="ArgumentException">The capacity is too small for a recording without a frame.</exception>
     internal RecordingWriter(int capacityBytes, in RecordingStart start)
     {
-        // Fixed sizes: the context count, the bindings' length, four bytes of options, the text capacity, the pointer, the
-        // key count, the buttons and the two counts of what doesn't exist yet.
         ReadOnlySpan<byte> bindings = start.Bindings.ToJson();
-        long size = 1 + 4 + 4 + 4 + 8 + 2 + 3 + bindings.Length + (8L * start.HeldKeys.Length);
-        foreach (string context in start.Contexts)
-        {
-            size += 1 + context.Length;
-        }
-
-        size = RecordingFormat.Pad(size);
-        long needed = RecordingFormat.HeaderSize + size + RecordingFormat.HashSize;
+        long needed = SizeOf(in start, bindings.Length);
+        long size = needed - RecordingFormat.HeaderSize - RecordingFormat.HashSize;
         if (needed > capacityBytes)
         {
             throw new ArgumentException(
@@ -58,6 +51,26 @@ internal sealed class RecordingWriter
         header.WriteUInt32((uint)size);
         header.WriteBytes(start.MapHash);
         WriteStart(new(_buffer.AsSpan(RecordingFormat.HeaderSize, (int)size)), in start, bindings);
+    }
+
+    /// <summary>The number of frames.</summary>
+    internal long FrameCount => _frameCount;
+
+    /// <summary>The size of a recording without a frame: the smallest capacity that a writer can have.</summary>
+    /// <param name="start">The state at the start.</param>
+    /// <param name="bindingsBytes">The length of its bindings as JSON.</param>
+    /// <returns>The size in bytes.</returns>
+    internal static long SizeOf(in RecordingStart start, int bindingsBytes)
+    {
+        // Fixed sizes: the context count, the bindings' length, four bytes of options, the text capacity, the pointer, the
+        // key count, the buttons and the two counts of what doesn't exist yet.
+        long size = 1 + 4 + 4 + 4 + 8 + 2 + 3 + bindingsBytes + (8L * start.HeldKeys.Length);
+        foreach (string context in start.Contexts)
+        {
+            size += 1 + context.Length;
+        }
+
+        return RecordingFormat.HeaderSize + RecordingFormat.Pad(size) + RecordingFormat.HashSize;
     }
 
     /// <summary>
@@ -124,7 +137,7 @@ internal sealed class RecordingWriter
     /// <summary>Gives the last frame its number of fixed steps, in place of the one it had.</summary>
     /// <param name="steps">The number.</param>
     /// <returns>
-    /// <see langword="false"/> before the first frame, and for a number below 0 or above 65,535. Nothing has changed then.
+    /// <see langword="false"/> when there is no last frame, and for a number below 0 or above 65,535. Nothing has changed then.
     /// </returns>
     internal bool TrySetFixedSteps(int steps)
     {
@@ -135,6 +148,23 @@ internal sealed class RecordingWriter
 
         new ByteCursor(_buffer.AsSpan(_lastFrame + RecordingFormat.FixedStepsOffset)).WriteUInt16((ushort)steps);
         return true;
+    }
+
+    /// <summary>
+    /// Takes the last frame back, as if it had never been added. Only that one: until the next frame is added this does nothing,
+    /// and <see cref="TrySetFixedSteps"/> returns <see langword="false"/>.
+    /// </summary>
+    internal void RemoveLastFrame()
+    {
+        if (_lastFrame == 0)
+        {
+            return;
+        }
+
+        _buffer.AsSpan(_lastFrame, _used - _lastFrame).Clear();
+        _used = _lastFrame;
+        _lastFrame = 0;
+        _frameCount--;
     }
 
     /// <summary>Makes a recording of the frames so far. The writer can go on, and the recording doesn't change with it.</summary>
