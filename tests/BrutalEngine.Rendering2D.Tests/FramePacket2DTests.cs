@@ -410,6 +410,38 @@ public sealed class FramePacket2DTests
         Assert.Equal([new(second, Draw(9), 0)], packet.Retained.ToArray());
     }
 
+    [Fact]
+    public void AddRetained_MakesRoomFor16AndDoublesIt()
+    {
+        using RetainedBatch2D batch = NewBatch();
+        using FramePacket2D packet = NewPacket(NewTracking(), 1, 1024);
+
+        Assert.Equal([1, 17, 33, 65], AllocatingCalls());
+
+        // Clear keeps the room.
+        packet.Clear();
+        Assert.Empty(AllocatingCalls());
+
+        // Which of 100 calls in a row allocate managed memory, counted from 1.
+        List<int> AllocatingCalls()
+        {
+            List<int> calls = [];
+            RetainedDraw2D draw = Draw(1);
+            for (int call = 1; call <= 100; call++)
+            {
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                packet.AddRetained(batch, draw);
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                if (allocated > 0)
+                {
+                    calls.Add(call);
+                }
+            }
+
+            return calls;
+        }
+    }
+
     // Five of six entries, three of them sprites: one more of any kind fits, and then none of any kind. With room for six
     // sprites from the start, only the retained draws can fill the packet; with room for two, the sprites grow it.
     [Theory]
