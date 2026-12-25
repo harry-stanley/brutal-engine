@@ -28,7 +28,7 @@ namespace BrutalEngine.Audio;
 /// everything.
 /// </para>
 /// <para>
-/// The engine opens no device yet, so nothing asks its mixer for sound: <see cref="Play"/>, the calls that change a voice
+/// The engine opens no device yet, so nothing asks its mixer for sound: the plays, the calls that change a voice
 /// and <see cref="Update"/> queue and publish what the mixer will read, but nothing is heard, <see cref="Time"/> stays 0,
 /// every voice stays <see cref="AudioVoiceState.Pending"/> unless it is stolen or rejected, and the published commands stay
 /// in their ring.
@@ -37,7 +37,8 @@ namespace BrutalEngine.Audio;
 /// Memory: <see cref="Create"/> allocates everything the engine keeps: the command ring and the staging buffer
 /// (<see cref="AudioEngineOptions.CommandCapacity"/> commands of 64 bytes each), the audio-event ring (2 x
 /// <see cref="AudioEngineOptions.MaxVoices"/> + 64 slots, rounded up to a power of two), a completion word and a frame of 8
-/// bytes each per voice, the mixer's two blocks of 256 stereo frames and its record of each voice and each fade slot (a quarter of
+/// bytes each per voice, the mixer's two blocks of 256 stereo frames, its 9,000 stereo frames for a stream (72,000 bytes) and its
+/// record of each voice and each fade slot (a quarter of
 /// <see cref="AudioEngineOptions.MaxVoices"/>, at least 8), and a block of 256 stereo frames, 2 KiB, with a small record for
 /// each bus of <see cref="AudioEngineOptions.Setup"/> in native memory, the effects of the buses, of which each limiter
 /// has 1 ms of sound in native memory, and the worker-to-owner ring (4 x
@@ -50,15 +51,18 @@ namespace BrutalEngine.Audio;
 /// calls made since the last <see cref="Update"/> and those the command ring had no room for, grows after that: it doubles
 /// when a call, or the stop of a disposed clip, finds it full (one frame with many calls, or a mixer that doesn't take
 /// them), keeps its new size, and logs the first growth once, at <c>Warning</c> in the <c>Audio</c> category. Apart from a
-/// growth and a call that throws, <see cref="Update"/>, <see cref="Events"/>, <see cref="Play"/>, the calls that take a voice and those that find
-/// a bus allocate nothing. An update that disposes replaced buses and effects frees their memory.
+/// growth and a call that throws, <see cref="Update"/>, <see cref="Events"/>, the play of a clip, the calls that take a voice and
+/// those that find a bus allocate nothing. An update that disposes replaced buses and effects frees their memory. The play of a
+/// stream allocates its ring, 128 KiB of native memory that the update frees which finds its source disposed, a small record, and the
+/// stream thread when it is the first.
 /// <see cref="Setup"/> allocates when it is first read after a change.
 /// <see cref="Dispose"/> frees the native memory.
 /// </para>
 /// <para>
 /// Threading: the thread that calls <see cref="Create"/> owns the engine. Every member, <see cref="Dispose"/> included,
 /// throws <see cref="WrongThreadException"/> naming it when called from another thread, in every build, before it
-/// checks whether the engine is disposed.
+/// checks whether the engine is disposed. The sources of streams are called on a thread of the engine's own, so they can't call
+/// the engine: the exception ends their stream.
 /// </para>
 /// </remarks>
 public sealed class AudioEngine : IAudioEngine
@@ -314,6 +318,51 @@ public sealed class AudioEngine : IAudioEngine
     }
 
     /// <inheritdoc />
+    public AudioVoice Play(IAudioStreamSource source, in AudioPlayOptions options)
+    {
+        ThrowIfUnusable("AudioEngine.Play");
+        ArgumentNullException.ThrowIfNull(source);
+        if (_streams.Has(source))
+        {
+            throw new ArgumentException("The engine already plays this source, or hasn't disposed it yet.", nameof(source));
+        }
+
+        options.Validate();
+        int bus = _buses.SlotForStream(options.Bus);
+        if (_sources.FindStreamSlot() < 0)
+        {
+            Collect();
+        }
+
+        int slot = _sources.FindStreamSlot();
+        if (slot < 0 || !TryFindRoom(options.Priority, out Handle stolen))
+        {
+            // The disposal comes last: it is the game's code, and it may call the engine.
+            AudioVoice rejected = Reject();
+            StreamFeed.DisposeSource(source, _log);
+            return rejected;
+        }
+
+        // As for a clip, what can fail comes first: a stolen voice can't be given back, and neither can a source that the worker
+        // has.
+        StreamRing ring = new(_allocator);
+        try
+        {
+            StreamFeed feed = _streams.Prepare(source, new AudioStreamStart(options.StartFrame, options.Loops, options.LoopStartFrame), ring);
+            _staging.EnsureRoom();
+            _streams.Start();
+            AudioVoice voice = StartVoice(new VoiceSource { Ring = ring, StreamSlot = slot, Bus = bus }, in options, stolen);
+            _streams.Add(slot, voice, feed);
+            return voice;
+        }
+        catch
+        {
+            ring.Dispose();
+            throw;
+        }
+    }
+
+    /// <inheritdoc />
     public bool Stop(AudioVoice voice) => Stop(voice, AudioTime.Immediate, 0f);
 
     /// <inheritdoc />
@@ -467,8 +516,9 @@ public sealed class AudioEngine : IAudioEngine
     }
 
     /// <summary>
-    /// Disposes the engine on the owner thread: releases every reference its voices hold on clips, so a clip disposed
-    /// before frees its samples now, then frees the engine's native memory. Never disposes a clip, the backend or a given
+    /// Disposes the engine on the owner thread: ends the stream thread, which disposes every source it still has first, releases
+    /// every reference its voices hold on clips, so a clip disposed before frees its samples now, then frees the engine's native
+    /// memory. Waits for the call of a source that the stream thread is in, however long that takes. Never disposes a clip, the backend or a given
     /// allocator. Later calls do nothing.
     /// </summary>
     /// <exception cref="WrongThreadException">
@@ -535,7 +585,7 @@ public sealed class AudioEngine : IAudioEngine
     /// <summary>Gets the number of voices that lost their slot to a new one.</summary>
     internal long VoicesStolen => _voices.StolenCount;
 
-    /// <summary>Gets the number of voices <see cref="Play"/> rejected.</summary>
+    /// <summary>Gets the number of voices that a play rejected.</summary>
     internal long VoicesRejected => _voices.RejectedCount;
 
     /// <summary>Gets the number of commands staged for a later <see cref="Update"/>.</summary>
@@ -579,8 +629,8 @@ public sealed class AudioEngine : IAudioEngine
     /// <summary>Gets the number of events that fit between two updates.</summary>
     internal int EventRoom => _eventList.Room;
 
-    /// <summary>Gets the number of events that found no room, over the engine's life.</summary>
-    internal long DroppedEvents => _eventList.DroppedCount;
+    /// <summary>Gets the number of events that found no room, over the engine's life, the stream worker's included.</summary>
+    internal long DroppedEvents => _eventList.DroppedCount + _streamEvents.DroppedCount;
 
     /// <summary>Gets what the owner thread notes of the voice in a slot.</summary>
     /// <param name="voice">A voice this engine issued.</param>
@@ -766,7 +816,7 @@ public sealed class AudioEngine : IAudioEngine
     // The mixer is done with a voice's clip before it reports the voice finished, so in this order one call sees both.
     private void Collect()
     {
-        _voices.CollectFinished(_eventList);
+        _voices.CollectFinished(_eventList, _streamEvents, _time);
         _sources.CollectDone();
     }
 

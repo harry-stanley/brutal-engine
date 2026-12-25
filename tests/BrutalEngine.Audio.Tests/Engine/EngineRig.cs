@@ -7,6 +7,7 @@ using System.Threading;
 using BrutalEngine.Audio.Effects;
 using BrutalEngine.Audio.Internal;
 using BrutalEngine.Audio.Mixing;
+using BrutalEngine.Audio.Threading;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Memory;
@@ -76,6 +77,9 @@ internal sealed class EngineRig : IDisposable
     /// </summary>
     public long NonFiniteSamples { get; set; }
 
+    /// <summary>The events that <see cref="RenderStreams"/> has seen.</summary>
+    public List<AudioEvent> Events { get; } = [];
+
     /// <summary>Every log entry so far, as "Level Category: message".</summary>
     public IReadOnlyList<string> Log => _sink.Entries;
 
@@ -116,6 +120,24 @@ internal sealed class EngineRig : IDisposable
         return samples;
     }
 
+    /// <summary>Renders like <see cref="Render"/>, with an update and a pass of the stream worker before each block.</summary>
+    public float[] RenderStreams(int frames)
+    {
+        float[] samples = new float[frames * 2];
+        for (int i = 0; i < samples.Length; i += Mixer.BlockSamples)
+        {
+            Engine.Update();
+            Engine.Streams.RunOnce();
+            RenderInto(samples.AsSpan(i, Math.Min(Mixer.BlockSamples, samples.Length - i)));
+            foreach (AudioEvent e in Engine.Events)
+            {
+                Events.Add(e);
+            }
+        }
+
+        return samples;
+    }
+
     /// <summary>Renders into <paramref name="samples"/>. Allocates nothing.</summary>
     public void RenderInto(Span<float> samples)
     {
@@ -144,6 +166,22 @@ internal sealed class EngineRig : IDisposable
 
     /// <summary>Queues a command that no call of the engine makes.</summary>
     public void Queue(in AudioCommand command) => Staging(Engine).Stage(in command);
+
+    /// <summary>
+    /// Fills the ring from the stream worker with failures of voices that never were, as the worker, from one of its sources.
+    /// </summary>
+    public void FillStreamEvents()
+    {
+        ManagedRing<StreamEventEntry> ring = StreamEvents(Engine);
+        while (ring.TryWrite(new StreamEventEntry(new AudioVoice(new Handle(50, 9)), new EngineError(ErrorKind.Io, "nobody's"))))
+        {
+        }
+
+        ring.Publish();
+    }
+
+    /// <summary>The failures the stream worker has reported and the engine hasn't seen.</summary>
+    public int StreamEventCount => StreamEvents(Engine).Count;
 
     /// <summary>Takes every published command.</summary>
     public List<AudioCommand> TakeCommands()
@@ -231,6 +269,10 @@ internal sealed class EngineRig : IDisposable
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Buses")]
     private static extern Span<MixBus> Buses(BusGraph graph);
+
+    // Only the worker writes to its ring: this binds to the engine's private field by name at run time.
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_streamEvents")]
+    private static extern ref ManagedRing<StreamEventEntry> StreamEvents(AudioEngine engine);
 
     // The engine queues only what its calls ask for: this binds to its private field by name at run time.
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_staging")]

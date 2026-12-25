@@ -9,7 +9,8 @@ namespace BrutalEngine.Audio;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Not used yet:</b> the engine can't play a source so far. This is the contract that its stream thread keeps to.
+/// <see cref="IAudioEngine.Play(IAudioStreamSource, in AudioPlayOptions)"/> plays a source, once, and takes it over. One that was
+/// never played is its creator's to dispose.
 /// </para>
 /// <para>
 /// <b>Order of the calls:</b> <see cref="Start"/>, once. When that has succeeded <see cref="Format"/>, once, and then
@@ -21,7 +22,7 @@ namespace BrutalEngine.Audio;
 /// <b>Threads:</b> with one exception, every call comes from the one stream thread of the engine, never from the audio
 /// thread, and the thread makes one call at a time for all of the engine's sources. So a call may allocate and wait for a
 /// file, but as long as it takes, no other source is read: each has at most 16,384 frames in reserve, a third of a second at
-/// 48,000 Hz. A call must not wait without end, because the engine's own disposal waits for it.
+/// 48,000 Hz, and is silent when they are over. A call must not wait without end, because the engine's own disposal waits for it.
 /// </para>
 /// <para>
 /// The exception is a disposal: when there is no room for one more sound, the source that was to be played is disposed at

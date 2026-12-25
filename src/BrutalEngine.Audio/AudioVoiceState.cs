@@ -9,7 +9,7 @@ public enum AudioVoiceState
 
     /// <summary>
     /// The voice hasn't started: the mixer hasn't taken its play command, hasn't reached the block with its start frame
-    /// or, for a streamed voice, hasn't buffered its first block. A voice that is resumed before its start is pending again.
+    /// or, for a streamed voice, waits for its source to start. A voice that is resumed before its start is pending again.
     /// </summary>
     Pending = 1,
 

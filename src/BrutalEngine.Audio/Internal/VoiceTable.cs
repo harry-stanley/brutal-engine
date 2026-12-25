@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Threading;
+using BrutalEngine.Audio.Threading;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Memory;
 
@@ -180,10 +181,13 @@ internal sealed unsafe class VoiceTable : IDisposable
 
     /// <summary>
     /// Ends every live voice the audio side has reported finished: notes the reason, frees the handle and adds the event. The
-    /// reference on the clip, and a stream's ring, go with <see cref="SourceTable.CollectDone"/>.
+    /// reference on the clip, and a stream's ring, go with <see cref="SourceTable.CollectDone"/>. Also adds an event for each
+    /// failure of a live voice's stream, before the end of the voice.
     /// </summary>
-    /// <param name="events">Where the events go, in the order of the slots.</param>
-    internal void CollectFinished(EventList events)
+    /// <param name="events">Where the events go, those of finished voices in the order of the slots.</param>
+    /// <param name="failures">What the stream worker reports; the calling thread is its consumer.</param>
+    /// <param name="now">The time that a failure's event gets.</param>
+    internal void CollectFinished(EventList events, ManagedRing<StreamEventEntry> failures, AudioTime now)
     {
         foreach (ref VoiceEntry entry in _entries.AsSpan())
         {
@@ -195,6 +199,10 @@ internal sealed unsafe class VoiceTable : IDisposable
             ulong word = ReadWord(entry.Voice);
             if (IsReportOn(entry.Voice, word) && StateOf(word) == AudioVoiceState.Finished)
             {
+                // The worker reports a failure before the audio side can see it, so that of a voice which finished for it is there
+                // by now, and its handle isn't free yet.
+                CollectFailures(events, failures, now);
+
                 // Sound: as for the word, whose read came first. The audio side writes the frame again only for the slot's next
                 // voice.
                 AudioTime time = new(_frames[entry.Voice.Index]);
@@ -206,6 +214,8 @@ internal sealed unsafe class VoiceTable : IDisposable
                 events.Add(in finished);
             }
         }
+
+        CollectFailures(events, failures, now);
     }
 
     /// <summary>
@@ -237,6 +247,19 @@ internal sealed unsafe class VoiceTable : IDisposable
         _allocator.Free(_words);
         _words = null;
         _frames = null;
+    }
+
+    // A voice can be stopped or stolen while the worker is in the read that fails. No event tells of one that is gone.
+    private void CollectFailures(EventList events, ManagedRing<StreamEventEntry> failures, AudioTime now)
+    {
+        while (failures.TryRead(out StreamEventEntry failure))
+        {
+            if (_handles.IsValid(failure.Voice.Value))
+            {
+                AudioEvent failed = new(AudioEventKind.StreamFailed, failure.Voice, AudioFinishReason.None, now, failure.Error);
+                events.Add(in failed);
+            }
+        }
     }
 
     private static bool IsReportOn(Handle voice, ulong word) => (uint)(word >> GenerationShift) == voice.Generation;

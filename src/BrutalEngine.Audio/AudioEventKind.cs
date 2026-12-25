@@ -15,4 +15,10 @@ public enum AudioEventKind
     /// <see cref="AudioEvent.Time"/> when.
     /// </summary>
     VoiceFinished = 1,
+
+    /// <summary>
+    /// A voice's stream has failed: <see cref="AudioEvent.Voice"/> is the voice and <see cref="AudioEvent.Error"/> says what went
+    /// wrong. The voice still plays the frames its source gave before, and finishes with <see cref="AudioFinishReason.Failed"/>.
+    /// </summary>
+    StreamFailed = 2,
 }

@@ -59,7 +59,10 @@ public sealed record AudioEngineOptions
     /// <value>64 by default; from 1 to 1,024.</value>
     public int MaxVoices { get; init; } = 64;
 
-    /// <summary>The number of streamed voices that can play at once, counted inside <see cref="MaxVoices"/>.</summary>
+    /// <summary>
+    /// The number of streamed voices that can play at once, counted inside <see cref="MaxVoices"/>. One more is rejected whatever
+    /// its priority. A stream counts until its source is disposed, a little after its voice has finished.
+    /// </summary>
     /// <value>8 by default; from 1 to 64, and at most <see cref="MaxVoices"/>.</value>
     public int MaxStreams { get; init; } = 8;
 
