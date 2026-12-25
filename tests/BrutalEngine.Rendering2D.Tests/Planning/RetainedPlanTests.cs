@@ -421,7 +421,7 @@ public sealed class RetainedPlanTests
         using FramePacket2D packet = new(new FramePacket2DOptions { Allocator = allocator });
         using FramePlan plan = new(allocator, 2, 1_000);
         RenderView2D[] views = [View(packet), View(packet) with { Order = -1, Layers = 2 }];
-        Sprite2D[] instances = [.. Enumerable.Range(0, 100).Select(i => Square(i % 10, i / 10, 1f))];
+        Sprite2D[] instances = [.. Enumerable.Range(0, 100).Select(i => Square(i, i % 10, 1f))];
         RetainedBatch2D[] batches = [first, second];
 
         // The packet's room for 32 retained draws is managed memory: the warm-up makes it.
