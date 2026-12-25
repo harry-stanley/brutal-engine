@@ -145,8 +145,8 @@ internal sealed class AssetLoad(
     internal bool IsOpen => Asset is null && Error is null && Exception is null && Imported is null;
 
     /// <summary>
-    /// Cancels the load, on the owner thread, while another thread may run a step. This calls what the loader has registered
-    /// with the token.
+    /// Cancels the load, on the owner thread, while another thread may run a step. This calls what the loader or the importer
+    /// has registered with the token.
     /// </summary>
     /// <exception cref="AggregateException">What that threw. The load is cancelled all the same.</exception>
     internal void Cancel()

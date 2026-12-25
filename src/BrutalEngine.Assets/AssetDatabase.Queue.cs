@@ -36,7 +36,9 @@ public sealed partial class AssetDatabase
     /// What the asset depends on is looked up in that next call, not here, so packs that are mounted or unmounted in between
     /// count. A dependency that isn't loaded by then has the highest priority among its own loads and those of the assets
     /// that need it, and the place of the first of all these loads. An asset is handed over once its dependencies are
-    /// loaded, so with workers each level of dependencies takes one more call.
+    /// loaded, so with workers each level of dependencies takes one more call. A source
+    /// (<see cref="AssetDatabaseOptions.Importer"/>) is handed over to be imported first, and what it depends on is looked up
+    /// in the call that takes the import.
     /// </para>
     /// <para>
     /// A raise counts from that next call on too, if the asset still has a reference then. It also raises everything that the

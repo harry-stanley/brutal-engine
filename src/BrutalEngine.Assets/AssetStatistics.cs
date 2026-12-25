@@ -51,7 +51,9 @@ public readonly record struct AssetStatistics
     /// </summary>
     /// <remarks>
     /// So an <see cref="AssetDatabase.LoadNow"/> that fails counts the assets it had begun to load, and those that were loading
-    /// before and fail with it. It has begun none when a dependency isn't in the catalogue.
+    /// before and fail with it. It has begun none when a dependency isn't in the catalogue. An import
+    /// (<see cref="AssetDatabaseOptions.Importer"/>) counts only when it fails, because after any other one the asset is still
+    /// to be loaded.
     /// </remarks>
     public long LoadsCompleted { get; init; }
 }
