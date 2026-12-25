@@ -332,6 +332,7 @@ BrutalEngine.Rendering2D.RenderView2D.Target.init -> void
 BrutalEngine.Rendering2D.RenderView2D.Viewport.get -> BrutalEngine.Rendering2D.Rect2D
 BrutalEngine.Rendering2D.RenderView2D.Viewport.init -> void
 BrutalEngine.Rendering2D.Renderer2D
+BrutalEngine.Rendering2D.Renderer2D.CreateRetainedBatch(BrutalEngine.Rendering2D.RetainedBatch2DOptions! options) -> BrutalEngine.Core.Result<BrutalEngine.Rendering2D.RetainedBatch2D!>
 BrutalEngine.Rendering2D.Renderer2D.Device.get -> BrutalEngine.Graphics.GraphicsDevice!
 BrutalEngine.Rendering2D.Renderer2D.Dispose() -> void
 BrutalEngine.Rendering2D.Renderer2D.GetLayerSort(BrutalEngine.Rendering2D.RenderLayer layer) -> BrutalEngine.Rendering2D.LayerSortMode

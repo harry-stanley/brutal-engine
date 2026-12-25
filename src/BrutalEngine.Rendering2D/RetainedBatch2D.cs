@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Memory;
+using BrutalEngine.Graphics;
 using BrutalEngine.Rendering2D.Internal.Planning;
 
 namespace BrutalEngine.Rendering2D;
@@ -14,8 +16,8 @@ namespace BrutalEngine.Rendering2D;
 /// </summary>
 /// <remarks>
 /// <para>
-/// So far this is the batch's memory on the CPU, and its place in a frame: nothing uploads or draws a batch yet, and no
-/// public member makes one.
+/// <see cref="Renderer2D.CreateRetainedBatch"/> makes one, and <see cref="FramePacket2D.AddRetained"/> gives it a place in a
+/// frame. Nothing uploads or draws a batch yet.
 /// </para>
 /// <para>
 /// An instance is given as a <see cref="Sprite2D"/> in batch space, the space of <see cref="LocalBounds"/>, which each draw
@@ -26,8 +28,9 @@ namespace BrutalEngine.Rendering2D;
 /// to the draw (<see cref="RetainedDraw2D"/>). Instances are drawn in the order they have here.
 /// </para>
 /// <para>
-/// Ownership: the batch owns one unmanaged block of 48 bytes for each instance of <see cref="Capacity"/>, taken when it's
-/// made; <see cref="Dispose"/> frees it. It never grows.
+/// Ownership: the caller of <see cref="Renderer2D.CreateRetainedBatch"/> owns the batch. The batch owns an unmanaged block
+/// and a GPU buffer, each of 48 bytes for every instance of <see cref="Capacity"/>, made with it; <see cref="Dispose"/>
+/// frees both. It never grows. A renderer that is disposed first disposes its batches.
 /// </para>
 /// <para>
 /// Thread-safety: the batch belongs to the thread that created it. Every member, <see cref="Dispose"/> included, checks that
@@ -43,6 +46,7 @@ public sealed unsafe class RetainedBatch2D : IDisposable
     private readonly INativeAllocator _allocator;
     private readonly ThreadAffinity _owner;
     private readonly int _capacity;
+    private readonly string? _debugName;
 
     // Room for _capacity instances, the first _count of them written; null once disposed.
     private SpriteInstance* _instances;
@@ -56,7 +60,10 @@ public sealed unsafe class RetainedBatch2D : IDisposable
     private Rect2D _localBounds;
     private bool _boundsAreStale;
 
-    /// <summary>Makes an empty batch and allocates its memory.</summary>
+    // What made Buffer; null as long as nothing has.
+    private GraphicsDevice? _device;
+
+    /// <summary>Makes an empty batch and allocates its memory. It has no buffer yet, and is in no renderer's list.</summary>
     /// <param name="options">The batch's settings.</param>
     /// <param name="allocator">Source of the memory. Not owned; must outlive the batch.</param>
     /// <remarks>
@@ -74,6 +81,8 @@ public sealed unsafe class RetainedBatch2D : IDisposable
         _owner = ThreadAffinity.CurrentThread();
         _allocator = allocator;
         _capacity = options.Capacity;
+        _debugName = options.DebugName;
+        Node = new LinkedListNode<RetainedBatch2D>(this);
         _instances = (SpriteInstance*)allocator.Allocate((nuint)_capacity * SpriteInstance.Size, InstanceAlignment);
     }
 
@@ -144,6 +153,18 @@ public sealed unsafe class RetainedBatch2D : IDisposable
             return _dirtyEnd > _dirtyStart;
         }
     }
+
+    /// <summary>
+    /// The batch's entry in the list of its renderer. It is in none before it's added, once the batch is disposed, and if no
+    /// renderer made the batch.
+    /// </summary>
+    internal LinkedListNode<RetainedBatch2D> Node { get; }
+
+    /// <summary>
+    /// The buffer that holds the uploaded instances. The null handle before <see cref="CreateBuffer"/>, after
+    /// <see cref="ForgetBuffer"/> and once the batch is disposed. Checks nothing.
+    /// </summary>
+    internal BufferHandle Buffer { get; private set; }
 
     /// <summary>Whether <see cref="Dispose"/> has run. Checks nothing.</summary>
     internal bool IsDisposed => _instances == null;
@@ -236,18 +257,64 @@ public sealed unsafe class RetainedBatch2D : IDisposable
         _boundsAreStale = true;
     }
 
-    /// <summary>Frees the batch's memory. Later calls do nothing; every other member then throws.</summary>
+    /// <summary>
+    /// Frees the batch's memory and destroys its GPU buffer. Later calls do nothing; every other member then throws.
+    /// </summary>
+    /// <remarks>
+    /// A frame that already draws the batch may still use the buffer: the device keeps it until that frame has completed.
+    /// Works on a lost device.
+    /// </remarks>
     /// <exception cref="WrongThreadException">
     /// Called from a thread other than the creating thread, even when the batch is already disposed.
     /// </exception>
+    /// <exception cref="ObjectDisposedException">The device was disposed first. The batch is disposed all the same.</exception>
     public void Dispose()
     {
         _owner.ThrowIfNotCurrentThread("RetainedBatch2D.Dispose");
+        Node.List?.Remove(Node);
 
         // The allocator ignores the null pointer of an earlier call.
         _allocator.Free(_instances);
         _instances = null;
         _count = 0;
+
+        // Last, because it can throw.
+        BufferHandle buffer = Buffer;
+        Buffer = default;
+        if (!buffer.IsNull)
+        {
+            _device!.Destroy(buffer);
+        }
+    }
+
+    /// <summary>Makes the buffer, with room for <see cref="Capacity"/> instances. The batch has none.</summary>
+    /// <param name="device">The device to make it on, which then has to outlive the batch. Not owned.</param>
+    /// <returns>Success; or the device's error, unchanged, with the batch as it was.</returns>
+    internal Result CreateBuffer(GraphicsDevice device)
+    {
+        Result<BufferHandle> made = device.CreateBuffer(new BufferDescription
+        {
+            Size = (long)_capacity * SpriteInstance.Size,
+            Usage = BufferUsage.Vertex | BufferUsage.CopyDestination,
+            Memory = MemoryIntent.GpuOnly,
+            DebugName = _debugName,
+        });
+        if (!made.TryGetValue(out BufferHandle buffer))
+        {
+            return made.Error;
+        }
+
+        (_device, Buffer) = (device, buffer);
+        return Result.Success;
+    }
+
+    /// <summary>
+    /// Forgets the buffer without a call to the device, which has discarded it. All instances then count as changed.
+    /// </summary>
+    internal void ForgetBuffer()
+    {
+        Buffer = default;
+        (_dirtyStart, _dirtyEnd) = (0, _count);
     }
 
     /// <summary>Notes that every instance has been uploaded as it is now. Checks nothing.</summary>

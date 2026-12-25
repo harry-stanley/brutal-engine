@@ -14,9 +14,10 @@ namespace BrutalEngine.Rendering2D.Tests.Rendering;
 
 public sealed class Renderer2DTests
 {
-    // The members that throw after Dispose, by the name the thread and disposal rows call them with. The undefined mode
-    // shows that the thread and disposal checks run before the argument check.
-    public static TheoryData<string> MembersButDispose => ["Device", "WhiteTexture", "GetLayerSort", "SetLayerSort", "SetLayerSort(undefined)", "Prepare", "Record"];
+    // The members that throw after Dispose, by the name the thread and disposal rows call them with. The undefined mode and the
+    // missing options show that the thread and disposal checks run before the argument check.
+    public static TheoryData<string> MembersButDispose =>
+        ["Device", "WhiteTexture", "GetLayerSort", "SetLayerSort", "SetLayerSort(undefined)", "CreateRetainedBatch", "CreateRetainedBatch(null)", "Prepare", "Record"];
 
     public static TheoryData<string> Members => ["Create", "Dispose", .. MembersButDispose.Select(row => row.Data)];
 
@@ -256,7 +257,7 @@ public sealed class Renderer2DTests
         void AssertWrongThread()
         {
             WrongThreadException e = Assert.IsType<WrongThreadException>(RunOnOtherThread(() => Call(rig, renderer, member)));
-            string api = member.Replace("(undefined)", string.Empty, StringComparison.Ordinal);
+            string api = member.Split('(')[0];
             Assert.Equal(member == "Create" ? "GraphicsDevice.IsLost" : $"Renderer2D.{api}", e.ApiName);
             Assert.Equal(Environment.CurrentManagedThreadId, e.ExpectedThreadId);
         }
@@ -384,6 +385,12 @@ public sealed class Renderer2DTests
                 break;
             case "SetLayerSort(undefined)":
                 renderer.SetLayerSort(default, (LayerSortMode)3);
+                break;
+            case "CreateRetainedBatch":
+                _ = renderer.CreateRetainedBatch(new RetainedBatch2DOptions { Capacity = 1 });
+                break;
+            case "CreateRetainedBatch(null)":
+                _ = renderer.CreateRetainedBatch(null!);
                 break;
             case "Prepare":
                 renderer.Prepare(new RenderView2D[1]);
