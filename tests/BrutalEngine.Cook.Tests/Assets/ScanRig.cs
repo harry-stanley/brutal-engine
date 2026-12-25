@@ -15,9 +15,9 @@ using Xunit;
 namespace BrutalEngine.Cook.Tests.Assets;
 
 /// <summary>An assets folder in memory, and a scan of it whose problems are printed.</summary>
-internal sealed class ScanRig
+internal sealed class ScanRig(bool isJson = false)
 {
-    private readonly PrinterRig _output = new(isJson: false);
+    private readonly PrinterRig _output = new(isJson);
     private readonly ScanImporter[] _importers = [new("image", true, ".png"), new("atlas", true, ".atlas.json"), new("odd", true, ".betmp"), new("shader", false, ".shd")];
 
     public ScanFolder Folder { get; } = new();

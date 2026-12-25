@@ -3,6 +3,7 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using BrutalEngine.Assets;
 using BrutalEngine.Core;
 using BrutalEngine.Importers;
 using BrutalEngine.Importers.Meta;
@@ -22,7 +23,7 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
     /// <param name="locked">Whether a sidecar that is missing is an error, because none may be created.</param>
     /// <param name="printer">
     /// Gets every problem at the end, in the ordinal order of the paths that the lines show, which is that of their UTF-16
-    /// units. What was found before a cancellation is printed too.
+    /// units, and the shared ids last. What was found before a cancellation is printed too.
     /// </param>
     /// <param name="cancellation">Looked at before each folder, each file in it and each sidecar that is read.</param>
     /// <returns>
@@ -50,6 +51,10 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
     /// <c>BEC1005</c>: an orphan. That is a sidecar with no file, also when a folder has the file's name, one whose ending
     /// isn't in lower case, and a sidecar's own.
     /// </description></item>
+    /// <item><description>
+    /// <c>BEC1003</c>: an id in several sidecars, once per id, at the last of them. Each sidecar that has its file and could
+    /// be parsed counts.
+    /// </description></item>
     /// </list>
     /// <para>
     /// A source without a sidecar is <c>BEC1014</c>, an info and no finding, when its importer can't choose settings by
@@ -66,21 +71,26 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
     {
         private const string Sidecar = ".meta";
 
+        // The most sidecars that the line about a shared id names.
+        private const int MaxNamed = 8;
+
         private static readonly SearchValues<char> _hexadecimal = SearchValues.Create("0123456789abcdef");
 
         private readonly List<SourceEntry> _sources = [];
         private readonly List<VfsPath> _orphans = [];
         private readonly List<CookDiagnostic> _problems = [];
 
-        // The sources that have a sidecar, with its path.
+        // The sources that have a sidecar, with its path; and the sidecars that could be parsed, in the order of the paths.
         private readonly List<(VfsPath Source, VfsPath Sidecar)> _unread = [];
+        private readonly List<(VfsPath Sidecar, AssetMeta Meta)> _parsed = [];
         private CookFindings _findings;
 
         public SourceScan Run(DiagnosticPrinter printer)
         {
             Walk();
             ReadSidecars();
-            foreach (CookDiagnostic problem in InOrder(_problems, p => p.Diagnostic.File!.Value))
+            CookDiagnostic[] shared = [.. FindSharedIds()];
+            foreach (CookDiagnostic problem in InOrder(_problems, p => p.Diagnostic.File!.Value).Concat(shared))
             {
                 printer.Print(problem);
             }
@@ -237,16 +247,53 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
                 {
                     Add(problem, CookFindings.AssetErrors);
                 }
-                else if (registry.FindById(meta.Importer) is { } registered)
-                {
-                    _sources.Add(new SourceEntry(source, sidecar, SourceState.Ready, registered.Importer, meta, bytes.ToArray()));
-                }
                 else
                 {
-                    string known = string.Join(", ", registry.Ids.Select(id => $"'{id}'"));
-                    Report(sidecar, "BEC1004", $"the importer '{meta.Importer}' isn't registered; {(known.Length == 0 ? "no importer is" : $"registered are {known}")}");
+                    _parsed.Add((sidecar, meta));
+                    if (registry.FindById(meta.Importer) is { } registered)
+                    {
+                        _sources.Add(new SourceEntry(source, sidecar, SourceState.Ready, registered.Importer, meta, bytes.ToArray()));
+                    }
+                    else
+                    {
+                        string known = string.Join(", ", registry.Ids.Select(id => $"'{id}'"));
+                        Report(sidecar, "BEC1004", $"the importer '{meta.Importer}' isn't registered; {(known.Length == 0 ? "no importer is" : $"registered are {known}")}");
+                    }
                 }
             }
+        }
+
+        /// <summary>Takes the sources that share an id out, and gives the problem of each such id.</summary>
+        /// <returns>The problems, by the last sidecar that has the id and then by the id's place in it.</returns>
+        private List<CookDiagnostic> FindSharedIds()
+        {
+            Dictionary<AssetId, List<VfsPath>> sidecarsOf = [];
+            foreach ((VfsPath sidecar, AssetId id) in _parsed.SelectMany(p => p.Meta.Assets, (p, asset) => (p.Sidecar, asset.Id)))
+            {
+                if (!sidecarsOf.TryAdd(id, [sidecar]))
+                {
+                    sidecarsOf[id].Add(sidecar);
+                }
+            }
+
+            HashSet<VfsPath> sharing = [];
+            List<CookDiagnostic> problems = [];
+            foreach ((VfsPath sidecar, AssetId id) in _parsed.SelectMany(p => p.Meta.Assets, (p, asset) => (p.Sidecar, asset.Id)))
+            {
+                List<VfsPath> all = sidecarsOf[id];
+                if (all.Count > 1 && all[^1] == sidecar)
+                {
+                    sharing.UnionWith(all);
+                    string named = string.Join(", ", all.Take(MaxNamed).Select(s => $"'{s.RelativePath}'"));
+                    string message = $"the id {id} is in {all.Count} sidecars: {named}{(all.Count > MaxNamed ? $" and {all.Count - MaxNamed} more" : string.Empty)}";
+                    ImportDiagnostic diagnostic = new() { Severity = DiagnosticSeverity.Error, Code = "BEC1003", Message = message, File = sidecar };
+                    problems.Add(new CookDiagnostic(diagnostic, null, id, null));
+                    _findings |= CookFindings.AssetErrors;
+                }
+            }
+
+            _ = _sources.RemoveAll(s => sharing.Contains(s.MetaPath));
+            return problems;
         }
 
         /// <summary>Gives the path of an entry, or null when its name or the path breaks a rule of <see cref="VfsPath"/>.</summary>

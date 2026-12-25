@@ -182,6 +182,53 @@ public sealed class SourceScanTests
         Assert.All(scan.Sources, s => Assert.True(s.Meta is null && s.MetaBytes is null));
     }
 
+    [Theory]
+    [InlineData(2, "'s00.png.meta', 's01.png.meta'")]
+    [InlineData(8, "'s00.png.meta', 's01.png.meta', 's02.png.meta', 's03.png.meta', 's04.png.meta', 's05.png.meta', 's06.png.meta', 's07.png.meta'")]
+    [InlineData(9, "'s00.png.meta', 's01.png.meta', 's02.png.meta', 's03.png.meta', 's04.png.meta', 's05.png.meta', 's06.png.meta', 's07.png.meta' and 1 more")]
+    [InlineData(10, "'s00.png.meta', 's01.png.meta', 's02.png.meta', 's03.png.meta', 's04.png.meta', 's05.png.meta', 's06.png.meta', 's07.png.meta' and 2 more")]
+    public void SharedIds(int count, string named)
+    {
+        ScanRig rig = new(isJson: true);
+        rig.Folder.AddWithSidecar("other.png", ScanRig.Sidecar("image", 99));
+        for (int i = count - 1; i >= 0; i--)
+        {
+            rig.Folder.AddWithSidecar($"s{i:00}.png", ScanRig.Sidecar("image", i, 77));
+        }
+
+        SourceScan scan = rig.Run();
+
+        string id = ScanRig.Id(77);
+        Assert.Equal([$$"""{"severity":"error","code":"BEC1003","file":"s{{count - 1:00}}.png.meta","asset":"{{id}}","message":"the id {{id}} is in {{count}} sidecars: {{named}}"}"""], rig.Lines);
+        Assert.Equal(CookFindings.AssetErrors, scan.Findings);
+        Assert.Equal(["other.png"], scan.Sources.Select(s => s.Path.RelativePath));
+    }
+
+    /// <summary>By the last sidecar and then by the place in it. One with an unknown importer counts, and an orphan isn't read.</summary>
+    [Fact]
+    public void SharedIds_ComeLast()
+    {
+        ScanRig rig = new();
+        rig.Folder.AddWithSidecar("a.png", ScanRig.Sidecar("image", 1, 2, 3)).AddWithSidecar("b.png", ScanRig.Sidecar("image", 3, 2)).AddWithSidecar("c.png", ScanRig.Sidecar("image", 4, 1))
+            .AddWithSidecar("d.png", ScanRig.Sidecar("other", 4)).AddWithSidecar("e.png", ScanRig.Sidecar("image", 5));
+        Assert.True(rig.Folder.TryAdd("z.png.meta", ScanRig.Sidecar("image", 5)));
+
+        SourceScan scan = rig.Run();
+
+        Assert.Equal(
+            [
+                "assets/d.png.meta: error BEC1004: the importer 'other' isn't registered; registered are 'atlas', 'image', 'odd', 'shader'",
+                "assets/z.png.meta: error BEC1005: there is no file 'z.png' beside it: move it to its file, or delete it",
+                $"assets/b.png.meta: error BEC1003: the id {ScanRig.Id(3)} is in 2 sidecars: 'a.png.meta', 'b.png.meta'",
+                $"assets/b.png.meta: error BEC1003: the id {ScanRig.Id(2)} is in 2 sidecars: 'a.png.meta', 'b.png.meta'",
+                $"assets/c.png.meta: error BEC1003: the id {ScanRig.Id(1)} is in 2 sidecars: 'a.png.meta', 'c.png.meta'",
+                $"assets/d.png.meta: error BEC1003: the id {ScanRig.Id(4)} is in 2 sidecars: 'c.png.meta', 'd.png.meta'",
+            ],
+            rig.Lines);
+        Assert.Equal(["e.png"], scan.Sources.Select(s => s.Path.RelativePath));
+        Assert.DoesNotContain("z.png.meta", rig.Folder.Opened);
+    }
+
     /// <summary>Entries that the file system in memory can't have are added to its lists.</summary>
     public static TheoryData<string, string, bool, string?> BadNameRows() => new()
     {
@@ -261,7 +308,7 @@ public sealed class SourceScanTests
     {
         ScanRig rig = new();
         VfsEntry[] bad = [new("b:", VfsEntryKind.Directory, 0), new("a:", VfsEntryKind.Directory, 0)];
-        rig.Folder.AddWithSidecar("a.png", "{}")
+        rig.Folder.AddWithSidecar("a.png", "{}").AddWithSidecar("y.png", ScanRig.Sidecar("image", 1)).AddWithSidecar("z.png", ScanRig.Sidecar("image", 1))
             .Add("a.png-b.png", "a/x.png", "a-b/x.png", "a/sub/x.png", "a/old.png.meta", "zz.shd");
         rig.Folder.Listing = (path, entries) => path switch
         {
@@ -284,6 +331,7 @@ public sealed class SourceScanTests
                 "assets/a/sub: error BEC1015: the folder can't be listed: broken",
                 "assets/a/x.png: error BEC1001: it has no .meta sidecar, and --locked creates none",
                 "assets/zz.shd: info BEC1014: the importer 'shader' needs settings for it: run brutal-cook meta <file> --settings <json>",
+                $"assets/z.png.meta: error BEC1003: the id {ScanRig.Id(1)} is in 2 sidecars: 'y.png.meta', 'z.png.meta'",
             ],
             rig.Lines);
         Assert.Equal(CookFindings.AssetErrors | CookFindings.LockedFindings, scan.Findings);
@@ -339,14 +387,14 @@ public sealed class SourceScanTests
         Assert.Equal(during is null ? [] : ["assets/: error BEC1015: 'c:' can't be part of a path: rename it"], rig.Lines);
     }
 
-    /// <summary>What was read until then is there, and its problems are printed.</summary>
+    /// <summary>What was read until then is there, and its problems and shared ids are printed.</summary>
     [Fact]
     public void Cancelled_BetweenTwoSidecars()
     {
         ScanRig rig = new();
         foreach (string path in (string[])["a.png", "b.png", "c.png", "d.png"])
         {
-            rig.Folder.AddWithSidecar(path, path[0] == 'c' ? "{}" : ScanRig.Sidecar("image", path[0]));
+            rig.Folder.AddWithSidecar(path, ScanRig.Sidecar("image", path[0] == 'a' ? 1 : 2));
         }
 
         rig.Folder.Opening = path =>
@@ -363,8 +411,8 @@ public sealed class SourceScanTests
 
         Assert.Equal(CookFindings.Cancelled | CookFindings.AssetErrors, scan.Findings);
         Assert.Equal(["a.png.meta", "b.png.meta", "c.png.meta"], rig.Folder.Opened);
-        Assert.Equal(["a.png", "b.png"], scan.Sources.Select(s => s.Path.RelativePath));
-        Assert.Equal(["assets/c.png.meta(1,1): error BEC1002: version is missing"], rig.Lines);
+        Assert.Equal(["a.png"], scan.Sources.Select(s => s.Path.RelativePath));
+        Assert.Equal([$"assets/c.png.meta: error BEC1003: the id {ScanRig.Id(2)} is in 2 sidecars: 'b.png.meta', 'c.png.meta'"], rig.Lines);
     }
 
     private static Result<IReadOnlyList<VfsEntry>> List(IReadOnlyList<VfsEntry> entries) => new(entries);
