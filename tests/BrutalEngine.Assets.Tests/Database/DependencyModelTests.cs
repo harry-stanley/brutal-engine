@@ -107,6 +107,62 @@ public sealed class DependencyModelTests
         Assert.All(expected, outcome => Assert.True(reached.GetValueOrDefault(outcome) > 10, $"{outcome}: {reached.GetValueOrDefault(outcome)}"));
     }
 
+    // After every call. The model counts from its own graph: each asset has a size that no others add up to, and assets 3 and 6
+    // are read as streams.
+    [Fact]
+    public void Statistics_MatchModel()
+    {
+        AssetStatistics highest = default;
+        Gen.Select(_graph, Gen.Select(Gen.Int[0, _calls.Length - 1], Gen.Int[1, Assets]).Array[1, 80]).Sample(
+            (graph, steps) =>
+            {
+                int[] streams = [3, 6];
+                HashSet<int> failing = [];
+                LoadScript script = (in AssetLoadContext context) => failing.Contains(Number(context.Id.ToString())) ? new EngineError(ErrorKind.Io, "no disk") : null;
+                using Logger logger = new(new LoggerOptions { Sinks = [] });
+                using AssetPack odd = Open(graph, 1, streams);
+                using AssetPack even = Open(graph, 0, streams);
+                using AssetDatabase database = InlineDatabase.Create(new() { Logger = logger });
+                database.RegisterLoader(new TestLoader("hero") { OnLoad = script });
+                database.RegisterLoader(new TestLoader("flow") { OnLoad = script, TraitsToGive = new() { Content = AssetContentMode.Stream } });
+                database.MountPack(odd).ThrowIfFailed();
+                database.MountPack(even).ThrowIfFailed();
+                Model model = new(graph, failing, streams);
+                Dictionary<int, AssetHandle<Hero>> handles = [];
+
+                foreach ((int call, int number) in steps)
+                {
+                    _ = Step(database, model, handles, _calls[call], number);
+                    AssetStatistics now = database.Statistics;
+                    Assert.Equal(model.Statistics, now);
+                    highest = new()
+                    {
+                        Live = Math.Max(highest.Live, now.Live),
+                        Loading = Math.Max(highest.Loading, now.Loading),
+                        Failed = Math.Max(highest.Failed, now.Failed),
+                        ResidentBytes = Math.Max(highest.ResidentBytes, now.ResidentBytes),
+                    };
+                }
+
+                // The counts don't drift: nothing is left of them once the game has given everything back.
+                foreach ((int number, Entry entry) in model.Entries)
+                {
+                    while (entry.Own > 0)
+                    {
+                        _ = Step(database, model, handles, Release, number);
+                    }
+                }
+
+                database.ProcessCompletions();
+                Assert.Equal(default, database.Statistics);
+            },
+            iter: 1_000,
+            threads: 1);
+
+        // Each count is of several assets at once, the bytes of more than the largest one.
+        Assert.True(highest is { Live: > 5, Loading: > 3, Failed: > 3, ResidentBytes: > 300 }, highest.ToString());
+    }
+
     // What a call finds depends on how far the workers are, but what is left once everything is processed doesn't, so the
     // model without workers has the answers. Which loaders fail is fixed for each graph: a load that is on its way can end
     // after a change of that. Some assets take their loader many steps of the game, so that they can be released meanwhile. Of
@@ -400,6 +456,8 @@ public sealed class DependencyModelTests
             Assert.Equal(stays.TryGetValue(number, out (AssetHandle<Hero> Handle, int Calls) stay) && stay.Handle == handle ? stay.Calls : calls, calls);
             stays[number] = (handle, calls);
         }
+
+        Assert.Equal(model.Statistics, database.Statistics);
     }
 
     // Makes the same call of both, compares what they answer, and names it.
@@ -504,12 +562,17 @@ public sealed class DependencyModelTests
         Assert.Equal(model.Releases, loader.Released.Select(released => $"{released.Reason} {Number(released.Asset.Name)}"));
     }
 
-    private static AssetPack Open(Node[] graph, int remainder)
+    private static AssetPack Open(Node[] graph, int remainder, params int[] streams)
     {
         IEnumerable<PackEntry> entries = Enumerable.Range(1, Assets).Where(number => number % 2 == remainder)
-            .Select(number => Entry(number, graph[number - 1].HasLoader ? "hero" : "lost", graph[number - 1].Dependencies));
+            .Select(number => Entry(number, !graph[number - 1].HasLoader ? "lost" : streams.Contains(number) ? "flow" : "hero", graph[number - 1].Dependencies) with
+            {
+                Content = new byte[Size(number)],
+            });
         return AssetPack.Open(new MemoryStream(PackWriter.Write([.. entries])), "game.bepack").Value;
     }
+
+    private static int Size(int number) => 1 << number;
 
     private static int Number(string id) => int.Parse(id[^12..], CultureInfo.InvariantCulture);
 
@@ -536,7 +599,7 @@ public sealed class DependencyModelTests
     }
 
     // The rules, in their simplest form: recursion and lists.
-    private sealed class Model(Node[] graph, HashSet<int> failing)
+    private sealed class Model(Node[] graph, HashSet<int> failing, params int[] streams)
     {
         private readonly List<int> _waiting = [];
         private readonly List<int> _loadOrder = [];
@@ -553,6 +616,14 @@ public sealed class DependencyModelTests
         public int Dropped { get; private set; }
 
         public int Raised { get; private set; }
+
+        public AssetStatistics Statistics => new()
+        {
+            Live = Entries.Count,
+            Loading = Entries.Values.Count(entry => entry.State == AssetState.Loading),
+            Failed = Entries.Values.Count(entry => entry.State == AssetState.Failed),
+            ResidentBytes = Entries.Where(entry => entry.Value.State != AssetState.Failed && !streams.Contains(entry.Key)).Sum(entry => (long)Size(entry.Key)),
+        };
 
         public ErrorKind? Load(int number, int priority)
         {
