@@ -107,11 +107,11 @@ public sealed class AssetsFolderTests : IDisposable
         Directory.CreateSymbolicLink(_temp.Combine("assets/chain"), "far");
         File.CreateSymbolicLink(_temp.Combine("assets/linked.png"), _temp.Combine("elsewhere/far.png"));
         Directory.CreateSymbolicLink(_temp.Combine("root"), "assets");
-        PrinterRig output = new(isJson: false);
+        ScanRig rig = new();
 
-        SourceScan scan = Scan("root", output);
+        SourceScan scan = Scan("root", rig);
 
-        Assert.Equal(["hero.png", "linked.png", "ui/button.png"], scan.Sources.Select(s => s.RelativePath));
+        Assert.Equal(["hero.png", "linked.png", "ui/button.png"], scan.Sources.Select(s => s.Path.RelativePath));
         Assert.Equal(CookFindings.AssetErrors, scan.Findings);
         Assert.Equal(
             [
@@ -119,7 +119,57 @@ public sealed class AssetsFolderTests : IDisposable
                 "assets/far: error BEC1015: it is a link to a folder, and those aren't followed",
                 "assets/ui/back: error BEC1015: it is a link to a folder, and those aren't followed",
             ],
-            output.Lines);
+            rig.Lines);
+    }
+
+    /// <summary>
+    /// Links to nothing, to another such link, to itself and into a folder without access. Editors lock a file with the first
+    /// kind. The last three links lead to files: one that is empty, one that can't be read, and one with bytes.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LinksThatLeadNowhere(bool locked)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Creating symbolic links on Windows needs Developer Mode or elevation.");
+        Assert.SkipWhen(Environment.IsPrivilegedProcess, "Running as root, which ignores POSIX permissions.");
+        Write("assets/unclaimed.txt.meta");
+        Write("assets/z/lost.png.meta");
+        Write("elsewhere/secret.png");
+        File.WriteAllBytes(_temp.Combine("empty.png"), []);
+        Write("denied.png");
+        foreach ((string link, string target) in ((string, string)[])[
+            (".#hero.png", "someone@machine.123"), (".#notes.txt", "someone@machine.123"), ("chain.png", ".#hero.png"), ("far.png", _temp.Combine("elsewhere/secret.png")),
+            ("loop.png", "loop.png"), ("unclaimed.txt", "nothing"), ("z/lost.png", "nothing"),
+            ("ok1.shd", _temp.Combine("empty.png")), ("ok2.shd", _temp.Combine("denied.png")), ("ok3.shd", _temp.Combine("assets/hero.png"))])
+        {
+            File.CreateSymbolicLink(_temp.Combine($"assets/{link}"), target);
+        }
+
+        ScanRig rig = new();
+        ArchiveScratch.SetMode(_temp.Combine("denied.png"), UnixFileMode.None);
+        ArchiveScratch.SetMode(_temp.Combine("elsewhere"), UnixFileMode.None);
+        SourceScan scan;
+        VfsEntryKind[] kinds;
+        try
+        {
+            scan = Scan("assets", rig, locked);
+            VirtualFileSystem files = AssetsFolder.Mount(_temp.Combine("assets"), verifyCase: true).Value;
+            kinds = [.. ((string[])[".#hero.png", "far.png", "loop.png", "ok1.shd", "ok2.shd", "hero.png", "ui", "none"]).Select(p => files.GetEntryKind(VfsPath.Parse($"res://{p}")).Value)];
+        }
+        finally
+        {
+            ArchiveScratch.SetMode(_temp.Combine("elsewhere"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        string[] nowhere = ["assets/.#hero.png", "assets/chain.png", "assets/far.png", "assets/loop.png", "assets/unclaimed.txt", "assets/z/lost.png"];
+        Assert.Equal(nowhere.Select(link => $"{link}: error BEC1015: it can't be found: it was deleted, or is a link whose target is missing or can't be reached"), rig.Lines.Where(l => l.Contains("BEC1015", StringComparison.Ordinal)));
+        Assert.Equal(["assets/ok1.shd", "assets/ok2.shd", "assets/ok3.shd"], rig.Lines.Where(l => l.Contains("BEC1014", StringComparison.Ordinal)).Select(l => l[..14]));
+        Assert.Equal(locked ? 11 : 9, rig.Lines.Length);
+        Assert.Equal(locked ? [] : ["hero.png", "ui/button.png"], scan.Sources.Select(s => s.Path.RelativePath));
+        Assert.Empty(scan.Orphans);
+        Assert.Equal(CookExitCode.AssetErrors, scan.Findings.ToExitCode());
+        Assert.Equal([VfsEntryKind.None, VfsEntryKind.None, VfsEntryKind.None, VfsEntryKind.File, VfsEntryKind.File, VfsEntryKind.File, VfsEntryKind.Directory, VfsEntryKind.None], kinds);
     }
 
     [Theory]
@@ -130,37 +180,45 @@ public sealed class AssetsFolderTests : IDisposable
         Assert.SkipWhen(OperatingSystem.IsWindows(), "Denies listing with POSIX permissions.");
         Assert.SkipWhen(Environment.IsPrivilegedProcess, "Running as root, which ignores POSIX permissions, so listing can't be denied.");
         string denied = _temp.Combine(folder);
-        PrinterRig output = new(isJson: false);
+        ScanRig rig = new();
         SourceScan scan;
         ArchiveScratch.SetMode(denied, UnixFileMode.UserExecute);
         try
         {
-            scan = Scan("assets", output);
+            scan = Scan("assets", rig);
         }
         finally
         {
             ArchiveScratch.SetMode(denied, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
 
-        Assert.StartsWith($"{printed}: error BEC1015: the folder can't be listed: ", Assert.Single(output.Lines), StringComparison.Ordinal);
+        Assert.StartsWith($"{printed}: error BEC1015: the folder can't be listed: ", Assert.Single(rig.Lines), StringComparison.Ordinal);
         Assert.Equal((CookExitCode)exitCode, scan.Findings.ToExitCode());
     }
 
-    [Fact]
-    public void Scan_WritesNothing()
+    /// <summary>Over a source with a sidecar, one without, an orphan, a file nobody claims and a temporary one.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Scan_WritesNothing(bool locked)
     {
-        Write("assets/notes.txt");
-        Write("assets/.0123456789abcdef.betmp");
+        foreach (string path in (string[])["assets/hero.png.meta", "assets/old.png.meta", "assets/notes.txt", "assets/.0123456789abcdef.betmp"])
+        {
+            Write(path);
+        }
+
+        File.WriteAllText(_temp.Combine("assets/hero.png.meta"), ScanRig.Sidecar("image", 1));
         Dictionary<string, string> before = Snapshot();
 
-        SourceScan scan = Scan("assets", new PrinterRig(isJson: false));
+        SourceScan scan = Scan("assets", new ScanRig(), locked);
 
-        Assert.Equal(["hero.png", "ui/button.png"], scan.Sources.Select(s => s.RelativePath));
+        Assert.Equal(locked ? ["hero.png"] : ["hero.png", "ui/button.png"], scan.Sources.Select(s => s.Path.RelativePath));
+        Assert.Equal(["old.png.meta"], scan.Orphans.Select(o => o.RelativePath));
         Assert.Equal(before, Snapshot());
     }
 
-    private SourceScan Scan(string folder, PrinterRig output) =>
-        SourceScan.Run(AssetsFolder.Mount(_temp.Combine(folder), verifyCase: false).Value, ScanRig.Registry(), output.Printer, TestContext.Current.CancellationToken);
+    private SourceScan Scan(string folder, ScanRig rig, bool locked = false) =>
+        rig.Run(locked, AssetsFolder.Mount(_temp.Combine(folder), verifyCase: false).Value);
 
     /// <summary>Creates a file with one byte, and its folders.</summary>
     private void Write(string path)

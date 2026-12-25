@@ -22,6 +22,17 @@
     <ProjectReference Include="../../src/BrutalEngine.Assets/BrutalEngine.Assets.csproj" />
   </ItemGroup>
 
+  <!--
+    docs/07 allows InternalsVisibleTo for the matching test project only. This is an exception, as the one of
+    BrutalEngine.Graphics for its conformance suite is. The cook tool scans every sidecar before it imports anything (the
+    note's section 4, "Steps"), and needs of it what this library doesn't offer to others: the diagnostic behind a sidecar
+    that can't be parsed, a read that stops at the sidecar's limit, and what an importer declared when it was registered,
+    so that its own code isn't asked again.
+  -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="brutal-cook" />
+  </ItemGroup>
+
   <!-- Section 7: the public API analyzers and the BE analyzers, as src/Directory.Build.props adds them to libraries. -->
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
