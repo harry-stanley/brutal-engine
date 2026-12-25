@@ -210,6 +210,23 @@ public sealed class LineBreakTableTests
         AssertRefused(new MemoryStream(WithRightCrc(file)), problem);
     }
 
+    // One bit changed at two places, for each two checks that follow each other. The number at 7,171 becomes 215.
+    [Theory]
+    [InlineData(0, 4, NumbersOffset - 1, "length 15, expected at least the header's 16")]
+    [InlineData(0, 4, FileLength, "magic 0x43454C42, expected 0x42454C42 (BELB)")]
+    [InlineData(4, 9, FileLength, "format 0, expected 1")]
+    [InlineData(9, CrcOffset, FileLength - 1, "byte 1 behind the Unicode version, expected 0")]
+    [InlineData(CrcOffset, NumbersOffset, FileLength - 1, "length 36239, expected 36240 for a block count of 215")]
+    [InlineData(CrcOffset, NumbersOffset + 7_171, FileLength, "CRC-32 0x72E281B8, expected 0xE4CE83AE")]
+    public void TwoFaults_TheFirstIsNamed(int first, int second, int length, string problem)
+    {
+        byte[] file = FileBytes();
+        file[first] ^= 1;
+        file[second] ^= 1;
+
+        AssertRefused(new MemoryStream(file, 0, length), problem);
+    }
+
     [Fact]
     public void MissingFile_IsRefused() => AssertRefused(null, "the Text assembly doesn't hold the file");
 

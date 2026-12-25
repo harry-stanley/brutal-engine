@@ -594,14 +594,16 @@ public sealed partial class TextSystemTests
         allocator.ThrowIfLeaks();
     }
 
-    // The first block that Dispose frees is the line-break table, the second one of FreeType's.
+    // The first block that Dispose frees is the line-break table, the second one of FreeType's. INativeAllocator names no
+    // exception for a refused free, so the table's is refused with two.
     [Theory]
-    [InlineData(0, true)]
-    [InlineData(1, false)]
-    public void Dispose_AllocatorRefusesAFree_LogsItAndFreesTheRest(int freesBefore, bool isTheTable)
+    [InlineData(0, true, typeof(InvalidOperationException))]
+    [InlineData(0, true, typeof(NotSupportedException))]
+    [InlineData(1, false, typeof(InvalidOperationException))]
+    public void Dispose_AllocatorRefusesAFree_LogsItAndFreesTheRest(int freesBefore, bool isTheTable, Type refusal)
     {
         TrackingAllocator tracking = NewAllocator();
-        ScriptedAllocator allocator = new(tracking);
+        ScriptedAllocator allocator = new(tracking) { Refusal = refusal };
         RecordingSink sink = new();
         using Logger logger = NewLogger(sink);
         TextSystem system = TextSystem.Create(new TextSystemOptions { Allocator = allocator, Logger = logger }).Value;
@@ -822,6 +824,9 @@ public sealed partial class TextSystemTests
         /// <summary>The block whose free throws, by its place in <see cref="Allocated"/>; -1 is none.</summary>
         public int RefusedBlock { get; init; } = -1;
 
+        /// <summary>The exception a refused free throws.</summary>
+        public Type Refusal { get; init; } = typeof(InvalidOperationException);
+
         /// <summary>The blocks allocated so far, in order.</summary>
         public List<(nint Address, nuint ByteCount)> Allocated { get; } = [];
 
@@ -850,7 +855,7 @@ public sealed partial class TextSystemTests
             if (isRefusedBlock || (FreesToRefuse > 0 && --FreesToAllow < 0))
             {
                 FreesToRefuse--;
-                throw new InvalidOperationException($"Injected free failure {++_refusedFrees}.");
+                throw (Exception)Activator.CreateInstance(Refusal, $"Injected free failure {++_refusedFrees}.")!;
             }
 
             Freed.Add((nint)memory);
