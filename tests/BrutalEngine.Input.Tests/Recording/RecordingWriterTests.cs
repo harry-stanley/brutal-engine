@@ -357,7 +357,7 @@ public sealed partial class RecordingWriterTests
     {
         if (fits)
         {
-            Assert.Equal(capacity, Writer(capacity).ToRecording().ToBytes().Length);
+            Assert.Equal(capacity, Bytes(Writer(capacity)).Length);
             Assert.False(AddEmpty(Writer(capacity)));
             return;
         }
@@ -412,6 +412,18 @@ public sealed partial class RecordingWriterTests
 
     private static RecordingWriter Writer(int capacity = 4096) =>
         new(capacity, new() { MapHash = _mapHash, Bindings = Bindings("m"), TextCapacityBytes = TextCapacity });
+
+    // The bytes of the writer's recording. Read has to give each of them back.
+    private static byte[] Bytes(RecordingWriter writer)
+    {
+        InputRecording written = writer.ToRecording();
+        byte[] bytes = written.ToBytes();
+        InputRecording read = InputRecording.Read(bytes).Value;
+        Assert.Equal(bytes, read.ToBytes());
+        Assert.Equal(written.FrameCount, read.FrameCount);
+        Assert.Equal(written.MapHash, read.MapHash);
+        return bytes;
+    }
 
     private static bool AddEmpty(RecordingWriter writer) =>
         writer.TryAddFrame(new InputBatch(64).Events, TimeSpan.Zero, _window, false);

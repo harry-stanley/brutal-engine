@@ -64,7 +64,7 @@ public sealed partial class RecordingWriterTests
         HeldKey[] keys = [.. Enumerable.Range(1, 511).Select(scancode => new HeldKey((Scancode)scancode, new((uint)scancode << 16)))];
 
         RecordingStart start = new() { MapHash = _mapHash, Bindings = Bindings("m"), TextCapacityBytes = TextCapacity, HeldKeys = keys };
-        byte[] bytes = new RecordingWriter(8192, in start).ToRecording().ToBytes();
+        byte[] bytes = Bytes(new RecordingWriter(8192, in start));
 
         // The count is the last thing before the keys: 72 bytes into the start block.
         Assert.Equal(4168u, U32(bytes, 12));
@@ -82,7 +82,7 @@ public sealed partial class RecordingWriterTests
         Assert.True(json.Length > ushort.MaxValue);
 
         RecordingStart start = new() { MapHash = _mapHash, Bindings = bindings, TextCapacityBytes = TextCapacity };
-        byte[] bytes = new RecordingWriter(256 * 1024, in start).ToRecording().ToBytes();
+        byte[] bytes = Bytes(new RecordingWriter(256 * 1024, in start));
 
         Assert.Equal((uint)bytes.Length - 64 - Hash, U32(bytes, 12));
         Assert.Equal((uint)json.Length, U32(bytes, 65));

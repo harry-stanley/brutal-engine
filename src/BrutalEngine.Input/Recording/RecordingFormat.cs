@@ -15,6 +15,9 @@ internal static class RecordingFormat
     /// <summary>The header's size. The start block follows it.</summary>
     internal const int HeaderSize = 64;
 
+    /// <summary>Where the start block's size is in the header.</summary>
+    internal const int StartSizeOffset = 12;
+
     /// <summary>Where the map's hash is in the header.</summary>
     internal const int MapHashOffset = 16;
 
@@ -23,6 +26,16 @@ internal static class RecordingFormat
 
     /// <summary>The size of a SHA-256 hash: the map's, and the one over the whole recording at its end.</summary>
     internal const int HashSize = 32;
+
+    /// <summary>The most players. More than one is reserved: no version writes or reads that yet.</summary>
+    internal const int MaxPlayers = 8;
+
+    /// <summary>The size of a held key in the start block.</summary>
+    internal const int HeldKeySize = 8;
+
+    /// <summary>The mouse buttons with a member, the only ones that can be held.</summary>
+    internal const MouseButtons AllButtons =
+        MouseButtons.Left | MouseButtons.Middle | MouseButtons.Right | MouseButtons.X1 | MouseButtons.X2;
 
     /// <summary>The size of a frame's header. The frame's events follow it, then its text.</summary>
     internal const int FrameHeaderSize = 24;
