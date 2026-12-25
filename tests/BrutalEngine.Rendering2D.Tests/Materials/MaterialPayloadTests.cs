@@ -1,9 +1,14 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using BrutalEngine.Assets;
 using BrutalEngine.Core;
 using BrutalEngine.Graphics;
@@ -63,17 +68,32 @@ public sealed class MaterialPayloadTests
         Assert.Equal(("", MaterialBlend.PremultipliedAlpha, Filter.Linear), (content.EntryPoint, content.Blend, content.Filter));
         Assert.Empty(content.Parameters);
         Assert.Empty(content.Textures);
+
+        // Its lists count by reference.
+        Assert.Equal(content, content with { });
+        Assert.NotEqual(content with { Parameters = [default] }, content with { Parameters = [default] });
+        Assert.NotEqual(content with { Textures = [default] }, content with { Textures = [default] });
     }
 
     [Fact]
-    public void Read_WorkedExample()
+    public void WorkedExample_BothWays()
     {
-        MaterialPayloadContent content = Read(new MaterialPayloadBuilder().Build()).Value;
+        // MaterialHeaderTests compares these bytes with the note's.
+        byte[] note = new MaterialPayloadBuilder().Build();
+        MaterialPayloadContent content = new()
+        {
+            Kind = MaterialKind.Custom,
+            Shader = AssetId.Parse(Shader),
+            EntryPoint = "dissolve",
+            Parameters = [new() { Name = "amount", Value = new Vector4(0.5f, 0f, 0f, 0f), Max = 1f }],
+            Textures = [new() { Name = "noise", Id = AssetId.Parse(Noise) }],
+        };
 
-        Assert.Equal((MaterialKind.Custom, AssetId.Parse(Shader), "dissolve"), (content.Kind, content.Shader, content.EntryPoint));
-        Assert.Equal((MaterialBlend.PremultipliedAlpha, Filter.Linear), (content.Blend, content.Filter));
-        Assert.Equal(new() { Name = "amount", Value = new Vector4(0.5f, 0f, 0f, 0f), Max = 1f }, Assert.Single(content.Parameters));
-        Assert.Equal(new() { Name = "noise", Id = AssetId.Parse(Noise) }, Assert.Single(content.Textures));
+        Assert.Equal(note, MaterialPayload.Write(content));
+        MaterialPayloadContent read = Read(note).Value;
+        Assert.Equal(content.Parameters, read.Parameters);
+        Assert.Equal(content.Textures, read.Textures);
+        Assert.Equal(content with { Parameters = read.Parameters, Textures = read.Textures }, read);
     }
 
     [Fact]
@@ -234,6 +254,27 @@ public sealed class MaterialPayloadTests
         AssertFails($"Texture0 Name byte 0 is 0xf0, {Allowed}", (Pairs with { Textures = [("\U0001F600", Noise)] }).Build());
     }
 
+    [Fact]
+    public void Read_NewerVersion_IsUnsupported()
+    {
+        Result<MaterialPayloadContent> read = Read(Broken([0, 2, 2]));
+
+        Assert.True(read.IsFailure, read.ToString());
+        Assert.Equal((ErrorKind.Unsupported, "material payload: Version 2, newer than this engine reads (1)"), (read.Error.Kind, read.Error.Message));
+    }
+
+    [Fact]
+    public void NamesThatDifferOnlyInCase_AreTwoNames()
+    {
+        MaterialPayloadContent read = BothWays(Pairs with
+        {
+            Parameters = [("amount", 0, _zero, 0f, 1f), ("Amount", 0, _zero, 0f, 1f)],
+            Textures = [("noise", Noise), ("Noise", Ramp)],
+        });
+
+        Assert.Equal((string[])["amount", "Amount", "noise", "Noise"], read.Parameters.Select(p => p.Name).Concat(read.Textures.Select(t => t.Name)));
+    }
+
     // Names only have to lie inside the strings.
     [Theory]
     [InlineData(new uint[] { 64, 4, 10, 68, 1, 4 }, "first econ one two")] // 's' and 'd' are nobody's
@@ -268,23 +309,23 @@ public sealed class MaterialPayloadTests
         string names = string.Join(", ", table.Select(p => p.Name));
 
         Assert.Equal(table.Select(Parameter), BuiltInParameters.Of(kind).ToArray());
-        MaterialPayloadContent none = Read(Payload([])).Value;
+        MaterialPayloadContent none = BothWays(Payload([]));
         Assert.Equal((kind, default(AssetId), "", Filter.Linear), (none.Kind, none.Shader, none.EntryPoint, none.Filter));
         Assert.Empty(none.Parameters);
         Assert.Empty(none.Textures);
-        Assert.Equal(table.Reverse().Select(Parameter), Read(Payload([.. table.Reverse()])).Value.Parameters);
+        Assert.Equal(table.Reverse().Select(Parameter), BothWays(Payload([.. table.Reverse()])).Parameters);
         foreach ((string Name, byte Type, float Min, float Max) declared in table)
         {
-            Assert.Equal(Parameter(declared), Assert.Single(Read(Payload([declared])).Value.Parameters));
+            Assert.Equal(Parameter(declared), Assert.Single(BothWays(Payload([declared])).Parameters));
 
             // Behind a valid one, so that the index isn't 0; each is a valid parameter of a custom material.
             (string Name, byte Type, float Min, float Max) other = declared.Name == table[0].Name ? table[1] : table[0];
             string foreign = $"Parameter1 Name isn't one of a {kind} material's parameters, expected {names}";
-            AssertFails(foreign, Payload([other, declared with { Name = "tint" }]));
-            AssertFails(foreign, Payload([other, declared with { Name = declared.Name.ToUpperInvariant() }]));
+            AssertBothFail(foreign, Payload([other, declared with { Name = "tint" }]));
+            AssertBothFail(foreign, Payload([other, declared with { Name = declared.Name.ToUpperInvariant() }]));
 
             byte type = declared.Type == 1 ? (byte)0 : (byte)1;
-            AssertFails(
+            AssertBothFail(
                 $"Parameter1 Type {type}, expected {declared.Type} ({(MaterialParameterType)declared.Type}) for {declared.Name}",
                 Payload([other, declared with { Type = type }]));
 
@@ -298,24 +339,24 @@ public sealed class MaterialPayloadTests
 
         // The other kind's ranges and names, and the type before the range.
         (string, byte, float, float) foreignOffset = ("shadowOffset", 1, -2f, 2f);
-        AssertFails($"Parameter0 Min -2 and Max 2, expected {(kind == MaterialKind.SdfText ? "-1 and 1" : "-64 and 64")} for shadowOffset", Payload([foreignOffset]));
-        AssertFails("Parameter0 Type 0, expected 1 (Float2) for shadowOffset", Payload([("shadowOffset", 0, -2f, 2f)]));
-        Assert.Equal(kind == MaterialKind.SdfText, Read(Payload([_sdfText[0]])).IsSuccess);
+        AssertBothFail($"Parameter0 Min -2 and Max 2, expected {(kind == MaterialKind.SdfText ? "-1 and 1" : "-64 and 64")} for shadowOffset", Payload([foreignOffset]));
+        AssertBothFail("Parameter0 Type 0, expected 1 (Float2) for shadowOffset", Payload([("shadowOffset", 0, -2f, 2f)]));
+        Assert.Equal(kind == MaterialKind.SdfText, Read(Payload([_sdfText[0]]).Build()).IsSuccess);
 
         void AssertRange((string, byte, float, float) other, (string Name, byte Type, float Min, float Max) changed, (string Name, byte Type, float Min, float Max) declared) =>
-            AssertFails(
+            AssertBothFail(
                 FormattableString.Invariant($"Parameter1 Min {changed.Min} and Max {changed.Max}, expected {declared.Min} and {declared.Max} for {declared.Name}"),
                 Payload([other, changed]));
 
-        byte[] Payload((string Name, byte Type, float Min, float Max)[] parameters) =>
-            (MaterialPayloadBuilder.BuiltIn((byte)kind) with { Parameters = [.. parameters.Select(p => (p.Name, p.Type, _zero, p.Min, p.Max))] }).Build();
+        MaterialPayloadBuilder Payload((string Name, byte Type, float Min, float Max)[] parameters) =>
+            MaterialPayloadBuilder.BuiltIn((byte)kind) with { Parameters = [.. parameters.Select(p => (p.Name, p.Type, _zero, p.Min, p.Max))] };
 
         static MaterialParameter2D Parameter((string Name, byte Type, float Min, float Max) p) =>
             new() { Name = p.Name, Type = (MaterialParameterType)p.Type, Min = p.Min, Max = p.Max };
     }
 
     // One Float2 of 0 in the range -1 to 1: its x is at 40, its w at 52, Min at 56 and Max at 60. Then what is read back
-    // there, or the problem.
+    // and written there, or the problem.
     [Theory]
     [InlineData(40, 0x8000_0000u, 0x8000_0000u, null)]
     [InlineData(40, 0x7FC0_0000u, 0u, "x is NaN, but must be from -1 to 1.")]
@@ -336,15 +377,22 @@ public sealed class MaterialPayloadTests
     {
         byte[] payload = new MaterialPayloadBuilder { Parameters = [("p", 1, _zero, -1f, 1f)] }.Build();
         MaterialPayloadBuilder.Replace(payload, offset, 4, bits);
+        float[] floats = [0f, 0f, 0f, 0f, -1f, 1f];
+        floats[(offset - 40) / 4] = BitConverter.UInt32BitsToSingle(bits);
+        MaterialPayloadContent content = Content(new() { Parameters = [("p", 1, floats[..4], floats[4], floats[5])] });
         if (problem is not null)
         {
             AssertFails("Parameter0: " + problem, payload);
+            AssertThrows("Parameter0: " + problem, content);
             return;
         }
 
         MaterialParameter2D read = Assert.Single(Read(payload).Value.Parameters);
         float number = offset switch { 56 => read.Min, 60 => read.Max, _ => read.Value[(offset - 40) / 4] };
         Assert.Equal(expected, BitConverter.SingleToUInt32Bits(number));
+
+        MaterialPayloadBuilder.Replace(payload, offset, 4, expected);
+        Assert.Equal(payload, MaterialPayload.Write(content));
     }
 
     [Fact]
@@ -357,6 +405,237 @@ public sealed class MaterialPayloadTests
         Assert.Equal(("first", "one"), (content.Parameters[0].Name, content.Textures[0].Name));
     }
 
+    // Broken(row) breaks the rule, and most rows the rule after it too, so that the first has to be named.
+    [Theory]
+    [InlineData("kind", "Kind 3, expected 0 (custom), 1 (bitmap text) or 2 (SDF text)")]
+    [InlineData("blend", "Blend 3, expected 0 (premultiplied alpha), 1 (additive) or 2 (opaque)")]
+    [InlineData("filter", "Filter 2, expected 0 (nearest) or 1 (linear)")]
+    [InlineData("text filter", "Filter 0, expected 1 (linear) for a built-in kind")]
+    [InlineData("parameter count", "ParameterCount 17, expected 0 to 16")]
+    [InlineData("texture count", "TextureCount 5, expected 0 to 4")]
+    [InlineData("text texture count", "TextureCount 1, expected 0 for a built-in kind")]
+    [InlineData("shader", "Shader is none, expected an asset's id for a custom material")]
+    [InlineData("text shader", $"Shader {Shader}, expected none for a built-in kind")]
+    [InlineData("entry point length 0", "EntryPointLength 0, expected 1 to 64 for a custom material")]
+    [InlineData("entry point length 65", "EntryPointLength 65, expected 1 to 64 for a custom material")]
+    [InlineData("entry point of 33 letters and 66 bytes", "EntryPointLength 66, expected 1 to 64 for a custom material")]
+    [InlineData("text entry point length", "EntryPointLength 4, expected 0 for a built-in kind")]
+    [InlineData("entry point digit", "EntryPoint byte 0 is 0x31, expected ASCII letters, digits and underscores, not starting with a digit")]
+    [InlineData("entry point letter", "EntryPoint byte 62 is 0xc3, expected ASCII letters, digits and underscores, not starting with a digit")]
+    [InlineData("parameter name length 0", "Parameter1 NameLength 0, expected 1 to 64")]
+    [InlineData("parameter name length 65", "Parameter1 NameLength 65, expected 1 to 64")]
+    [InlineData("parameter name of 33 letters and 66 bytes", "Parameter1 NameLength 66, expected 1 to 64")]
+    [InlineData("parameter name", "Parameter1 Name byte 1 is 0xc3, expected ASCII letters, digits and underscores")]
+    [InlineData("parameter name twice", "Parameter1 Name is also Parameter0's, expected another")]
+    [InlineData("parameter type", "Parameter1: 5 is not a defined MaterialParameterType.")]
+    [InlineData("parameter range", "Parameter1: Min is 3 and Max is 2, but Min must not be above Max.")]
+    [InlineData("parameter value", "Parameter1: x is 3, but must be from 0 to 2.")]
+    [InlineData("text parameter value", "Parameter0: x is 3, but must be from 0 to 2.")]
+    [InlineData("text parameter", "Parameter0 Type 1, expected 0 (Float) for softness")]
+    [InlineData("last parameter", "Parameter1: w is 1, but must be 0, because the type Float doesn't use it.")]
+    [InlineData("texture name length 0", "Texture1 NameLength 0, expected 1 to 64")]
+    [InlineData("texture name length 65", "Texture1 NameLength 65, expected 1 to 64")]
+    [InlineData("texture name", "Texture1 Name byte 0 is 0x20, expected ASCII letters, digits and underscores")]
+    [InlineData("texture name twice", "Texture1 Name is also Texture0's, expected another")]
+    [InlineData("texture id", "Texture1 Id is none, expected an asset's id")]
+    [InlineData("texture id twice", $"Texture1 Id {Noise} is also Texture0's, expected another")]
+    public void Write_SameRules(string row, string message) => AssertBothFail(message, BrokenMaterial(row));
+
+    // What only a content can hold. A payload's field would cut 256 to 0, which is allowed in each of them.
+    [Theory]
+    [InlineData("entry point", "EntryPoint is null, expected a text")]
+    [InlineData("parameters", "Parameters is null, expected a list")]
+    [InlineData("textures", "Textures is null, expected a list")]
+    [InlineData("kind -1", "Kind -1, expected 0 (custom), 1 (bitmap text) or 2 (SDF text)")]
+    [InlineData("kind 256", "Kind 256, expected 0 (custom), 1 (bitmap text) or 2 (SDF text)")]
+    [InlineData("blend -1", "Blend -1, expected 0 (premultiplied alpha), 1 (additive) or 2 (opaque)")]
+    [InlineData("blend 256", "Blend 256, expected 0 (premultiplied alpha), 1 (additive) or 2 (opaque)")]
+    [InlineData("filter -1", "Filter -1, expected 0 (nearest) or 1 (linear)")]
+    [InlineData("filter 256", "Filter 256, expected 0 (nearest) or 1 (linear)")]
+    [InlineData("256 parameters", "ParameterCount 256, expected 0 to 16")]
+    [InlineData("256 textures", "TextureCount 256, expected 0 to 4")]
+    [InlineData("entry point of 65540", "EntryPointLength 65540, expected 1 to 64 for a custom material")]
+    [InlineData("half an entry point", "EntryPoint byte 1 is 0xef, expected ASCII letters, digits and underscores, not starting with a digit")]
+    [InlineData("parameter name of 260", "Parameter0 NameLength 260, expected 1 to 64")]
+    [InlineData("half a parameter name", "Parameter0 Name byte 1 is 0xef, expected ASCII letters, digits and underscores")]
+    [InlineData("default parameter", "Parameter0 NameLength 0, expected 1 to 64")]
+    [InlineData("type 256", "Parameter0: 256 is not a defined MaterialParameterType.")]
+    [InlineData("texture name of 260", "Texture0 NameLength 260, expected 1 to 64")]
+    [InlineData("half a texture name", "Texture0 Name byte 1 is 0xef, expected ASCII letters, digits and underscores")]
+    [InlineData("default texture", "Texture0 NameLength 0, expected 1 to 64")]
+    [InlineData("texture name and path", "Texture0 NameLength 0, expected 1 to 64")]
+    [InlineData("path and no id", "Texture0 Path is set, expected only a name and an id")]
+    [InlineData("path and view", "Texture0 Path is set, expected only a name and an id")]
+    [InlineData("view and no id", "Texture0 View is set, expected only a name and an id")]
+    [InlineData("path of the second texture", "Texture1 Path is set, expected only a name and an id")]
+    [InlineData("view of the second texture", "Texture1 View is set, expected only a name and an id")]
+    [InlineData("text filter 257", "Filter 257, expected 1 (linear) for a built-in kind")]
+    [InlineData("text entry point of 65536", "EntryPointLength 65536, expected 0 for a built-in kind")]
+    public void Write_RefusesWhatNoPayloadHolds(string row, string message)
+    {
+        MaterialPayloadContent valid = Content(Pairs);
+        MaterialParameter2D parameter = valid.Parameters[0];
+        MaterialTextureEntry texture = valid.Textures[0];
+        TextureViewHandle view = Unsafe.BitCast<ulong, TextureViewHandle>(0x0000_0007_0000_0009ul);
+        const string Half = "a\uD83D";
+
+        AssertThrows(message, row switch
+        {
+            "entry point" => valid with { EntryPoint = null!, Parameters = null!, Kind = (MaterialKind)3 },
+            "parameters" => valid with { Parameters = null!, Textures = null!, Kind = (MaterialKind)3 },
+            "textures" => valid with { Textures = null!, Kind = (MaterialKind)3 },
+            "kind -1" => valid with { Kind = (MaterialKind)(-1) },
+            "kind 256" => valid with { Kind = (MaterialKind)256 },
+            "blend -1" => valid with { Blend = (MaterialBlend)(-1) },
+            "blend 256" => valid with { Blend = (MaterialBlend)256 },
+            "filter -1" => valid with { Filter = (Filter)(-1) },
+            "filter 256" => valid with { Filter = (Filter)256 },
+            "256 parameters" => valid with { Parameters = new MaterialParameter2D[256] },
+            "256 textures" => valid with { Textures = new MaterialTextureEntry[256] },
+            "entry point of 65540" => valid with { EntryPoint = new string('a', 65_540) },
+            "half an entry point" => valid with { EntryPoint = Half },
+            "parameter name of 260" => valid with { Parameters = [parameter with { Name = new string('a', 260) }] },
+            "half a parameter name" => valid with { Parameters = [parameter with { Name = Half }] },
+            "default parameter" => valid with { Parameters = [default] },
+            "type 256" => valid with { Parameters = [parameter with { Type = (MaterialParameterType)256 }] },
+            "texture name of 260" => valid with { Textures = [texture with { Name = new string('a', 260) }] },
+            "half a texture name" => valid with { Textures = [texture with { Name = Half }] },
+            "default texture" => valid with { Textures = [default] },
+            "texture name and path" => valid with { Textures = [new() { Path = "noise.png" }] },
+            "path and no id" => valid with { Textures = [new() { Name = "noise", Path = "noise.png" }] },
+            "path and view" => valid with { Textures = [texture with { Path = "noise.png", View = view }] },
+            "view and no id" => valid with { Textures = [new() { Name = "noise", View = view }] },
+            "path of the second texture" => valid with { Textures = [texture, valid.Textures[1] with { Path = "ramp.png" }] },
+            "view of the second texture" => valid with { Textures = [texture, valid.Textures[1] with { View = view }] },
+            "text filter 257" => Content(MaterialPayloadBuilder.BuiltIn(1)) with { Filter = (Filter)257 },
+            "text entry point of 65536" => Content(MaterialPayloadBuilder.BuiltIn(1)) with { EntryPoint = new string('a', 65_536) },
+            _ => throw new ArgumentOutOfRangeException(nameof(row), row, null),
+        });
+    }
+
+    [Fact]
+    public void Problems_IgnoreTheCulture()
+    {
+        MaterialPayloadContent valid = Content(Pairs);
+        MaterialPayloadContent text = Content(BuiltInText(2, [("dilate", 0, -0.5f, 0.1f)]));
+        var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        culture.NumberFormat.NegativeSign = "~";
+        culture.NumberFormat.NumberDecimalSeparator = ",";
+        CultureInfo previous = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = culture;
+        try
+        {
+            AssertThrows("Kind -1, expected 0 (custom), 1 (bitmap text) or 2 (SDF text)", valid with { Kind = (MaterialKind)(-1) });
+            AssertThrows("Parameter0 Min -0.5 and Max 0.1, expected -0.1 and 0.1 for dilate", text);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
+    }
+
+    [Fact]
+    public void Write_NullContent_Throws() =>
+        Assert.Equal("content", Assert.Throws<ArgumentNullException>(() => MaterialPayload.Write(null!)).ParamName);
+
+    [Fact]
+    public void Write_ReturnsANewArray()
+    {
+        MaterialPayloadContent content = Content(Pairs);
+
+        byte[] first = MaterialPayload.Write(content);
+        Array.Clear(first);
+
+        Assert.Equal(Pairs.Build(), MaterialPayload.Write(content));
+    }
+
+    // Every look at a list after the first one finds other entries: none, broken ones, or more of them.
+    [Fact]
+    public void Write_ReadsEachListOnce()
+    {
+        MaterialPayloadContent content = Content(Pairs);
+        MaterialParameter2D[] parameters = [.. content.Parameters];
+        MaterialTextureEntry[] textures = [.. content.Textures];
+        MaterialParameter2D[][] otherParameters = [[], new MaterialParameter2D[2], [.. parameters, .. parameters]];
+        MaterialTextureEntry[][] otherTextures = [[], new MaterialTextureEntry[2], [.. textures, .. textures]];
+        for (int i = 0; i < 3; i++)
+        {
+            MaterialPayloadContent changing = content with
+            {
+                Parameters = new ReadList<MaterialParameter2D>(read => read == 0 ? parameters : otherParameters[i]),
+                Textures = new ReadList<MaterialTextureEntry>(read => read == 0 ? textures : otherTextures[i]),
+            };
+
+            Assert.Equal(Pairs.Build(), MaterialPayload.Write(changing));
+        }
+
+        // A list's own exception comes out as it is.
+        InvalidOperationException thrown = new("The list is gone.");
+        Assert.Same(thrown, Record.Exception(() =>
+            MaterialPayload.Write(content with { Parameters = new ReadList<MaterialParameter2D>(_ => throw thrown) })));
+        Assert.Same(thrown, Record.Exception(() =>
+            MaterialPayload.Write(content with { Textures = new ReadList<MaterialTextureEntry>(_ => throw thrown) })));
+    }
+
+    [Fact]
+    public async Task WriteFromSeveralThreads()
+    {
+        const int Threads = 8;
+        MaterialPayloadBuilder[] builders = [new(), Pairs, BuiltInText(1, _bitmapText), BuiltInText(2, _sdfText)];
+        MaterialPayloadContent[] contents = [.. builders.Select(Content)];
+        byte[][] expected = [.. builders.Select(builder => builder.Build())];
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        using Barrier start = new(Threads);
+
+        int[] different = await Task.WhenAll(Enumerable.Range(0, Threads).Select(thread => Task.Factory.StartNew(
+            () =>
+            {
+                start.SignalAndWait(cancellation);
+                return Enumerable.Range(thread, 2_000).Count(i =>
+                    !MaterialPayload.Write(contents[i % contents.Length]).AsSpan().SequenceEqual(expected[i % contents.Length]));
+            },
+            cancellation,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default)));
+
+        Assert.Equal(new int[Threads], different);
+    }
+
+    [Fact]
+    public void RandomContent_RoundTrips()
+    {
+        SortedDictionary<string, int> reached = [];
+        for (uint stream = 0; stream < 5_000; stream++)
+        {
+            MaterialPayloadBuilder material = RandomMaterial(new PCG(stream, Seed + 1), reached);
+            MaterialPayloadContent content = Content(material);
+
+            byte[] written = MaterialPayload.Write(content);
+            Result<MaterialPayloadContent> read = Read(written);
+
+            // The builder writes what it is given, so it gets 0 where a type doesn't use a component.
+            byte[] expected = (material with { Parameters = [.. material.Parameters.Select(WithoutUnused)] }).Build();
+            bool same = written.AsSpan().SequenceEqual(expected)
+                && read.TryGetValue(out MaterialPayloadContent? back)
+                && back.Parameters.SequenceEqual(content.Parameters)
+                && back.Textures.SequenceEqual(content.Textures)
+                && back == content with { Parameters = back.Parameters, Textures = back.Textures }
+                && MaterialPayload.Write(back).AsSpan().SequenceEqual(written);
+            if (!same)
+            {
+                throw new XunitException(
+                    $"PCG stream {stream} (seed 0x{Seed + 1:X}): expected {Convert.ToHexStringLower(expected)}, wrote {Convert.ToHexStringLower(written)}, read {read}");
+            }
+        }
+
+        string reach = string.Join("; ", reached.Select(r => $"{r.Key}: {r.Value}"));
+        TestContext.Current.TestOutputHelper?.WriteLine(reach);
+        Assert.True(reached.Count == 16 && reached.Values.Min() >= 50, reach);
+
+        static (string, byte, float[], float, float) WithoutUnused((string Name, byte Type, float[] Value, float Min, float Max) p) =>
+            (p.Name, p.Type, [.. p.Value.Select((v, i) => i < Used(p.Type) ? v : 0f)], p.Min, p.Max);
+    }
+
     [Fact]
     public void AnyBytes_NeverThrow()
     {
@@ -364,8 +643,8 @@ public sealed class MaterialPayloadTests
         [
             Pairs.Build(),
             new MaterialPayloadBuilder().Build(),
-            (MaterialPayloadBuilder.BuiltIn(1) with { Parameters = [.. _bitmapText.Select(p => (p.Name, p.Type, _zero, p.Min, p.Max))] }).Build(),
-            (MaterialPayloadBuilder.BuiltIn(2) with { Parameters = [.. _sdfText.Select(p => (p.Name, p.Type, _zero, p.Min, p.Max))] }).Build(),
+            BuiltInText(1, _bitmapText).Build(),
+            BuiltInText(2, _sdfText).Build(),
         ];
         SortedDictionary<string, int> reached = [];
         for (uint stream = 0; stream < 20_000; stream++)
@@ -380,6 +659,7 @@ public sealed class MaterialPayloadTests
 
             bool same = read.TryGetValue(out MaterialPayloadContent? content)
                 ? failure is null && content.Parameters.SequenceEqual(parameters) && content.Textures.SequenceEqual(textures) && SameHeader(content, payload)
+                    && CanBeWritten(content, dependencies)
                 : failure is not null && read.Error.Kind == ErrorKind.InvalidData
                     && read.Error.Message.StartsWith("material payload: " + failure, StringComparison.Ordinal);
             if (!same)
@@ -419,6 +699,176 @@ public sealed class MaterialPayloadTests
         Assert.Equal((ErrorKind.InvalidData, "material payload: " + message), (read.Error.Kind, read.Error.Message));
     }
 
+    private static void AssertThrows(string message, MaterialPayloadContent content)
+    {
+        ArgumentException thrown = Assert.Throws<ArgumentException>(() => MaterialPayload.Write(content));
+        Assert.Equal(("content", $"material payload: {message} (Parameter 'content')"), (thrown.ParamName, thrown.Message));
+    }
+
+    private static void AssertBothFail(string message, MaterialPayloadBuilder broken)
+    {
+        AssertFails(message, broken.Build());
+        AssertThrows(message, Content(broken));
+    }
+
+    // Writes a valid material, compares the bytes, and reads them.
+    private static MaterialPayloadContent BothWays(MaterialPayloadBuilder material)
+    {
+        byte[] payload = material.Build();
+        Assert.Equal(payload, MaterialPayload.Write(Content(material)));
+        return Read(payload).Value;
+    }
+
+    private static MaterialPayloadContent Content(MaterialPayloadBuilder material)
+    {
+        return new()
+        {
+            Kind = (MaterialKind)material.Kind,
+            Blend = (MaterialBlend)material.Blend,
+            Filter = (Filter)material.Filter,
+            Shader = Id(material.Shader),
+            EntryPoint = material.EntryPoint,
+            Parameters = [.. material.Parameters.Select(p => new MaterialParameter2D { Name = p.Name, Type = (MaterialParameterType)p.Type, Value = new Vector4(p.Value), Min = p.Min, Max = p.Max })],
+            Textures = [.. material.Textures.Select(texture => new MaterialTextureEntry { Name = texture.Name, Id = Id(texture.Id) })],
+        };
+
+        static AssetId Id(string text) => AssetId.TryParse(text, out AssetId id) ? id : default; // all zero: none
+    }
+
+    private static MaterialPayloadBuilder BuiltInText(byte kind, (string Name, byte Type, float Min, float Max)[] parameters) =>
+        MaterialPayloadBuilder.BuiltIn(kind) with { Parameters = [.. parameters.Select(p => (p.Name, p.Type, _zero, p.Min, p.Max))] };
+
+    private static MaterialPayloadBuilder BrokenMaterial(string row)
+    {
+        const string None = "00000000-0000-0000-0000-000000000000";
+        string accents = new('\u00E9', 33);
+        MaterialPayloadBuilder valid = Pairs;
+        var text = MaterialPayloadBuilder.BuiltIn(2);
+        return row switch
+        {
+            "kind" => valid with { Kind = 3, Blend = 3 },
+            "blend" => valid with { Blend = 3, Filter = 2 },
+            "filter" => valid with { Filter = 2, Parameters = Many(17) },
+            "text filter" => text with { Filter = 0, Parameters = Many(17) },
+            "parameter count" => valid with { Parameters = Many(17), Textures = [.. Many(5).Select(p => (p.Name, None))] },
+            "texture count" => valid with { Textures = [.. Many(5).Select(p => (p.Name, None))], Shader = None },
+            "text texture count" => text with { Textures = [("one", Noise)], Shader = Shader },
+            "shader" => valid with { Shader = None, EntryPoint = "" },
+            "text shader" => text with { Shader = Shader, EntryPoint = "main" },
+            "entry point length 0" => valid with { EntryPoint = "", Parameters = [("", 0, _zero, 0f, 1f)] },
+            "entry point length 65" => valid with { EntryPoint = new string('-', 65) },
+            "entry point of 33 letters and 66 bytes" => valid with { EntryPoint = accents },
+            "text entry point length" => text with { EntryPoint = "1a-b" },
+            "entry point digit" => valid with { EntryPoint = "1a", Parameters = [("", 0, _zero, 0f, 1f)] },
+            "entry point letter" => valid with { EntryPoint = new string('a', 62) + "\u00E9", Parameters = [("", 0, _zero, 0f, 1f)] },
+            "parameter name length 0" => Second("", 5),
+            "parameter name length 65" => Second(new string('-', 65)),
+            "parameter name of 33 letters and 66 bytes" => Second(accents),
+            "parameter name" => Second("a\u00E9", 5),
+            "parameter name twice" => Second("first", 5),
+            "parameter type" => Second("a", 5, 0f, 3f),
+            "parameter range" => Second("a", 0, 0f, 3f),
+            "parameter value" => Second("a", 0, 3f),
+            "text parameter value" => text with { Parameters = [("softness", 1, [3f, 0f, 0f, 0f], 0f, 2f)] },
+            "text parameter" => text with { Parameters = [("softness", 1, _zero, 0f, 2f)] },
+            "last parameter" => valid with { Parameters = [("a", 0, _zero, 0f, 1f), ("b", 0, [0f, 0f, 0f, 1f], 0f, 1f)], Textures = [("", None)] },
+            "texture name length 0" => valid with { Textures = [("one", Noise), ("", None)] },
+            "texture name length 65" => valid with { Textures = [("one", Noise), (new string('-', 65), None)] },
+            "texture name" => valid with { Textures = [("one", Noise), (" ", None)] },
+            "texture name twice" => valid with { Textures = [("one", Noise), ("one", None)] },
+            "texture id" => valid with { Textures = [("one", Noise), ("two", None), ("three", None)] },
+            "texture id twice" => valid with { Textures = [("one", Noise), ("two", Noise)] },
+            _ => throw new ArgumentOutOfRangeException(nameof(row), row, null),
+        };
+
+        static (string Name, byte Type, float[] Value, float Min, float Max)[] Many(int count) =>
+            [.. Enumerable.Range(10, count).Select(i => ($"p{i}", (byte)0, _zero, 0f, 1f))];
+
+        MaterialPayloadBuilder Second(string name, byte type = 0, float x = 0f, float min = 0f) =>
+            valid with { Parameters = [("first", 0, _zero, 0f, 1f), (name, type, [x, 0f, 0f, 0f], min, 2f)] };
+    }
+
+    // A valid material. It counts what is worth reaching.
+    private static MaterialPayloadBuilder RandomMaterial(PCG pcg, SortedDictionary<string, int> reached)
+    {
+        const string Characters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789";
+        byte kind = (byte)Next(pcg, 3);
+        Reach($"kind {kind}");
+        List<(string, byte, float[], float, float)> parameters = [];
+        if (kind != 0)
+        {
+            List<(string Name, byte Type, float Min, float Max)> left = [.. kind == 1 ? _bitmapText : _sdfText];
+            for (int count = Next(pcg, left.Count + 1); count > 0; count--)
+            {
+                int place = Next(pcg, left.Count);
+                parameters.Add((left[place].Name, left[place].Type, Value(left[place].Type, left[place].Min, left[place].Max), left[place].Min, left[place].Max));
+                left.RemoveAt(place);
+            }
+
+            return MaterialPayloadBuilder.BuiltIn(kind) with { Blend = (byte)Next(pcg, 3), Parameters = parameters };
+        }
+
+        for (int count = Next(pcg, 4) == 0 ? 16 : Next(pcg, 17); count > 0; count--)
+        {
+            byte type = (byte)Next(pcg, 5);
+            float min = type == 3 ? 0f : type == 4 ? Next(pcg, 33_554_433) - 16_777_216 : (Next(pcg, 200) - 100) / 8f;
+            float max = type == 3 ? 1f : type == 4 ? min + Next(pcg, 16_777_217 - (int)min) : min + (Next(pcg, 200) / 8f);
+            Reach($"type {type}");
+            parameters.Add((Name(parameters.Count), type, Value(type, min, max), min, max));
+        }
+
+        List<string> ids = [.. _all.Select(id => id.ToString())];
+        List<(string, string)> textures = [];
+        for (int count = Next(pcg, 5); count > 0; count--)
+        {
+            int place = Next(pcg, ids.Count);
+            textures.Add((Name(textures.Count), ids[place]));
+            ids.RemoveAt(place);
+        }
+
+        Reach(textures.Count == 4 ? "4 textures" : "fewer textures");
+        Reach(parameters.Count == 16 ? "16 parameters" : "fewer parameters");
+        return new()
+        {
+            Blend = (byte)Next(pcg, 3),
+            Filter = (byte)Next(pcg, 2),
+            EntryPoint = Name(Next(pcg, 53)),
+            Parameters = parameters,
+            Textures = textures,
+        };
+
+        // 1 to 64 characters, the greatest length often. Names with different first characters differ.
+        string Name(int first)
+        {
+            int length = Next(pcg, 4) == 0 ? 64 : 1 + Next(pcg, 64);
+            Reach(length == 64 ? "name of 64" : "shorter name");
+            return Characters[first] + string.Concat(Enumerable.Range(1, length - 1).Select(_ => Characters[Next(pcg, Characters.Length)]));
+        }
+
+        // Min, Max, a number halfway or a zero, with -0 for some zeros, and 0 or -0 in what the type doesn't use.
+        float[] Value(byte type, float min, float max)
+        {
+            float half = type == 4 ? MathF.Floor((min / 2f) + (max / 2f)) : (min + max) / 2f;
+            float[] value = new float[4];
+            for (int i = 0; i < 4; i++)
+            {
+                bool negative = Next(pcg, 2) == 0;
+                float zero = negative ? -0f : 0f;
+                value[i] = i >= Used(type) ? zero : Next(pcg, 4) switch { 0 => min, 1 => max, 2 when min <= 0f && max >= 0f => zero, _ => half };
+                if (value[i] == 0f && float.IsNegative(value[i]))
+                {
+                    Reach(i >= Used(type) ? "-0 unused" : "-0 used");
+                }
+            }
+
+            return value;
+        }
+
+        void Reach(string what) => reached[what] = reached.GetValueOrDefault(what) + 1;
+    }
+
+    private static int Used(byte type) => type switch { 0 or 4 => 1, 1 => 2, _ => 4 };
+
     // One to three changes behind the header: a byte, a float, or a name or an id taken from another record.
     private static byte[] Damaged(byte[] valid, PCG pcg)
     {
@@ -452,6 +902,12 @@ public sealed class MaterialPayloadTests
 
         return p;
     }
+
+    // What the reader accepts can be written, though without the payload's gaps, and is the same when read again.
+    private static bool CanBeWritten(MaterialPayloadContent content, AssetId[] dependencies) =>
+        MaterialPayload.Read(MaterialPayload.Write(content), dependencies).TryGetValue(out MaterialPayloadContent? again)
+        && again.Parameters.SequenceEqual(content.Parameters) && again.Textures.SequenceEqual(content.Textures)
+        && again == content with { Parameters = again.Parameters, Textures = again.Textures };
 
     private static bool SameHeader(MaterialPayloadContent content, byte[] p) =>
         ((byte)content.Kind, (byte)content.Blend, (byte)content.Filter) == (p[2], p[3], p[4])
@@ -546,5 +1002,21 @@ public sealed class MaterialPayloadTests
         }
 
         static bool IsNameCharacter(char c) => c == '_' || char.IsAsciiLetterOrDigit(c);
+    }
+
+    /// <summary>A list that asks for its items at every look at it: for its count, an item, or all.</summary>
+    private sealed class ReadList<T>(Func<int, T[]> items) : IReadOnlyList<T>
+    {
+        private int _reads;
+
+        public int Count => Next().Length;
+
+        public T this[int index] => Next()[index];
+
+        public IEnumerator<T> GetEnumerator() => ((IEnumerable<T>)Next()).GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+        private T[] Next() => items(_reads++);
     }
 }

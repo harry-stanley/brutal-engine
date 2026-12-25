@@ -1,16 +1,19 @@
 using System;
 using System.Numerics;
+using BrutalEngine.Assets;
+using BrutalEngine.Graphics;
 using static System.FormattableString;
 
 namespace BrutalEngine.Rendering2D.Materials.Internal;
 
 /// <summary>
-/// The rules for the parameters and textures of a cooked material (docs/design/rendering2d-materials.md, section 4), each
-/// with the sentence for a value that breaks it.
+/// The rules for what a cooked material holds (docs/design/rendering2d-materials.md, section 4), each with the sentence for
+/// a value that breaks it. Reading and writing share them.
 /// </summary>
 /// <remarks>
-/// Each member returns <see langword="null"/> for a value that keeps its rule. A sentence starts with the entry's list and
-/// its index in it, <c>Parameter0</c> or <c>Texture0</c>, doesn't depend on the culture, and quotes no name.
+/// Each check returns <see langword="null"/> for a value that keeps its rules, or the sentence of the first broken one. It
+/// starts with the field, or with the entry's list and its index in it, <c>Parameter0</c> or <c>Texture0</c>, doesn't
+/// depend on the culture, and quotes no name except those of a built-in kind's parameters.
 /// </remarks>
 internal static class MaterialRules
 {
@@ -23,7 +26,81 @@ internal static class MaterialRules
     /// <summary>The name of the textures' list in a sentence.</summary>
     internal const string Texture = "Texture";
 
+    private const int MaxParameters = 16;
+    private const int MaxTextures = 4;
     private const int MaxNameLength = 64;
+
+    /// <summary>Checks the kind, the blend, the filter, and how many parameters and textures there are.</summary>
+    internal static string? HeaderProblem(int kind, int blend, int filter, int parameters, int textures)
+    {
+        if (kind is < (int)MaterialKind.Custom or > (int)MaterialKind.SdfText)
+        {
+            return Invariant($"Kind {kind}, expected 0 (custom), 1 (bitmap text) or 2 (SDF text)");
+        }
+
+        // Any other value is a built-in kind from here on.
+        bool isCustom = kind == (int)MaterialKind.Custom;
+        if (blend is < (int)MaterialBlend.PremultipliedAlpha or > (int)MaterialBlend.Opaque)
+        {
+            return Invariant($"Blend {blend}, expected 0 (premultiplied alpha), 1 (additive) or 2 (opaque)");
+        }
+
+        if (isCustom && filter is < (int)Filter.Nearest or > (int)Filter.Linear)
+        {
+            return Invariant($"Filter {filter}, expected 0 (nearest) or 1 (linear)");
+        }
+
+        if (!isCustom && filter != (int)Filter.Linear)
+        {
+            return Invariant($"Filter {filter}, expected 1 (linear) for a built-in kind");
+        }
+
+        if (parameters > MaxParameters)
+        {
+            return Invariant($"ParameterCount {parameters}, expected 0 to {MaxParameters}");
+        }
+
+        if (isCustom && textures > MaxTextures)
+        {
+            return Invariant($"TextureCount {textures}, expected 0 to {MaxTextures}");
+        }
+
+        return isCustom || textures == 0 ? null : Invariant($"TextureCount {textures}, expected 0 for a built-in kind");
+    }
+
+    /// <summary>Checks the shader's id, and the length of the entry point's name in bytes, for a kind.</summary>
+    internal static string? ShaderProblem(MaterialKind kind, AssetId shader, int entryPointLength)
+    {
+        bool isCustom = kind == MaterialKind.Custom;
+        if (isCustom == shader.IsNone)
+        {
+            return isCustom
+                ? "Shader is none, expected an asset's id for a custom material"
+                : Invariant($"Shader {shader}, expected none for a built-in kind");
+        }
+
+        if (isCustom && entryPointLength is 0 or > MaxNameLength)
+        {
+            return Invariant($"EntryPointLength {entryPointLength}, expected 1 to {MaxNameLength} for a custom material");
+        }
+
+        return isCustom || entryPointLength == 0 ? null : Invariant($"EntryPointLength {entryPointLength}, expected 0 for a built-in kind");
+    }
+
+    /// <summary>Checks the bytes of the entry point's name.</summary>
+    internal static string? EntryPointBytesProblem(ReadOnlySpan<byte> entryPoint)
+    {
+        for (int i = 0; i < entryPoint.Length; i++)
+        {
+            char c = (char)entryPoint[i];
+            if (c != '_' && !char.IsAsciiLetter(c) && (i == 0 || !char.IsAsciiDigit(c)))
+            {
+                return Invariant($"EntryPoint byte {i} is 0x{entryPoint[i]:x2}, expected ASCII letters, digits and underscores, not starting with a digit");
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>Checks the length of a name in bytes.</summary>
     internal static string? NameLengthProblem(string list, int index, int length) =>
@@ -87,6 +164,12 @@ internal static class MaterialRules
 
         return Invariant($"{Parameter}{index} Name isn't one of a {kind} material's parameters, expected {names}");
     }
+
+    /// <summary>Checks that a texture has nothing that a payload can't hold: no path and no view.</summary>
+    internal static string? UnwritableTextureProblem(int index, in MaterialTextureEntry texture) =>
+        texture.Path.Length == 0 && texture.View.IsNull
+            ? null
+            : Invariant($"{Texture}{index} {(texture.Path.Length != 0 ? "Path" : "View")} is set, expected only a name and an id");
 
     /// <summary>Checks that a texture's id is set and no earlier texture has it.</summary>
     internal static string? TextureIdProblem(int index, ReadOnlySpan<MaterialTextureEntry> textures)
