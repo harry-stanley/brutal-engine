@@ -22,6 +22,7 @@ internal sealed class BusTable
     // The slot of the bus that has a handle, by the handle's index.
     private readonly int[] _slots = new int[AudioMixerSetup.MaxBuses];
     private AudioBus _forClips;
+    private AudioBus _forStreams;
 
     // The setup's buses as it lists them, then the built-in ones it leaves out; and MaxEffects slots for each, one bus after
     // the other.
@@ -115,6 +116,7 @@ internal sealed class BusTable
 
         Master = _buses["master"];
         _forClips = _buses["sfx"];
+        _forStreams = _buses["music"];
     }
 
     /// <summary>
@@ -134,6 +136,11 @@ internal sealed class BusTable
     /// <param name="bus">The bus the play options name; none for <c>sfx</c>.</param>
     /// <exception cref="StaleHandleException">The handle names no bus of the table.</exception>
     internal int SlotForClip(AudioBus bus) => SlotOf(bus.IsNone ? _forClips : bus);
+
+    /// <summary>Gets the slot of the bus a stream's voice feeds.</summary>
+    /// <param name="bus">The bus the play options name; none for <c>music</c>.</param>
+    /// <exception cref="StaleHandleException">The handle names no bus of the table.</exception>
+    internal int SlotForStream(AudioBus bus) => SlotOf(bus.IsNone ? _forStreams : bus);
 
     /// <summary>Gets the slot of a bus.</summary>
     /// <param name="bus">The bus.</param>

@@ -12,10 +12,14 @@ namespace BrutalEngine.Audio;
 /// voice that makes no sound when it is stopped, paused or not started yet, finishes at the stop's frame, and one whose
 /// clip is over before it can start at the start of the mixer's block that found that. The mixer works while the game
 /// does, so this can be up to one block after <see cref="IAudioEngine.Time"/>. A voice that was rejected or stolen
-/// finishes in the call of <see cref="IAudioEngine.Play"/> that did it, at the <see cref="IAudioEngine.Time"/> of that
-/// moment, although a stolen one still fades out.
+/// finishes in the play that did it, at the <see cref="IAudioEngine.Time"/> of that moment, although a stolen one still fades
+/// out. The failure of a stream has the <see cref="IAudioEngine.Time"/> that the game knew when the engine found it: the
+/// voice still plays what it has, and its own end comes later.
 /// </param>
-/// <param name="Error">What failed; <see langword="null"/> when nothing did, as for every voice that finished so far.</param>
+/// <param name="Error">
+/// What failed, for <see cref="AudioEventKind.StreamFailed"/>; <see langword="null"/> with any other kind, also for the voice
+/// that finished because of it.
+/// </param>
 /// <remarks>
 /// <para>
 /// <c>default(AudioEvent)</c> is no event: its <paramref name="Kind"/> is <see cref="AudioEventKind.None"/>. Two events are

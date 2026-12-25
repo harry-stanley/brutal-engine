@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Threading;
 using BrutalEngine.Audio.Backend;
 using BrutalEngine.Audio.Internal;
+using BrutalEngine.Audio.Streaming;
 using BrutalEngine.Audio.Threading;
 using BrutalEngine.Core.Memory;
 
@@ -36,6 +37,13 @@ namespace BrutalEngine.Audio.Mixing;
 /// from its first frame.
 /// </para>
 /// <para>
+/// A stream sounds as a clip of the same frames does. Its frames can only be read once and in order, so a turn of a voice first
+/// copies those it needs out of the stream's ring, with the neighbours the resampler reads, and frees them behind that, but for
+/// the one before the voice's place. A stream can't skip either: one that is late starts from its first frame, with all of its
+/// fade-in. It isn't started before its source is, and is silent while its ring is empty. It ends behind the last frame of its
+/// source, also when that has failed.
+/// </para>
+/// <para>
 /// A stop fades out from exactly its frame, or from the next block when that has passed, and from the gain the fade-in or
 /// an earlier fade-out has reached. Until its fade-out begins, a later stop replaces it; from then on, one counts only if
 /// it ends sooner. A voice that makes no sound at that frame, or that a pause silences later, finishes without the rest.
@@ -56,8 +64,8 @@ namespace BrutalEngine.Audio.Mixing;
 /// The owner thread creates the mixer, reads <see cref="NextFrame"/>, and disposes it once no call can come any more.
 /// </para>
 /// <para>
-/// Memory: one 64-byte aligned block from the allocator: the last rendered block, a second one for the voice at hand, and a
-/// <see cref="MixVoice"/> per voice slot and per fade slot. Only the constructor allocates.
+/// Memory: one 64-byte aligned block from the allocator: the last rendered block, a second one for the voice at hand, room for
+/// 9,000 stereo frames of a stream (72,000 bytes), and a <see cref="MixVoice"/> per voice slot and per fade slot. Only the constructor allocates.
 /// </para>
 /// </remarks>
 internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
@@ -70,6 +78,11 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
 
     private const int Channels = 2;
     private const nuint BlockAlignment = 64;
+
+    // A block takes the most of a stream of 192,000 Hz at pitch 4 into 22,050 Hz: 34.83 frames for each of its own, so 8,882 to
+    // the last one, up to 35 before the first one, which an empty ring can leave, and three for the resampler.
+    private const int StreamFrames = 9_000;
+    private const int StreamSamples = StreamFrames * Channels;
 
     private const int MinFadeSlots = 8;
     private const int VoicesPerFadeSlot = 4;
@@ -120,11 +133,11 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
 
         _fadeSlots = FadeSlotsFor(table.Slots);
 
-        // Sound: the size is two whole blocks of samples and one record per slot of both kinds, and Allocate never returns
-        // null. The samples take a multiple of 64 bytes, so the records after them are aligned too. Clear leaves no voice in
+        // Sound: the size is two whole blocks of samples, the frames of a stream and one record per slot of both kinds, and
+        // Allocate never returns null. The samples take a multiple of 64 bytes, so the records after them are aligned too. Clear leaves no voice in
         // any voice slot, and a fade slot is written before it's read.
         int records = (table.Slots + _fadeSlots) * sizeof(MixVoice);
-        _memory = (float*)allocator.Allocate((nuint)((2 * BlockSamples * sizeof(float)) + records), BlockAlignment);
+        _memory = (float*)allocator.Allocate((nuint)((((2 * BlockSamples) + StreamSamples) * sizeof(float)) + records), BlockAlignment);
         Voices.Clear();
     }
 
@@ -144,16 +157,19 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     /// <summary>Gets the number of samples of the output that were NaN or infinite and became 0. Audio thread only.</summary>
     internal long NonFiniteSamples { get; private set; }
 
-    // Sound, all four: _memory is live until Dispose, after which no member is used, and holds two blocks of samples, then
-    // Slots records, then _fadeSlots. The second block is written before it's read, voice by voice.
+    // Sound, all five: _memory is live until Dispose, after which no member is used, and holds two blocks of samples, those of a
+    // stream, then Slots records, then _fadeSlots. The second block and a stream's samples are written before they're read,
+    // voice by voice.
     private Span<float> Block => new(_memory, BlockSamples);
 
     private Span<float> VoiceBlock => new(_memory + BlockSamples, BlockSamples);
 
-    private Span<MixVoice> Voices => new(_memory + (2 * BlockSamples), _table.Slots);
+    private Span<float> StreamBlock => new(_memory + (2 * BlockSamples), StreamSamples);
+
+    private Span<MixVoice> Voices => new(_memory + (2 * BlockSamples) + StreamSamples, _table.Slots);
 
     // The first _fading of them have a voice.
-    private Span<MixVoice> FadeSlots => new((MixVoice*)(_memory + (2 * BlockSamples)) + _table.Slots, _fadeSlots);
+    private Span<MixVoice> FadeSlots => new((MixVoice*)(_memory + (2 * BlockSamples) + StreamSamples) + _table.Slots, _fadeSlots);
 
     /// <summary>Gets the number of stolen voices that can fade out at once.</summary>
     /// <param name="voices">The number of voice slots.</param>
@@ -302,14 +318,15 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         }
     }
 
-    // Copies all the voice needs, so the source isn't read again. Its reference keeps the clip's samples alive until the
-    // mixer marks it done.
+    // Copies all the voice needs, so only the ring of a stream is read again from the source. Its reference keeps the clip's
+    // samples alive, and it the ring, until the mixer marks it done.
     private void Play(ref MixVoice voice, in AudioCommand command, long blockStart)
     {
         int place = (int)command.Parameters[AudioCommand.SourceWord];
         ref readonly VoiceSource source = ref _sources[place];
-        AudioClip? clip = source.Clip;
-        Debug.Assert(clip is not null && source.Voice == command.Voice, "The owner thread fills in the source before it queues the play.");
+        Debug.Assert(
+            (source.Clip is null) != (source.Ring is null) && source.Voice == command.Voice,
+            "The owner thread fills in the source before it queues the play.");
         if (!voice.Voice.IsNull)
         {
             GiveWay(ref voice, blockStart);
@@ -321,22 +338,92 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             Voice = command.Voice,
             Source = place,
             Bus = source.Bus,
-            Samples = clip.SampleData,
-            Format = clip.SampleFormat,
-            Channels = clip.Format.Channels,
-            SampleCount = (int)clip.SampleCount,
-            SampleRate = clip.Format.SampleRate,
-            Cursor = new ClipCursor(clip.FrameCount, source.StartFrame, source.LoopStartFrame, source.Loops),
-            StartAt = command.Frame > 0 ? command.Frame : blockStart,
+            StartAt = Math.Max(command.Frame, 0),
             StopAt = long.MaxValue,
+            EndReason = AudioFinishReason.Ended,
             Reported = AudioVoiceState.Pending,
             Volume = command.GetParameter(AudioCommand.VolumeWord),
+            Pitch = command.GetParameter(AudioCommand.PitchWord),
             Pan = command.GetParameter(AudioCommand.PanWord),
             Fade = fadeIn > 0f ? new GainRamp(0f).To(1f, FadeFrames(fadeIn)) : new GainRamp(1f),
         };
+        if (source.Clip is AudioClip clip)
+        {
+            voice.Samples = clip.SampleData;
+            voice.Format = clip.SampleFormat;
+            voice.Channels = clip.Format.Channels;
+            voice.SampleCount = (int)clip.SampleCount;
+            voice.SampleRate = clip.Format.SampleRate;
+            voice.Cursor = new ClipCursor(clip.FrameCount, source.StartFrame, source.LoopStartFrame, source.Loops);
+        }
+        else
+        {
+            // The rest is known once the source has started: IsReady.
+            voice.IsStream = true;
+            voice.Samples = _memory + (2 * BlockSamples);
+            voice.Format = AudioSampleFormat.Float32;
+        }
+
         ChangeSides(ref voice);
-        ChangePitch(ref voice, in command);
+        ChangePitch(ref voice);
         ChangePause(ref voice, in command, blockStart);
+    }
+
+    // Whether a voice can begin. A stream can once its source has started, or has failed to, and takes its format then.
+    private bool IsReady(ref MixVoice voice)
+    {
+        if (voice.IsStream && !voice.HasStarted)
+        {
+            StreamRing ring = _sources[voice.Source].Ring!;
+            if (ring.Look(out _) == StreamState.Waiting)
+            {
+                return false;
+            }
+
+            (voice.SampleRate, voice.Channels) = ring.Format;
+            ChangeSides(ref voice);
+            ChangePitch(ref voice);
+        }
+
+        return true;
+    }
+
+    // Copies the frames of a stream that the next output frames need. Returns how many output frames they are enough for: fewer
+    // than asked for when the ring has no more, or when the stream ends before that.
+    private int CopyFrames(ref MixVoice voice, StreamRing ring, int count, int blockFrame)
+    {
+        StreamState state = ring.Look(out int there);
+        bool isLast = state is StreamState.Ended or StreamState.Failed;
+        voice.EndReason = state == StreamState.Failed ? AudioFinishReason.Failed : AudioFinishReason.Ended;
+        voice.Cursor = voice.Cursor.In(0, isLast ? there : int.MaxValue);
+        ClipCursor cursor = voice.Cursor;
+        int needed = 0;
+        int frames = 0;
+        for (; frames < count && !cursor.HasEnded; frames++)
+        {
+            // Between two frames the resampler reads two more of them, or silence behind the stream's end. A place on a frame
+            // behind such a one needs fewer.
+            int next = (int)cursor.Frame + (cursor.Fraction == 0 ? 1 : 3);
+            if (next > there && !isLast)
+            {
+                break;
+            }
+
+            needed = Math.Max(needed, Math.Min(next, there));
+            cursor.Advance(voice.Step.At(blockFrame + frames));
+        }
+
+        voice.SampleCount = ring.Copy(StreamBlock[..(needed * voice.Channels)]) * voice.Channels;
+        return frames;
+    }
+
+    // Frees the frames that the voice has passed, but for the one before its place.
+    private static void TakeFrames(ref MixVoice voice, StreamRing ring)
+    {
+        _ = ring.Look(out int there);
+        int passed = (int)Math.Clamp(voice.Cursor.Frame - 1, 0, there);
+        ring.Take(passed);
+        voice.Cursor = voice.Cursor.In(passed, int.MaxValue);
     }
 
     // The voice's slot goes to another one, whose record the caller writes over this one.
@@ -372,7 +459,8 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
                 ChangeSides(ref voice);
                 break;
             case AudioCommandKind.SetPitch:
-                ChangePitch(ref voice, in command);
+                voice.Pitch = command.GetParameter(AudioCommand.PitchWord);
+                ChangePitch(ref voice);
                 break;
             default:
                 break;
@@ -409,18 +497,17 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         voice.Change(ref voice.Right, voice.Volume * right, BlockFrames);
     }
 
-    private void ChangePitch(ref MixVoice voice, in AudioCommand command) =>
-        voice.ChangeStep(Resampler.Step(voice.SampleRate, _sampleRate, command.GetParameter(AudioCommand.PitchWord)));
+    private void ChangePitch(ref MixVoice voice) => voice.ChangeStep(Resampler.Step(voice.SampleRate, _sampleRate, voice.Pitch));
 
     // Only a change starts a ramp: asked again and again to pause, a voice still falls silent. A pause that finds the voice
     // silent, right behind a resume in the same block, has nothing to ramp down, so the clip doesn't move.
     private void ChangePause(ref MixVoice voice, in AudioCommand command, long blockStart)
     {
         bool paused = command.Parameters[AudioCommand.PausedWord] != 0;
-        if (voice.IsPaused && !paused)
+        if (voice.IsPaused && !paused && voice.StartAt < blockStart)
         {
-            // A start that has passed by now passed during the pause, so it isn't late.
-            voice.StartAt = Math.Max(voice.StartAt, blockStart);
+            // It passed during the pause, so the voice isn't late.
+            voice.StartAt = 0;
         }
 
         if (paused != voice.IsPaused || !voice.HasStarted)
@@ -434,15 +521,19 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     private void Mix(ref MixVoice voice, long blockStart)
     {
         // A late start is known only here, with all of the block's commands taken: one behind the play can have paused it, or
-        // changed the speed it starts with.
-        if (!voice.HasStarted && !voice.IsPaused && voice.StartAt < blockStart)
+        // changed the speed it starts with. A stream loses nothing by it.
+        long startAt = IsReady(ref voice) ? voice.StartAt : blockStart + BlockFrames;
+        if (!voice.HasStarted && !voice.IsPaused && startAt > 0 && startAt < blockStart)
         {
             LateStarts++;
-            voice.Skip(blockStart - voice.StartAt);
-            if (voice.Cursor.HasEnded)
+            if (!voice.IsStream)
             {
-                Finish(ref voice, blockStart);
-                return;
+                voice.Skip(blockStart - startAt);
+                if (voice.Cursor.HasEnded)
+                {
+                    Finish(ref voice, blockStart);
+                    return;
+                }
             }
         }
 
@@ -458,23 +549,29 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             }
 
             long count = Math.Min(BlockFrames - done, voice.StopAt > now ? voice.StopAt - now : BlockFrames);
-            if (now < voice.StartAt)
+            if (now < startAt)
             {
-                count = Math.Min(count, voice.StartAt - now);
+                count = Math.Min(count, startAt - now);
             }
             else if (!voice.IsHeld)
             {
                 voice.HasStarted = true;
                 count = Math.Min(count, voice.FramesInARow);
-                int samples = (int)count * Channels;
+                StreamRing? ring = voice.IsStream ? _sources[voice.Source].Ring : null;
+                int frames = ring is null ? (int)count : CopyFrames(ref voice, ring, (int)count, done);
                 ClipCursor start = voice.Cursor;
-                voice.AddTo(_buses.Open(voice.Bus).Slice(done * Channels, samples), VoiceBlock[..samples], done);
+                voice.AddTo(_buses.Open(voice.Bus).Slice(done * Channels, (int)count * Channels), VoiceBlock[..(frames * Channels)], done);
                 if (voice.Cursor.HasEnded || voice.HasFadedOut)
                 {
                     // A turn isn't cut where a fade-out ends: the voice goes on without a sound, and its clip can end there too.
                     long end = now + (voice.Cursor.HasEnded ? FramesToEnd(start, voice.Step, done) : count);
                     Finish(ref voice, voice.IsStopping ? Math.Min(end, voice.StopAt + voice.StopFrames) : end);
                     return;
+                }
+
+                if (ring is not null)
+                {
+                    TakeFrames(ref voice, ring);
                 }
             }
 
@@ -503,14 +600,14 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         return frames;
     }
 
-    // The frame is the first one without the voice. Nothing reads the clip behind the done word: the owner thread may free the
-    // samples as soon as it sees that. The report comes second, so whoever reads it finds the source done too.
+    // The frame is the first one without the voice. Nothing reads the clip or the ring behind the done word: the owner thread may
+    // free them as soon as it sees that. The report comes second, so whoever reads it finds the source done too.
     private void Finish(ref MixVoice voice, long frame)
     {
         _sources.Finish(voice.Source);
         if (!voice.IsStolen)
         {
-            _table.Report(voice.Voice, AudioVoiceState.Finished, voice.IsStopping ? voice.StopReason : AudioFinishReason.Ended, frame);
+            _table.Report(voice.Voice, AudioVoiceState.Finished, voice.IsStopping ? voice.StopReason : voice.EndReason, frame);
         }
 
         voice = default;

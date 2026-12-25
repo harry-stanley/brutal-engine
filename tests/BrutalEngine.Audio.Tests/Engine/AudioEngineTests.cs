@@ -35,6 +35,7 @@ public sealed class AudioEngineTests : IDisposable
         "BrutalEngine.Audio.AudioMixerSetup! Setup { get; }",
         "BrutalEngine.Audio.AudioTime Time { get; }",
         "BrutalEngine.Audio.AudioVoice Play(BrutalEngine.Audio.AudioClip! clip, in BrutalEngine.Audio.AudioPlayOptions options)",
+        "BrutalEngine.Audio.AudioVoice Play(BrutalEngine.Audio.IAudioStreamSource! source, in BrutalEngine.Audio.AudioPlayOptions options)",
         "BrutalEngine.Audio.AudioVoiceState GetState(BrutalEngine.Audio.AudioVoice voice)",
         "BrutalEngine.Core.Result SetBusEffect(BrutalEngine.Audio.AudioBus bus, System.Int32 slot, in BrutalEngine.Audio.Effects.AudioEffectSettings settings)",
         "BrutalEngine.Core.Result ApplySetup(BrutalEngine.Audio.AudioMixerSetup! setup, System.Collections.Generic.IReadOnlyDictionary<System.String!, System.Func<BrutalEngine.Audio.Effects.IAudioEffect!>!>? customEffects)",
@@ -58,7 +59,7 @@ public sealed class AudioEngineTests : IDisposable
 
     public static TheoryData<string> MembersButDispose =>
     [
-        "Backend", "OutputFormat", "Time", "Master", "Update", "Play", "Stop", "Stop(at)", "SetPaused", "SetVolume", "SetPitch", "SetPan",
+        "Backend", "OutputFormat", "Time", "Master", "Update", "Play", "Play(stream)", "Stop", "Stop(at)", "SetPaused", "SetVolume", "SetPitch", "SetPan",
         "SetPosition", "IsPlaying", "GetState", "GetBus", "TryGetBus", "SetBusEffect", "Setup",
         "ApplySetup", "Events",
     ];
@@ -417,7 +418,7 @@ public sealed class AudioEngineTests : IDisposable
         Assert.True(typeof(IAudioEngine).IsAssignableFrom(typeof(AudioEngine)));
     }
 
-    // "Stop(at)" is the row of Stop's second overload.
+    // "Stop(at)" is the row of Stop's second overload, and "Play(stream)" the one of Play's.
     private static string ApiName(string member) => member.Split('(')[0];
 
     // Calls with arguments the member rejects, so the rows also show that the thread and disposal checks come first.
@@ -441,7 +442,10 @@ public sealed class AudioEngineTests : IDisposable
                 engine.Update();
                 break;
             case "Play":
-                _ = engine.Play(null!, default);
+                _ = engine.Play((AudioClip)null!, default);
+                break;
+            case "Play(stream)":
+                _ = engine.Play((IAudioStreamSource)null!, default);
                 break;
             case "Stop":
                 _ = engine.Stop(default);
@@ -518,8 +522,8 @@ public sealed class AudioEngineTests : IDisposable
     // At 48,000 Hz: a delay line of 48 stereo float frames, and a peak for each of them and for the frame that comes in.
     private static nuint LimiterBytes => ((48 * 2) + 49) * sizeof(float);
 
-    // Two blocks of 256 stereo float frames, then a record for each voice and each fade slot.
-    private static nuint MixerBytes(int maxVoices) => (nuint)((2 * 256 * 2 * sizeof(float)) + ((maxVoices + Math.Max(8, maxVoices / 4)) * Unsafe.SizeOf<MixVoice>()));
+    // Two blocks of 256 stereo float frames, 9,000 more for a stream's own, then a record for each voice and each fade slot.
+    private static nuint MixerBytes(int maxVoices) => (nuint)((((2 * 256) + 9_000) * 2 * sizeof(float)) + ((maxVoices + Math.Max(8, maxVoices / 4)) * Unsafe.SizeOf<MixVoice>()));
 
     // For each bus a block of 256 stereo float frames, a record and its place in the order.
     private static nuint BusBytes(int buses) => (nuint)(buses * ((256 * 2 * sizeof(float)) + Unsafe.SizeOf<MixBus>() + sizeof(int)));

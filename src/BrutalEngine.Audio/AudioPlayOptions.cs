@@ -14,7 +14,8 @@ namespace BrutalEngine.Audio;
 /// </para>
 /// <para>
 /// Setting a property checks nothing. The ranges in the property docs are the ones
-/// <see cref="IAudioEngine.Play(AudioClip, in AudioPlayOptions)"/> checks.
+/// <see cref="IAudioEngine.Play(AudioClip, in AudioPlayOptions)"/> checks, and
+/// <see cref="IAudioEngine.Play(IAudioStreamSource, in AudioPlayOptions)"/> but for the lengths.
 /// </para>
 /// <para>
 /// Equality compares every property. Immutable and safe to use from any thread. No member allocates, except
@@ -82,14 +83,15 @@ public readonly record struct AudioPlayOptions
     /// <value>
     /// <see cref="AudioTime.Immediate"/> by default, meaning as soon as the mixer takes the voice, and so does any frame
     /// below 0. When a later frame has passed by then, the voice skips what it would have played since, repeats included,
-    /// so it stays in time with the others; one that would have ended makes no sound. A frame that passes while the voice is
+    /// so it stays in time with the others; one that would have ended makes no sound. A stream can't skip, so it starts late,
+    /// with its first frame. A frame that passes while the voice is
     /// paused isn't late: the voice starts when it's resumed, and skips nothing.
     /// </value>
     public AudioTime StartAt { get; init; }
 
     /// <summary>
     /// The length of the fade-in from silence, in seconds. It rises evenly from the voice's first frame on; a voice that
-    /// starts late skips the part of it that has passed.
+    /// starts late skips the part of it that has passed, unless it plays a stream.
     /// </summary>
     /// <value>0 by default, meaning no fade-in; from 0 to 60. A fade-in shorter than 5 ms takes 5 ms.</value>
     public float FadeInSeconds { get; init; }

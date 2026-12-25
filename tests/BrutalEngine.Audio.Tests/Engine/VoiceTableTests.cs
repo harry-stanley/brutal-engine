@@ -1,5 +1,6 @@
 using System;
 using BrutalEngine.Audio.Internal;
+using BrutalEngine.Audio.Threading;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Memory;
 using Xunit;
@@ -40,12 +41,13 @@ public sealed class VoiceTableTests : IDisposable
     public void CollectFinished_EndsVoicesWithoutAClip()
     {
         EventList events = new(4);
+        ManagedRing<StreamEventEntry> failures = new(2);
         Handle over = _table.Add(new VoiceEntry { Priority = 3 });
         Handle playing = _table.Add(new VoiceEntry { Priority = 7 });
         _table.Report(over, AudioVoiceState.Finished, AudioFinishReason.Failed, 500);
 
-        _table.CollectFinished(events);
-        _table.CollectFinished(events);
+        _table.CollectFinished(events, failures, default);
+        _table.CollectFinished(events, failures, default);
         events.Swap();
 
         AudioEvent finished = new(AudioEventKind.VoiceFinished, new AudioVoice(over), AudioFinishReason.Failed, new AudioTime(500), null);

@@ -6,6 +6,7 @@ using System.Threading;
 using BrutalEngine.Audio.Effects;
 using BrutalEngine.Audio.Internal;
 using BrutalEngine.Audio.Tests.Mixing;
+using BrutalEngine.Audio.Threading;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Memory;
 using CsCheck;
@@ -162,6 +163,7 @@ public sealed class AudioEventTests
             }
         });
         audio.Start();
+        ManagedRing<StreamEventEntry> failures = new(2);
         int seen = 0;
         int wrong = 0;
         var watch = Stopwatch.StartNew();
@@ -172,7 +174,7 @@ public sealed class AudioEventTests
             Volatile.Write(ref next, bits);
             for (uint i = 1; table.LiveCount > 0 && (i % 64 != 0 || watch.Elapsed < TimeSpan.FromSeconds(30)); i++)
             {
-                table.CollectFinished(events);
+                table.CollectFinished(events, failures, default);
                 if (i % 64 == 0)
                 {
                     _ = Thread.Yield();

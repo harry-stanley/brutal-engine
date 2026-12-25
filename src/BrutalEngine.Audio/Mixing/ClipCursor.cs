@@ -75,6 +75,15 @@ internal struct ClipCursor(long frameCount, long startFrame, long loopStartFrame
         Position = loopStart + (ulong)into;
     }
 
+    /// <summary>
+    /// Gets the same place in a stretch of frames that starts at a frame of this one and isn't repeated: a stream is played in
+    /// such stretches.
+    /// </summary>
+    /// <param name="start">The frame the stretch starts at, not behind <see cref="Frame"/>.</param>
+    /// <param name="frameCount">Its length, 0 or more. A place behind its end becomes the end.</param>
+    internal readonly ClipCursor In(int start, int frameCount) =>
+        new(frameCount, 0, 0, 0) { Position = Math.Min(Position - ((ulong)start * Resampler.One), (ulong)frameCount * Resampler.One) };
+
     private readonly long FrameAhead(int frames)
     {
         long past = Frame + frames - _frameCount;

@@ -60,11 +60,12 @@ public interface IAudioEngine : IDisposable
 
     /// <summary>
     /// Gets what has happened, as the last <see cref="Update"/> collected it: one event for each voice that has finished since
-    /// the update before, with the reason and the frame. A rejected play and a stolen voice give one too.
+    /// the update before, with the reason and the frame. A rejected play and a stolen voice give one too. A stream that fails
+    /// gives one of its own, before the end of its voice.
     /// </summary>
     /// <value>
-    /// The events in the order the engine found them: first the voices that finished in a <see cref="Play"/>, in the order of the
-    /// calls, then those the update found. What an update that threw had found comes before them. That needn't be the
+    /// The events in the order the engine found them: first what a play found or ended, in the order of the
+    /// calls, then what the update found. What an update that threw had found comes before them. That needn't be the
     /// order of their times. It stays the same until the next update, and is empty before the first one, after one that
     /// found nothing and after one that threw.
     /// </value>
@@ -106,9 +107,10 @@ public interface IAudioEngine : IDisposable
     /// Hands the calls made since the last update to the mixer, together and in the order they were made, then lets go of
     /// the voices that have finished: their slots are free for new voices, and their clips are no longer referenced. A stolen
     /// voice reads finished at once, but its clip stays referenced until the mixer is done with its fade: the first update
-    /// after that lets go of it, unless a play already has. <see cref="Events"/> then lists what ended. The update also
-    /// disposes the effects that <see cref="SetBusEffect"/> replaced, and the buses and effects that
-    /// <see cref="ApplySetup"/> replaced, once the mixer has let go of them.
+    /// after that lets go of it, unless a play already has. A stream's memory is freed by the first update that finds its
+    /// source disposed, which the stream thread does once an update has let go of the voice. <see cref="Events"/> then lists
+    /// what ended. The update also disposes the effects that <see cref="SetBusEffect"/> replaced, and the buses and effects
+    /// that <see cref="ApplySetup"/> replaced, once the mixer has let go of them.
     /// </summary>
     /// <remarks>
     /// Call it once per frame. Calls that don't fit the mixer's queue wait, in order, for a later update; none is lost. A
@@ -150,7 +152,7 @@ public interface IAudioEngine : IDisposable
     /// block of the mixer that takes the new voice, or is cut when too many others are fading out. When every live voice has
     /// a higher priority, the new one is rejected; so it is when the mixer has fallen behind and still has to finish as many
     /// stolen voices as <see cref="AudioEngineOptions.MaxVoices"/> and a quarter of that, at least 8, together: 80 with the
-    /// default of 64.
+    /// default of 64. Streams that are over count among those until their sources are disposed.
     /// </para>
     /// <para>
     /// The checks run in the order the exceptions are listed, before anything changes: a call that throws leaves no voice,
@@ -171,6 +173,64 @@ public interface IAudioEngine : IDisposable
     /// </exception>
     /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
     public AudioVoice Play(AudioClip clip, in AudioPlayOptions options);
+
+    /// <summary>
+    /// Plays a stream on a new voice, from the next <see cref="Update"/> on: as a clip of the same frames would sound, read a
+    /// little ahead by a thread of the engine.
+    /// </summary>
+    /// <param name="source">
+    /// The source, which plays once. It is the engine's when this returns, and the engine disposes it: on its stream thread when
+    /// the voice is over and an <see cref="Update"/>, or a play that needs room, has seen that, at the latest in the engine's
+    /// own disposal; or at once, on this thread and without any other call, when the voice is rejected. If this throws, the
+    /// source is still the caller's.
+    /// </param>
+    /// <param name="options">
+    /// How to play it; start from <c>new AudioPlayOptions()</c>. The source is given <see cref="AudioPlayOptions.StartFrame"/>,
+    /// <see cref="AudioPlayOptions.Loops"/> and <see cref="AudioPlayOptions.LoopStartFrame"/>, and makes the whole sequence
+    /// itself. <see cref="AudioPlayOptions.Scope"/> is neither checked nor used yet.
+    /// </param>
+    /// <returns>
+    /// The voice, never <c>default(AudioVoice)</c>. A rejected one is <see cref="AudioVoiceState.Finished"/> from the start.
+    /// </returns>
+    /// <remarks>
+    /// <para>
+    /// The voice can't start before the stream thread has started the source. A stream that is late, for that reason or because
+    /// its <see cref="AudioPlayOptions.StartAt"/> had passed, skips nothing: it starts with its first frame and with all of its
+    /// fade-in. The voice finishes as <see cref="AudioFinishReason.Ended"/> behind the source's last frame. When the source
+    /// fails, it plays the frames given before that and finishes as <see cref="AudioFinishReason.Failed"/>, and an event of the
+    /// kind <see cref="AudioEventKind.StreamFailed"/> has the error, unless the voice is gone by then or too many events wait.
+    /// A voice that fades out after a stop finishes for the stop's reason in any case.
+    /// </para>
+    /// <para>
+    /// <see cref="AudioEngineOptions.MaxStreams"/> streams fit, whatever their priority: one more is rejected, because even a
+    /// stolen stream fades out first. A stream counts until its source is disposed and an <see cref="Update"/>, or a play that
+    /// finds no room, has seen that. For the voice itself the same holds as for a clip's, and a clip and a stream can take the slot
+    /// of either.
+    /// </para>
+    /// <para>
+    /// Allocates the stream's memory, 128 KiB, and the first call starts the thread. The checks run in the order the
+    /// exceptions are listed, before anything changes: a call that throws leaves no voice and nothing queued, steals nothing and
+    /// has called no member of the source. An exception from the disposal of a rejected source is logged at <c>Error</c>.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="source"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// This engine already plays <paramref name="source"/>, or its voice is over and it isn't disposed yet.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// An option is outside the range its docs give, or is NaN; the message names it. Only the source can check the two frames
+    /// against its length, and fails when they are outside.
+    /// </exception>
+    /// <exception cref="Core.StaleHandleException">
+    /// <see cref="AudioPlayOptions.Bus"/> names no bus of this engine. None at all isn't an error, but <c>music</c>.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// There was no memory for the stream or its thread, or the call was one more than the queue holds and it couldn't grow.
+    /// </exception>
+    /// <exception cref="System.Threading.ThreadStartException">The thread couldn't be started.</exception>
+    public AudioVoice Play(IAudioStreamSource source, in AudioPlayOptions options);
 
     /// <summary>Stops a voice as soon as possible, with the shortest fade-out: 5 ms, which avoids a click.</summary>
     /// <param name="voice">The voice.</param>
@@ -276,7 +336,7 @@ public interface IAudioEngine : IDisposable
     /// <summary>Gets where a voice is in its life, as the mixer last reported it.</summary>
     /// <param name="voice">The voice.</param>
     /// <returns>
-    /// <see cref="AudioVoiceState.Pending"/> from <see cref="Play"/> until the mixer reports another state, and again for a
+    /// <see cref="AudioVoiceState.Pending"/> from the play until the mixer reports another state, and again for a
     /// voice resumed before its start; <see cref="AudioVoiceState.Paused"/> once a paused voice is silent;
     /// <see cref="AudioVoiceState.Finished"/> for good once it has finished; <see cref="AudioVoiceState.None"/> only for
     /// <c>default(AudioVoice)</c>.

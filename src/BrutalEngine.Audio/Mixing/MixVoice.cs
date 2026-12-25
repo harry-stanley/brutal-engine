@@ -4,7 +4,8 @@ using BrutalEngine.Core;
 namespace BrutalEngine.Audio.Mixing;
 
 /// <summary>
-/// The mixer's own record of the voice in a slot: all it needs to play the voice's clip, in native memory.
+/// The mixer's own record of the voice in a slot: all it needs to play the voice's clip, in native memory. A stream is played
+/// like a clip that consists of the few frames of it the mixer has copied out of its ring.
 /// </summary>
 /// <remarks>
 /// Three gains are multiplied: each side's own (the volume times the pan law), the fade's and the pause's. The ramps of the
@@ -22,13 +23,19 @@ internal unsafe struct MixVoice
     /// <summary>The slot of the bus it feeds, also from a fade slot.</summary>
     internal int Bus;
 
-    /// <summary>The clip's first sample. The source's reference on the clip keeps it alive.</summary>
+    /// <summary>Whether it plays a stream, whose ring is in the place of what it plays.</summary>
+    internal bool IsStream;
+
+    /// <summary>
+    /// The clip's first sample. The source's reference on the clip keeps it alive. For a stream, the mixer's copy of the frames
+    /// that the stretch at hand needs.
+    /// </summary>
     internal void* Samples;
 
     /// <summary>The clip's sample format.</summary>
     internal AudioSampleFormat Format;
 
-    /// <summary>The clip's channels: 1 or 2.</summary>
+    /// <summary>The clip's channels: 1 or 2; 0 for a stream until its format is known, and like that for its rate.</summary>
     internal int Channels;
 
     /// <summary>The number of the clip's samples, on all of its channels.</summary>
@@ -37,15 +44,18 @@ internal unsafe struct MixVoice
     /// <summary>The clip's frames per second.</summary>
     internal int SampleRate;
 
-    /// <summary>The place in the clip that plays next.</summary>
+    /// <summary>
+    /// The place in the clip that plays next. For a stream it counts from the first frame that is still in the ring: the one
+    /// before the place, which the resampler reads again.
+    /// </summary>
     internal ClipCursor Cursor;
 
     /// <summary>How far the place moves on behind each output frame, its ramp counted from the block's first one.</summary>
     internal StepRamp Step;
 
     /// <summary>
-    /// The output frame the voice was asked to start at, which has passed for a late voice. When it passes while the voice is
-    /// paused, it moves to the resume.
+    /// The output frame the voice was asked to start at, which has passed for a late voice; 0 for as soon as possible, which is
+    /// never late, and which a start that passes while the voice is paused turns into.
     /// </summary>
     internal long StartAt;
 
@@ -64,6 +74,9 @@ internal unsafe struct MixVoice
     /// <summary>Why that stop ends the voice.</summary>
     internal AudioFinishReason StopReason;
 
+    /// <summary>Why the voice ends when its sound does: <see cref="AudioFinishReason.Failed"/> for a stream that has failed.</summary>
+    internal AudioFinishReason EndReason;
+
     /// <summary>Whether a stop's frame has come: the voice fades out, and finishes for the stop's reason however it ends.</summary>
     internal bool IsStopping;
 
@@ -78,6 +91,9 @@ internal unsafe struct MixVoice
 
     /// <summary>The volume last asked for.</summary>
     internal float Volume;
+
+    /// <summary>The pitch last asked for.</summary>
+    internal float Pitch;
 
     /// <summary>The pan last asked for.</summary>
     internal float Pan;
@@ -133,8 +149,13 @@ internal unsafe struct MixVoice
     }
 
     /// <summary>Plays the clip from the voice's place on, adds it to a stretch of its bus and moves the voice on.</summary>
-    /// <param name="output">Whole stereo frames of its bus, at most <see cref="FramesInARow"/>. What comes behind the clip's end stays as it is.</param>
-    /// <param name="samples">Room for as many samples, which the voice's own are worked out in.</param>
+    /// <param name="output">
+    /// Whole stereo frames of its bus, at most <see cref="FramesInARow"/>, by which its fades go on. What comes behind the
+    /// clip's end stays as it is.
+    /// </param>
+    /// <param name="samples">
+    /// Room for as many samples, which the voice's own are worked out in; for fewer when the rest is to stay silent.
+    /// </param>
     /// <param name="blockFrame">The place of the first frame in the block.</param>
     internal void AddTo(Span<float> output, Span<float> samples, int blockFrame)
     {
@@ -155,8 +176,8 @@ internal unsafe struct MixVoice
             output[(i * 2) + 1] += samples[(i * 2) + 1] * rightGain;
         }
 
-        Fade.Advance(frames);
-        Pause.Advance(frames);
+        Fade.Advance(output.Length / 2);
+        Pause.Advance(output.Length / 2);
     }
 
     /// <summary>Moves on by the output frames a voice is late, before its first one, at the speed it starts with.</summary>
