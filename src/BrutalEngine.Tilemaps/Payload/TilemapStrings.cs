@@ -53,7 +53,7 @@ internal sealed class TilemapStrings
     /// </returns>
     /// <remarks>
     /// A failure changes nothing: the refused text doesn't count, and reading it again fails again. A text that was read
-    /// before is returned without allocating.
+    /// before is returned without allocating, except for the first one in a process, when the runtime makes a comparer.
     /// </remarks>
     public Result<string> Read(in TilemapPayload payload, ReadOnlySpan<byte> reference, int minBytes, in RecordName owner)
     {

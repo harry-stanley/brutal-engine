@@ -119,6 +119,18 @@ public sealed class TableRangesTests
         Assert.True(ranges.Finish().IsSuccess);
     }
 
+    // The map's own range follows the same rules, and the messages name the table that the ranges are for.
+    [Fact]
+    public void Messages_NameTheTable()
+    {
+        TableRanges ranges = new(TilemapTable.Properties, 2);
+        var map = RecordName.Map("properties");
+
+        Assert.Contains("map.properties: first 0 and count 3 end at 3, expected at most 2, the number of Properties", ranges.Next(Pair(0, 3), 8, map).ToString(), StringComparison.Ordinal);
+        Assert.Contains("map.properties: first 1, expected 0, the first record", ranges.Next(Pair(1, 1), 8, map).ToString(), StringComparison.Ordinal);
+        Assert.Contains("properties[0]: no owner", ranges.Finish().ToString(), StringComparison.Ordinal);
+    }
+
     // Every kind of owner. The first tileset has a tile with properties and the second one has its own, so an order that
     // follows each tileset into its tiles would be another one.
     [Fact]

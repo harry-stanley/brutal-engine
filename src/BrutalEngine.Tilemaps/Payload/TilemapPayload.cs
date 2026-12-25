@@ -21,7 +21,7 @@ internal readonly record struct RecordName(TilemapTable Table, int Index, string
     public static RecordName Map(string field) => new(default, -1, field);
 
     /// <summary>The error for a broken rule of this record or field.</summary>
-    /// <param name="problem">The value and what is allowed. It holds numbers only, never text of the payload.</param>
+    /// <param name="problem">The value and what is allowed: numbers and names of tables, never text of the payload.</param>
     /// <returns><see cref="ErrorKind.InvalidData"/> with the name before the problem.</returns>
     public EngineError Invalid(FormattableString problem) =>
         new(ErrorKind.InvalidData, string.Create(CultureInfo.InvariantCulture, $"map payload: {this}: {problem}"));
