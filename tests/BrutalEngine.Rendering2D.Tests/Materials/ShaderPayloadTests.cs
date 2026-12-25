@@ -107,6 +107,40 @@ public sealed class ShaderPayloadTests
     [InlineData(All, new uint[] { 62, 2, 1 }, "entryPoints[0].reserved at 14 is 0x0001, expected 0")]
     [InlineData(All, new uint[] { 86, 2, 256 }, "entryPoints[1].reserved at 14 is 0x0100, expected 0")]
     [InlineData(All, new uint[] { 110, 2, 0x8000 }, "entryPoints[2].reserved at 14 is 0x8000, expected 0")]
+    [InlineData(All, new uint[] { 138, 2, 0 }, "bindings[1].binding 0, expected above 0, the binding of bindings[0] in the same set")]
+    [InlineData(All, new uint[] { 152, 2, 0, 154, 2, 7 }, "bindings[2].binding 7, expected above 7, the binding of bindings[1] in the same set")]
+    [InlineData(All, new uint[] { 152, 2, 0, 154, 2, 6 }, "bindings[2].binding 6, expected above 7, the binding of bindings[1] in the same set")]
+    [InlineData(All, new uint[] { 120, 2, 1 }, "bindings[1].set 0, expected at least 1, the set of bindings[0]")]
+    [InlineData(All, new uint[] { 136, 2, 2 }, "bindings[2].set 1, expected at least 2, the set of bindings[1]")]
+    [InlineData(All, new uint[] { 124, 1, 6 }, "bindings[0].type 6, expected 0 to 5, a BindingType")]
+    [InlineData(All, new uint[] { 140, 1, 255 }, "bindings[1].type 255, expected 0 to 5, a BindingType")]
+    [InlineData(All, new uint[] { 156, 1, 6 }, "bindings[2].type 6, expected 0 to 5, a BindingType")]
+    [InlineData(All, new uint[] { 124, 2, 257 }, "bindings[0].reserved at 5 is 0x0001, expected 0")]
+    [InlineData(All, new uint[] { 141, 1, 128 }, "bindings[1].reserved at 5 is 0x0080, expected 0")]
+    [InlineData(All, new uint[] { 157, 1, 1 }, "bindings[2].reserved at 5 is 0x0001, expected 0")]
+    [InlineData(All, new uint[] { 126, 2, 0 }, "bindings[0].count 0, expected at least 1")]
+    [InlineData(All, new uint[] { 142, 2, 0 }, "bindings[1].count 0, expected at least 1")]
+    [InlineData(All, new uint[] { 158, 2, 0 }, "bindings[2].count 0, expected at least 1")]
+    [InlineData(All, new uint[] { 128, 2, 0 }, "bindings[0].visibility 0x0000, expected at least one of the entry points' stages, 0x0007, and no other")]
+    [InlineData(All, new uint[] { 144, 2, 9 }, "bindings[1].visibility 0x0009, expected at least one of the entry points' stages, 0x0007, and no other")]
+    [InlineData(All, new uint[] { 160, 2, 256 }, "bindings[2].visibility 0x0100, expected at least one of the entry points' stages, 0x0007, and no other")]
+    [InlineData("fragment", new uint[] { 80, 2, 1 }, "bindings[0].visibility 0x0001, expected at least one of the entry points' stages, 0x0002, and no other")]
+    [InlineData("fragment", new uint[] { 96, 2, 6 }, "bindings[1].visibility 0x0006, expected at least one of the entry points' stages, 0x0002, and no other")]
+    [InlineData(All, new uint[] { 180, 2, 0 }, "vertexInputs[1].location 0, expected above 0, the location of vertexInputs[0]")]
+    [InlineData(All, new uint[] { 192, 2, 5 }, "vertexInputs[2].location 5, expected above 5, the location of vertexInputs[1]")]
+    [InlineData(All, new uint[] { 192, 2, 4 }, "vertexInputs[2].location 4, expected above 5, the location of vertexInputs[1]")]
+    [InlineData(All, new uint[] { 170, 1, 11 }, "vertexInputs[0].format 11, expected 0 to 10, a VertexFormat")]
+    [InlineData(All, new uint[] { 182, 1, 255 }, "vertexInputs[1].format 255, expected 0 to 10, a VertexFormat")]
+    [InlineData(All, new uint[] { 194, 1, 11 }, "vertexInputs[2].format 11, expected 0 to 10, a VertexFormat")]
+    [InlineData(All, new uint[] { 170, 2, 256 }, "vertexInputs[0].reserved at 3 is 0x0001, expected 0")]
+    [InlineData(All, new uint[] { 183, 1, 128 }, "vertexInputs[1].reserved at 3 is 0x0080, expected 0")]
+    [InlineData(All, new uint[] { 195, 1, 1 }, "vertexInputs[2].reserved at 3 is 0x0001, expected 0")]
+    [InlineData(All, new uint[] { 178, 2, 1 }, "vertexInputs[0].reserved at 10 is 0x0001, expected 0")]
+    [InlineData(All, new uint[] { 190, 2, 256 }, "vertexInputs[1].reserved at 10 is 0x0100, expected 0")]
+    [InlineData(All, new uint[] { 202, 2, 0x8000 }, "vertexInputs[2].reserved at 10 is 0x8000, expected 0")]
+    [InlineData("no vertex", new uint[] { }, "VertexInputCount 2, expected 0 without a vertex entry point")]
+    [InlineData("fragment", new uint[] { 10, 2, 4, 12, 2, 1 }, "PushConstantStages 0x0001, expected only the entry points' stages, 0x0002")]
+    [InlineData("fragment", new uint[] { 10, 2, 4, 12, 2, 6 }, "PushConstantStages 0x0006, expected only the entry points' stages, 0x0002")]
     public void Read_BrokenField_Fails(string name, uint[] changes, string message) => AssertFails(message, Broken(name, changes));
 
     // Each check with the one after it, both broken, and the last check of a record with the first of the next.
@@ -125,6 +159,22 @@ public sealed class ShaderPayloadTests
     [InlineData(All, new uint[] { 68, 4, 76, 204, 1, 0 }, "entryPoints[0].codeLength 76 from codeOffset 204 ends at 280, expected at most 276, the StringTableOffset")]
     [InlineData(All, new uint[] { 116, 4, 20, 252, 1, 0 }, "entryPoints[2].code starts with 0x07230200, expected 0x07230203, the magic number of SPIR-V")]
     [InlineData(All, new uint[] { 204, 1, 0, 72, 2, 0 }, "entryPoints[0].code starts with 0x07230200, expected 0x07230203, the magic number of SPIR-V")]
+    [InlineData(All, new uint[] { 116, 4, 20, 124, 1, 6 }, "entryPoints[2].codeLength 20 from codeOffset 252 ends at 272, expected 276, the StringTableOffset")]
+    [InlineData(All, new uint[] { 120, 2, 1, 138, 2, 0 }, "bindings[1].set 0, expected at least 1, the set of bindings[0]")]
+    [InlineData(All, new uint[] { 138, 2, 0, 140, 1, 6 }, "bindings[1].binding 0, expected above 0, the binding of bindings[0] in the same set")]
+    [InlineData(All, new uint[] { 124, 2, 0x0106 }, "bindings[0].type 6, expected 0 to 5, a BindingType")]
+    [InlineData(All, new uint[] { 125, 1, 1, 126, 2, 0 }, "bindings[0].reserved at 5 is 0x0001, expected 0")]
+    [InlineData(All, new uint[] { 126, 2, 0, 128, 2, 0 }, "bindings[0].count 0, expected at least 1")]
+    [InlineData(All, new uint[] { 128, 2, 0, 130, 2, 0 }, "bindings[0].visibility 0x0000, expected at least one of the entry points' stages, 0x0007, and no other")]
+    [InlineData(All, new uint[] { 130, 2, 0, 138, 2, 0 }, "bindings[0].nameLength 0, expected 1 to 256")]
+    [InlineData(All, new uint[] { 162, 2, 0, 170, 1, 11 }, "bindings[2].nameLength 0, expected 1 to 256")]
+    [InlineData(All, new uint[] { 180, 2, 0, 182, 1, 11 }, "vertexInputs[1].location 0, expected above 0, the location of vertexInputs[0]")]
+    [InlineData(All, new uint[] { 170, 2, 0x010B }, "vertexInputs[0].format 11, expected 0 to 10, a VertexFormat")]
+    [InlineData(All, new uint[] { 171, 1, 1, 178, 2, 1 }, "vertexInputs[0].reserved at 3 is 0x0001, expected 0")]
+    [InlineData(All, new uint[] { 178, 2, 1, 176, 2, 0 }, "vertexInputs[0].reserved at 10 is 0x0001, expected 0")]
+    [InlineData(All, new uint[] { 176, 2, 0, 180, 2, 0 }, "vertexInputs[0].nameLength 0, expected 1 to 256")]
+    [InlineData("no vertex", new uint[] { 92, 2, 0 }, "vertexInputs[1].nameLength 0, expected 1 to 256")]
+    [InlineData("no vertex", new uint[] { 10, 2, 4, 12, 2, 1 }, "VertexInputCount 2, expected 0 without a vertex entry point")]
     public void FirstFailure_Counts(string name, uint[] changes, string message, int tagLength = -1) =>
         AssertFails(message, Broken(name, tagLength < 0 ? changes : [44, 2, (uint)tagLength, .. changes]));
 
@@ -143,7 +193,7 @@ public sealed class ShaderPayloadTests
         {
             byte[] payload = [.. source];
             ShaderPayloadBuilder.Replace(payload, nameOffset, 4, 10);
-            ShaderPayloadBuilder.Replace(payload, nameOffset + 4, 2, (uint)name.Length);
+            ShaderPayloadBuilder.Replace(payload, record.StartsWith('b') ? nameOffset - 2 : nameOffset + 4, 2, (uint)name.Length);
             if (problem is not null)
             {
                 AssertFails(problem.Replace("{0}", record, StringComparison.Ordinal), payload);
@@ -193,6 +243,10 @@ public sealed class ShaderPayloadTests
     [InlineData(new uint[] { 68, 4, 0xFFFF_FFFC }, "entryPoints[0].codeLength 4294967292 from codeOffset 204 ends at 4294967496, expected at most 276, the StringTableOffset")]
     [InlineData(new uint[] { 116, 4, 0xFFFF_FFFC }, "entryPoints[2].codeLength 4294967292 from codeOffset 252 ends at 4294967544, expected at most 276, the StringTableOffset")]
     [InlineData(new uint[] { 68, 4, 0x1_0014 }, "entryPoints[0].codeLength 65556 from codeOffset 204 ends at 65760, expected at most 276, the StringTableOffset")]
+    [InlineData(new uint[] { 132, 4, 0xFFFF_FFFF }, "bindings[0].nameLength 3 from nameOffset 4294967295 ends at 4294967298, expected at most 36, the StringTableLength")]
+    [InlineData(new uint[] { 164, 4, 33 }, "bindings[2].nameLength 4 from nameOffset 33 ends at 37, expected at most 36, the StringTableLength")]
+    [InlineData(new uint[] { 172, 4, 0xFFFF_FFFF }, "vertexInputs[0].nameLength 3 from nameOffset 4294967295 ends at 4294967298, expected at most 36, the StringTableLength")]
+    [InlineData(new uint[] { 196, 4, 32 }, "vertexInputs[2].nameLength 5 from nameOffset 32 ends at 37, expected at most 36, the StringTableLength")]
     public void HugeNumbers(uint[] changes, string message) => AssertFails(message, Broken(All, changes));
 
     // The codes are 20 bytes at 204, 28 at 224 and 24 at 252, and the string table starts at 276.
@@ -223,6 +277,17 @@ public sealed class ShaderPayloadTests
     [InlineData(new uint[] { 44, 2, 37 }, ErrorKind.InvalidData, "CompilerTagLength 37 from CompilerTagOffset 0 ends at 37, expected at most 36, the StringTableLength")]
     public void HeaderError_ComesThroughUnchanged(uint[] changes, ErrorKind kind, string message) =>
         AssertFails(message, Broken(All, [.. changes, 48, 2, 0]), kind);
+
+    // The nearest valid neighbours of the rows above; the other payloads have the rest.
+    [Theory]
+    [InlineData(All, new uint[] { 98, 2, 1 })] // a thread group of 1 x 4 x 1
+    [InlineData(All, new uint[] { 152, 2, 0, 154, 2, 8 })] // binding 8 behind 7 in one set
+    [InlineData(All, new uint[] { 152, 2, 65_535, 154, 2, 0 })]
+    [InlineData(All, new uint[] { 180, 2, 1, 192, 2, 2 })] // locations 0, 1 and 2
+    [InlineData("fragment", new uint[] { 10, 2, 4, 12, 2, 2 })]
+    [InlineData("no vertex", new uint[] { 48, 2, 1 })]
+    public void Read_FieldAtItsLimit_Succeeds(string name, uint[] changes) =>
+        Assert.True(ShaderPayload.Read(Broken(name, changes)).IsSuccess);
 
     [Fact]
     public void Messages_InAnotherCulture_AreTheSame()
@@ -289,6 +354,12 @@ public sealed class ShaderPayloadTests
             Bindings = [("main", 0, 0, 3, 1, 2), ("main", 0, 1, 5, 1, 2)],
             VertexInputs = [("main", 0, 0), ("main", 1, 0)],
         },
+
+        // The bindings are at 72 and 88.
+        "fragment" => new() { Bindings = [("a", 0, 0, 3, 1, 2), ("b", 0, 1, 5, 1, 2)] },
+
+        // Not valid: vertex inputs, at 72 and 84, without a vertex entry point.
+        "no vertex" => new() { VertexInputs = [("a", 0, 0), ("b", 1, 0)] },
         _ => throw new ArgumentOutOfRangeException(nameof(name), name, "No such payload."),
     };
 
@@ -307,6 +378,8 @@ public sealed class ShaderPayloadTests
         {
             int index = i;
             yield return ($"entryPoints[{i}]", 56 + (24 * i), content => content.EntryPoints[index].Name);
+            yield return ($"bindings[{i}]", 132 + (16 * i), content => content.Bindings[index].Name);
+            yield return ($"vertexInputs[{i}]", 172 + (12 * i), null);
         }
     }
 
@@ -314,6 +387,10 @@ public sealed class ShaderPayloadTests
     {
         Assert.Equal(expected.EntryPoints.Select(e => new ShaderEntryPoint2D(e.Name, (ShaderStages)e.Stage)), read.EntryPoints);
         Assert.Equal(expected.EntryPoints.Select(e => Convert.ToHexString([.. e.Code])), read.Code.Select(c => Convert.ToHexString(payload, c.Offset, c.Length)));
+        Assert.Equal(
+            expected.Bindings.Select(b => new ShaderBinding2D { Name = b.Name, Set = b.Set, Binding = b.Binding, Type = (BindingType)b.Type, Count = b.Count, Visibility = (ShaderStages)b.Visibility }),
+            read.Bindings);
+        Assert.Equal(expected.VertexInputs.Count, read.VertexInputCount);
         Assert.Equal((expected.PushConstantSize, (ShaderStages)expected.PushConstantStages), (read.PushConstantSize, read.PushConstantStages));
     }
 
