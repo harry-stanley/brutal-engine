@@ -59,6 +59,15 @@ internal sealed record TilemapPayloadBuilder
         }
     }
 
+    /// <summary>The 8 bytes of a range's first record and count, or of a text's offset and length.</summary>
+    public static byte[] Pair(uint first, uint second)
+    {
+        byte[] pair = new byte[8];
+        Replace(pair, 0, 4, first);
+        Replace(pair, 4, 4, second);
+        return pair;
+    }
+
     /// <summary>The payload, in the order of the note's table.</summary>
     public byte[] Build() => new Writer().Write(this);
 

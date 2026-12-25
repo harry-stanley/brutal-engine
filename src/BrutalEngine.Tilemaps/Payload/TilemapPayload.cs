@@ -63,7 +63,7 @@ internal readonly ref struct TilemapPayload
     /// <summary>The payload's header.</summary>
     public TilemapHeader Header => _header;
 
-    /// <summary>The bytes of all texts. They aren't checked.</summary>
+    /// <summary>The bytes of all texts, which <see cref="TilemapStrings"/> reads. They aren't checked.</summary>
     public ReadOnlySpan<byte> Strings => _bytes.Slice(_header.Offset(TilemapTable.Strings), _header.Count(TilemapTable.Strings));
 
     /// <summary>The bytes of one record.</summary>
