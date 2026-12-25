@@ -58,11 +58,11 @@ public sealed partial class RebindTests
         { "look 0 Y", "", "Slot holds 'mouse-delta:Y' in the map" },
         { "throttle 0", "", "Slot holds 'mouse-wheel:Y' in the map" },
         { "pan 0", "", "Slot holds 'mouse-position:X' in the map" },
-        { "throttle 3", "", "Slot names a new binding of action 'throttle' of kind Axis1D" },
-        { "move 1", "", "Slot names a new binding of action 'move' of kind Axis2D" },
-        { "still 0", "", "Slot names a new binding of action 'still' of kind Axis1D" },
-        { "throttle 3 X", "", "Slot names a new binding of action 'throttle' of kind Axis1D, and only a Button action can get one" },
-        { "move 1 Up", "", "Slot names a new binding of action 'move' of kind Axis2D" },
+        { "throttle 3", "", "Slot names a binding of action 'throttle' of kind Axis1D that the map doesn't have" },
+        { "move 1", "", "Slot names a binding of action 'move' of kind Axis2D that the map doesn't have" },
+        { "still 0", "", "Slot names a binding of action 'still' of kind Axis1D that the map doesn't have" },
+        { "throttle 3 X", "", "Slot names a binding of action 'throttle' of kind Axis1D that the map doesn't have, and only a Button action can get one" },
+        { "move 1 Up", "", "Slot names a binding of action 'move' of kind Axis2D that the map doesn't have" },
 
         { "default", "", "The action id is default(ActionId)" },
         { "foreign", "", "The action id was given out by another input service" },
@@ -83,12 +83,12 @@ public sealed partial class RebindTests
     [Fact]
     public void Values_MatchTheNote()
     {
-        // Written from docs/design/input.md section 5, without the values that later changes add:
+        // Written from docs/design/input.md section 5:
         // public enum RebindKeyMode : byte { Scancode = 0, Keycode }
-        // public enum RebindState : byte { Listening = 0, Completed, Cancelled }
+        // public enum RebindState : byte { Listening = 0, Completed, Cancelled, Applied }
         Assert.Equal([("Scancode", 0), ("Keycode", 1)], Enum.GetValues<RebindKeyMode>().Select(mode => (mode.ToString(), (int)mode)));
         Assert.Equal(
-            [("Listening", 0), ("Completed", 1), ("Cancelled", 2)],
+            [("Listening", 0), ("Completed", 1), ("Cancelled", 2), ("Applied", 3)],
             Enum.GetValues<RebindState>().Select(state => (state.ToString(), (int)state)));
         Assert.Equal(
             (typeof(byte), typeof(byte)), (Enum.GetUnderlyingType(typeof(RebindKeyMode)), Enum.GetUnderlyingType(typeof(RebindState))));
@@ -290,7 +290,9 @@ public sealed partial class RebindTests
     [InlineData("Request")]
     [InlineData("State")]
     [InlineData("Control")]
+    [InlineData("Conflicts")]
     [InlineData("Cancel")]
+    [InlineData("Apply")]
     public void Members_OtherThread_Throw(string member)
     {
         InputService service = new ButtonRig(_map).Service;
@@ -301,7 +303,9 @@ public sealed partial class RebindTests
             "Request" => operation.Request,
             "State" => operation.State,
             "Control" => (object)operation.Control,
-            _ => Cancel(operation),
+            "Conflicts" => operation.Conflicts,
+            "Cancel" => Run(operation.Cancel),
+            _ => Run(() => operation.Apply((RebindResolution)99)),
         }));
         thread.Start();
 
@@ -310,9 +314,9 @@ public sealed partial class RebindTests
         Assert.Equal(RebindState.Listening, operation.State);
     }
 
-    private static object? Cancel(RebindOperation operation)
+    private static object? Run(Action call)
     {
-        operation.Cancel();
+        call();
         return null;
     }
 

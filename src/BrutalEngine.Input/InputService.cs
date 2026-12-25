@@ -35,10 +35,10 @@ namespace BrutalEngine.Input;
 /// frame. <see cref="WantsTextInput"/> says when the window should ask the OS for it.
 /// </para>
 /// <para>
-/// A settings menu calls <see cref="StartRebind"/> to learn which control the player presses next, and gives it to
-/// <see cref="SetBinding"/>. Until the press every action reads idle. <see cref="ResetBinding"/> and
-/// <see cref="ResetBindings"/> bring the map's controls back. <see cref="SetMap"/> keeps what the player changed, as far as it
-/// fits the new map.
+/// A settings menu calls <see cref="StartRebind"/> to learn which control the player presses next. Until the press every action
+/// reads idle. <see cref="RebindOperation.Apply"/> then gives the control to the slot, and <see cref="SetBinding"/> gives it one
+/// without a press. <see cref="ResetBinding"/> and <see cref="ResetBindings"/> bring the map's controls back.
+/// <see cref="SetMap"/> keeps what the player changed, as far as it fits the new map.
 /// </para>
 /// <para>
 /// Code that runs in fixed steps reads the actions through <see cref="Fixed"/> instead. Call <see cref="BeginFixedStep"/>
@@ -62,9 +62,10 @@ namespace BrutalEngine.Input;
 /// naming it when called from another thread, in every build, before it checks its arguments.
 /// </para>
 /// <para>
-/// The constructor, <see cref="SetMap"/>, <see cref="StartRebind"/>, <see cref="SetBinding"/>, <see cref="ResetBinding"/> and
-/// <see cref="ResetBindings"/> allocate, so they don't belong in a frame of gameplay. No other member allocates, except when
-/// it throws. The service holds no native resource, so there is nothing to dispose.
+/// The constructor, <see cref="SetMap"/>, <see cref="StartRebind"/>, <see cref="RebindOperation.Apply"/>,
+/// <see cref="SetBinding"/>, <see cref="ResetBinding"/> and <see cref="ResetBindings"/> allocate, so they don't belong in a
+/// frame of gameplay. No other member allocates, except when it throws, and <see cref="BeginFrame"/> when a rebind completes
+/// with conflicts. The service holds no native resource, so there is nothing to dispose.
 /// </para>
 /// </remarks>
 public sealed partial class InputService
@@ -119,7 +120,7 @@ public sealed partial class InputService
 
     /// <summary>
     /// The current map: the one given to the constructor or to the last <see cref="SetMap"/> that succeeded. What
-    /// <see cref="SetBinding"/> changes isn't in it.
+    /// <see cref="SetBinding"/> and <see cref="RebindOperation.Apply"/> change isn't in it.
     /// </summary>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     public InputMap Map
@@ -210,7 +211,10 @@ public sealed partial class InputService
     /// When the input window loses the focus, gets it back or is restored, everything held is released at that place in
     /// the order. While it doesn't have the focus, presses, motion, wheel amounts and text are ignored.
     /// </para>
-    /// <para>Allocates nothing, whatever the size of the batch.</para>
+    /// <para>
+    /// Allocates nothing, whatever the size of the batch. Only a press that completes an operation of <see cref="StartRebind"/>
+    /// does, when it has <see cref="RebindOperation.Conflicts"/> to list.
+    /// </para>
     /// </remarks>
     /// <param name="events">
     /// The events of one pump. Read here and not kept, so the platform can pump again after this returns.
@@ -355,9 +359,10 @@ public sealed partial class InputService
     /// pressed again, what no fixed step has had yet is forgotten, and <see cref="Text"/> is empty.
     /// </para>
     /// <para>
-    /// What <see cref="SetBinding"/> has changed stays. A change belongs to the action's name, the index of the binding and the
-    /// part, so it replaces whatever control the new map has there, and stays a change when that is the same one. Past the new
-    /// map's bindings it is an added binding, after ones without a control where some are missing in between.
+    /// What <see cref="SetBinding"/> and <see cref="RebindOperation.Apply"/> have changed stays. A change belongs to the
+    /// action's name, the index of the binding and the part, so it replaces whatever control the new map has there, and stays a
+    /// change when that is the same one. Past the new map's bindings it is an added binding, after ones without a control where
+    /// some are missing in between.
     /// </para>
     /// <para>
     /// A change that doesn't fit is dropped, and doesn't come back with a later map: the new map lacks the action or the part,
@@ -367,7 +372,8 @@ public sealed partial class InputService
     /// throws, the new map is in use all the same.
     /// </para>
     /// <para>
-    /// The last operation of <see cref="StartRebind"/> is cancelled, whether it listens or has completed.
+    /// The last operation of <see cref="StartRebind"/> is cancelled, whether it listens or has completed. One that is applied
+    /// stays so.
     /// </para>
     /// </remarks>
     /// <param name="map">The new map. Kept, not copied: a map is immutable, and services can share one.</param>

@@ -14,8 +14,9 @@ public sealed record RebindRequest
     /// <summary>The slot that gets the control.</summary>
     /// <value>
     /// Required. A slot of an action of the current map, which holds a key, a mouse button or a wheel step there, or a binding
-    /// of a <see cref="ActionKind.Button"/> action that the map doesn't have: one that the player added, or a new one, whose
-    /// <see cref="BindingSlot.Binding"/> is the action's number of bindings, those added included, and 15 at most.
+    /// of a <see cref="ActionKind.Button"/> action that the map doesn't have: one that is there already because the player
+    /// added it or a later one, or a new one, whose <see cref="BindingSlot.Binding"/> is the action's number of bindings, those
+    /// added included, and 15 at most.
     /// </value>
     public required BindingSlot Slot { get; init; }
 
@@ -35,7 +36,8 @@ public sealed record RebindRequest
 
     /// <summary>
     /// The controls that the operation ignores, for example those that the game keeps for itself. They match a key as in
-    /// <see cref="CancelControls"/>, and a control in both lists cancels.
+    /// <see cref="CancelControls"/>, and a control in both lists cancels. The modifiers of the slot's own binding are ignored
+    /// without being here.
     /// </summary>
     /// <value>Default, empty. Only controls that read as a button (<see cref="InputControl.IsButtonLike"/>).</value>
     public IReadOnlyList<InputControl> ExcludedControls { get; init; } = [];
@@ -102,7 +104,7 @@ public sealed record RebindRequest
         int count = action.Bindings.Count;
         if (Slot.Binding >= own.Count && Slot.Binding <= count && action.Kind != ActionKind.Button)
         {
-            return $"Slot names a new binding of action '{name}' of kind {action.Kind}, and only a Button action can get one this way";
+            return $"Slot names a binding of action '{name}' of kind {action.Kind} that the map doesn't have, and only a Button action can get one this way";
         }
 
         int last = action.Kind == ActionKind.Button ? Math.Min(count, InputActionRules.MaxBindings - 1) : own.Count - 1;

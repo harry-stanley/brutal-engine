@@ -8,7 +8,7 @@ using static BrutalEngine.Input.Tests.ButtonRig;
 
 namespace BrutalEngine.Input.Tests;
 
-public sealed class RebindApplyTests
+public sealed partial class RebindApplyTests
 {
     // "full" has the 16 bindings an action can have, "pair" two with a modifier in the second.
     private const string Actions = "game: jump key:Space; full " + Sixteen + "; pair key:Q or key:Lctrl key:S; steer axis1d=key:A,key:D;"
@@ -47,6 +47,13 @@ public sealed class RebindApplyTests
     // A binding keeps its modifiers and its processors.
     [InlineData("save key:Lctrl key:S", "save", "set save 0 key:K", "idle", "+K", "idle", "-K +Lctrl", "idle", "+K", "held +1")]
     [InlineData("steer axis1d=key:A,key:D scale=0.5,1", "steer", "set steer 0 Positive key:J", "0", "+J", "0.5")]
+
+    // What the player pressed, applied: in a simple slot, in a part and in an added binding.
+    [InlineData("jump key:Space", "jump", "listen jump", "idle", "+W -W", "idle", "apply keep", "idle", "+Space", "idle", "+W", "held +1")]
+    [InlineData("jump key:Space", "jump", "listen-keycode jump", "idle", "+W/w -W/w", "idle", "apply keep", "idle", "+Space", "idle", "+E/w", "held +1")]
+    [InlineData("move axis2d=key:W,key:S,key:A,key:D", "move", "listen move 0 Up", "0 0", "+J -J", "0 0", "apply keep", "0 0", "+W", "0 0", "+J", "0 -1")]
+    [InlineData("jump key:Space", "jump", "listen jump 1", "idle", "+W -W", "idle", "apply keep", "idle", "+W", "held +1", "-W +Space", "held +1 -")]
+    [InlineData("jump key:Space; save key:Lctrl key:W", "jump", "listen jump", "idle", "+W -W", "idle", "apply keep", "idle", "+Lctrl +W", "held +1")]
 
     // Without a control, and with one again.
     [InlineData("jump key:Space or key:Up", "jump", "set jump 0 none", "idle", "+Space", "idle", "+Up", "held +1", "-Up", "idle -", "", "idle", "set jump 0 key:W", "idle", "+W", "held +1")]
@@ -100,6 +107,18 @@ public sealed class RebindApplyTests
     [InlineData("game: jump mouse-wheel:Y+; run key:R", "jump", "wheel=0,0.5", "idle", "set run 0 key:L", "idle", "wheel=0,0.5", "idle +1 -")]
     [InlineData("game: jump key:Space", "jump", "+W", "idle", "rebase", "idle", "set jump 0 key:W", "idle", "~W", "idle", "-W +W", "held +1")]
     [InlineData("game: jump key:Space; run key:R", "jump", "listen jump", "idle", "+W", "idle", "set jump 0 key:W", "idle", "", "idle", "-W +W", "held +1")]
+
+    // The key that the player pressed is still down when it is applied, or down again: in the slot, and in a conflict that keeps it.
+    [InlineData("game: ~jump key:Space; run key:W", "jump", "listen jump", "idle", "+W", "idle", "apply keep", "idle", "~W", "idle", "-W", "idle", "+W", "held +1")]
+    [InlineData("game: jump key:Space; run key:W", "run", "listen jump", "idle", "+W", "idle", "apply keep", "idle", "", "idle", "-W +W", "held +1")]
+    [InlineData("game: jump key:Space; run key:W", "jump", "listen jump", "idle", "+W -W +W", "idle", "apply keep", "idle", "", "idle", "-W +W", "held +1")]
+    [InlineData("game: jump key:Space; run key:W", "run", "listen jump", "idle", "+W -W +W", "held +1", "apply keep", "held +1", "", "held", "-W", "idle -")]
+
+    // A conflict that loses the control, or gets the slot's, and an action with neither.
+    [InlineData("game: jump key:Space; run key:W", "run", "listen jump", "idle", "+W -W +W", "held +1", "apply unbind", "held +1", "", "idle -", "-W +W", "idle")]
+    [InlineData("game: jump key:Space; run key:W", "run", "listen jump", "idle", "+W -W +Space", "idle", "apply swap", "idle", "", "idle", "-Space +Space", "held +1")]
+    [InlineData("game: jump key:Space; run key:W", "jump", "listen jump", "idle", "+W -W +Space", "held +1", "apply swap", "held +1", "", "idle -", "+W", "held +1")]
+    [InlineData("game: jump key:Space; run key:W; walk key:R", "walk", "listen jump", "idle", "+W +R", "held +1", "apply swap", "held +1", "", "held", "-R", "idle -")]
 
     // The menu gives a held key back to the game, or takes it.
     [InlineData("game: jump key:Space | menu: ok key:Space", "ok", "push menu", "idle", "+Space", "held +1", "set ok 0 key:Return", "held +1", "", "idle -")]
@@ -214,16 +233,7 @@ public sealed class RebindApplyTests
     [Fact]
     public void Overrides_AtMost4096()
     {
-        // 64 slots to an action, one more than the limit in all.
-        string composite = string.Join(" or ", Enumerable.Repeat("axis2d=key:W,key:S,key:A,key:D", 16));
-        InputMap map = Parse($"game: {string.Join("; ", Enumerable.Range(0, 64).Select(i => $"a{i} {composite}"))}; jump key:Space");
-        ButtonRig rig = new(map);
-        CompositePart[] parts = [CompositePart.Up, CompositePart.Down, CompositePart.Left, CompositePart.Right];
-        BindingOverride[] most =
-        [
-            .. Enumerable.Range(0, 4096).Select(i => new BindingOverride($"a{i / 64}", i / 4 % 16, parts[i % 4], InputControl.ForKey(Scancode.J))),
-        ];
-        rig.Service.UseOverrides(most[..^1]);
+        ButtonRig rig = AlmostAtTheLimit("jump key:Space");
         rig.Call("set a63 15 Right key:K");
         InputMapDefinition bindings = rig.Service.Bindings;
 
@@ -280,8 +290,8 @@ public sealed class RebindApplyTests
 
         AssertRefused("jump 3", "Slot names binding 3, expected 0 to 2 for action 'jump'");
         AssertRefused("throttle 0", "Slot holds 'mouse-wheel:Y' in the map");
-        AssertRefused("throttle 1", "Slot names a new binding of action 'throttle' of kind Axis1D");
-        AssertRefused("throttle 2", "Slot names a new binding of action 'throttle' of kind Axis1D");
+        AssertRefused("throttle 1", "Slot names a binding of action 'throttle' of kind Axis1D that the map doesn't have");
+        AssertRefused("throttle 2", "Slot names a binding of action 'throttle' of kind Axis1D that the map doesn't have");
         AssertRefused("throttle 3", "Slot names binding 3, expected 0 to 0 for action 'throttle'");
 
         void AssertRefused(string slot, string message) => Assert.Contains(

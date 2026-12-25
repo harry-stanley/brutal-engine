@@ -145,7 +145,9 @@ internal sealed class ButtonRig(InputMap map, IReadOnlyList<string>? initialCont
     /// Makes calls, each followed by what the action must read after it in the frame's view and in that of the fixed steps:
     /// <c>held +1 | idle</c>. A call is <c>step</c>, <c>rebase</c>, <c>push menu</c>, <c>pop menu</c>, or a frame's events.
     /// <c>listen jump key:W</c> starts a rebind of the action's first binding that ignores the controls after it, and
-    /// <c>cancel</c> cancels that. <c>set move 0 Up key:W</c> binds a slot to a control, and <c>none</c> unbinds it.
+    /// <c>listen move 0 Up</c> one of that slot. <c>listen-keycode</c> takes keys by their keycode. <c>cancel</c> cancels it, and
+    /// <c>apply keep</c>, <c>apply unbind</c> or <c>apply swap</c> applies it.
+    /// <c>set move 0 Up key:W</c> binds a slot to a control, and <c>none</c> unbinds it.
     /// <c>reset move 0 Up</c> takes that back, and <c>reset</c> alone every change. <c>map game: jump key:W</c> sets another map.
     /// </summary>
     public void AssertBothViews(string action, params string[] callsAndReads)
@@ -174,12 +176,25 @@ internal sealed class ButtonRig(InputMap map, IReadOnlyList<string>? initialCont
             case "rebase":
                 Service.Rebase();
                 break;
-            case "listen":
-                Assert.True(Service.TryGetAction(words[1], out ActionId action));
-                Rebind = Service.StartRebind(new() { Slot = new(action, 0, CompositePart.None), ExcludedControls = [.. words[2..].Select(Control)] });
+            case "listen" or "listen-keycode":
+                string[] target = [.. words[1..].TakeWhile(word => !word.Contains(':'))];
+                Rebind = Service.StartRebind(new()
+                {
+                    Slot = RebindTests.Slot(Service, target.Length == 1 ? $"{target[0]} 0" : string.Join(' ', target)),
+                    KeyMode = words[0] == "listen" ? RebindKeyMode.Scancode : RebindKeyMode.Keycode,
+                    ExcludedControls = [.. words[(target.Length + 1)..].Select(Control)],
+                });
                 break;
             case "cancel":
                 Rebind!.Cancel();
+                break;
+            case "apply":
+                Rebind!.Apply(words[1] switch
+                {
+                    "keep" => RebindResolution.KeepConflicts,
+                    "unbind" => RebindResolution.UnbindConflicts,
+                    _ => RebindResolution.Swap,
+                });
                 break;
             case "set":
                 BindingSlot slot = RebindTests.Slot(Service, string.Join(' ', words[1..^1]));

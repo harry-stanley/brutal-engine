@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using BrutalEngine.Core;
 
@@ -19,8 +20,8 @@ public sealed partial class InputService
     internal InputMapDefinition Bindings { get; private set; }
 
     /// <summary>
-    /// Gives a slot another control: what a settings menu calls with the <see cref="RebindOperation.Control"/> that the player
-    /// pressed, or with one picked from a list.
+    /// Gives a slot another control: what a settings menu calls with one that the player picked from a list. For one that the
+    /// player pressed there is <see cref="RebindOperation.Apply"/>, which also deals with the other slots that have it.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -78,27 +79,23 @@ public sealed partial class InputService
     public void SetBinding(BindingSlot slot, InputControl control)
     {
         _owner.ThrowIfNotCurrentThread("InputService.SetBinding");
-        (string name, int index) = FindChange(slot);
+        (string name, _) = FindChange(slot);
         BindingOverride change = new(name, slot.Binding, slot.Part, control);
         ThrowIf(BindingOverrides.ControlProblem(ActionTable.Find(_map.Definition, name)!, change), nameof(control));
-        if (index < 0 && _overrides.Length == UserBindingsJson.MaxOverrides)
-        {
-            throw new InvalidOperationException("Can't change another slot: 4,096 are changed already, the most that a player's bindings have.");
-        }
-
-        BindingOverride[] overrides = index < 0 ? [.. _overrides, change] : [.. _overrides];
-        overrides[index < 0 ? ^1 : index] = change;
-        UseOverrides(overrides);
+        UseOverrides(With([change]));
     }
 
-    /// <summary>Takes back what <see cref="SetBinding"/> changed in a slot: it has the map's control again.</summary>
+    /// <summary>
+    /// Takes back what <see cref="SetBinding"/> or <see cref="RebindOperation.Apply"/> changed in a slot: it has the map's
+    /// control again.
+    /// </summary>
     /// <remarks>
     /// <para>
     /// A binding that was added has no control in the map, so it goes. When others were added after it, it stays without a
     /// control and still counts, so that those keep their index. Behind the map's own bindings an action has the added ones up
     /// to the last that is still changed: when that goes, those without a change right before it go too, and the next one to
-    /// add (<see cref="BindingSlot.Binding"/>) has a lower index. An added binding that <see cref="SetBinding"/> left without a
-    /// control is a changed one.
+    /// add (<see cref="BindingSlot.Binding"/>) has a lower index. An added binding that <see cref="SetBinding"/> or
+    /// <see cref="RebindOperation.Apply"/> left without a control is a changed one.
     /// </para>
     /// <para>
     /// A slot that gets another control this way starts over as with <see cref="SetBinding"/>, and nothing else does. A slot
@@ -123,8 +120,8 @@ public sealed partial class InputService
     }
 
     /// <summary>
-    /// Takes back all that <see cref="SetBinding"/> changed: every slot has the map's control again, and the bindings that were
-    /// added are gone.
+    /// Takes back all that <see cref="SetBinding"/> and <see cref="RebindOperation.Apply"/> changed: every slot has the map's
+    /// control again, and the bindings that were added are gone.
     /// </summary>
     /// <remarks>
     /// The slots that get another control this way start over as with <see cref="SetBinding"/>, and nothing else does. An
@@ -154,6 +151,30 @@ public sealed partial class InputService
         _evaluator = evaluator;
         _overrides = overrides;
         Bindings = bindings;
+    }
+
+    // The changes with more of them. One of a slot that is changed already takes the place of the old one.
+    private BindingOverride[] With(List<BindingOverride> changes)
+    {
+        List<BindingOverride> all = [.. _overrides];
+        foreach (BindingOverride change in changes)
+        {
+            int index = all.FindIndex(known => known with { Control = change.Control } == change);
+            if (index >= 0)
+            {
+                all[index] = change;
+            }
+            else if (all.Count < UserBindingsJson.MaxOverrides)
+            {
+                all.Add(change);
+            }
+            else
+            {
+                throw new InvalidOperationException("This would change more than 4,096 slots, the most that a player's bindings have.");
+            }
+        }
+
+        return [.. all];
     }
 
     private static void ThrowIf(FormattableString? problem, string paramName)

@@ -45,6 +45,18 @@ public sealed class BindingEnumTests
         Assert.Equal(ProcessorKind.None, default(ProcessorKind));
     }
 
+    [Fact]
+    public void RebindResolution_Values_MatchTheNote()
+    {
+        // Written from docs/design/input.md section 5:
+        // public enum RebindResolution : byte { KeepConflicts = 0, UnbindConflicts, Swap }
+        (string Name, byte Value)[] expected = [("KeepConflicts", 0), ("UnbindConflicts", 1), ("Swap", 2)];
+
+        Assert.Equal(expected, NamesAndValues<RebindResolution>());
+        Assert.Equal(typeof(byte), Enum.GetUnderlyingType(typeof(RebindResolution)));
+        Assert.Equal(RebindResolution.KeepConflicts, default(RebindResolution));
+    }
+
     private static (string Name, byte Value)[] NamesAndValues<T>()
         where T : struct, Enum
     {
