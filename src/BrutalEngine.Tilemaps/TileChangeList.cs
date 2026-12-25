@@ -49,7 +49,8 @@ public sealed unsafe class TileChangeList : IDisposable
     /// <summary>Makes an empty list that belongs to the calling thread. Takes no unmanaged memory yet.</summary>
     /// <param name="allocator">
     /// Where the memory for the changes comes from, or <see langword="null"/> for a <see cref="HeapAllocator"/> of the list's
-    /// own. The list doesn't own it: it has to work until the list is disposed. The list calls it on its own thread only.
+    /// own. The list doesn't own it: it has to work until the list is disposed. The list calls it on its own thread only, and
+    /// it must not call the list.
     /// </param>
     public TileChangeList(INativeAllocator? allocator = null)
         : this(allocator, MaxChanges)
@@ -135,6 +136,11 @@ public sealed unsafe class TileChangeList : IDisposable
     public void Dispose()
     {
         _owner.ThrowIfNotCurrentThread("TileChangeList.Dispose");
+        if (_disposed)
+        {
+            return;
+        }
+
         _disposed = true;
         _allocator.Free(_changes);
         _changes = null;
@@ -152,7 +158,10 @@ public sealed unsafe class TileChangeList : IDisposable
     /// <exception cref="InvalidOperationException">
     /// The list can't hold that many. The message names the limit. The allocator isn't asked for anything.
     /// </exception>
-    /// <remarks>When this throws, the list is as it was, also when the allocator throws, as in <see cref="Add"/>.</remarks>
+    /// <remarks>
+    /// When this throws, the list is as it was, also when the allocator throws, as in <see cref="Add"/>. A span from
+    /// <see cref="Changes"/> ends here, as with an <see cref="Add"/>.
+    /// </remarks>
     internal void Reserve(int more)
     {
         ThrowIfUnusable("TileChangeList.Reserve");
@@ -160,7 +169,8 @@ public sealed unsafe class TileChangeList : IDisposable
         MakeRoom(more);
     }
 
-    // All that can fail comes before the first change to the list.
+    // The limit and the new block come before the first change to the list, and freeing the old block after the last one: the
+    // list is whole whichever of them throws.
     private void MakeRoom(int more)
     {
         // The difference can't overflow, unlike the sum.
@@ -183,9 +193,10 @@ public sealed unsafe class TileChangeList : IDisposable
 
         // Sound: both blocks are live and separate, the old one has _count written changes, and the new one room for more.
         new ReadOnlySpan<TileChange>(_changes, _count).CopyTo(new Span<TileChange>(larger, room));
-        _allocator.Free(_changes);
+        TileChange* old = _changes;
         _changes = larger;
         _room = room;
+        _allocator.Free(old);
     }
 
     private void ThrowIfUnusable(string apiName)

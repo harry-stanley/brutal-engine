@@ -80,6 +80,11 @@ public sealed class TileChangeListTests : IDisposable
 
         list.Add(default, default);
         Assert.Equal(calls + 1, _memory.Calls);
+
+        // An empty list that grows frees its old memory too.
+        list.Clear();
+        list.Reserve(257);
+        Assert.Equal((512 * Size, 1), (_allocator.LiveBytes, _allocator.LiveAllocationCount));
     }
 
     [Theory]
@@ -122,6 +127,36 @@ public sealed class TileChangeListTests : IDisposable
                 list.Add(Change(changes).Cell, Change(changes).Value);
             }
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FailedFree_ChangesNothing(bool reserve)
+    {
+        FreeThrows allocator = new(_allocator);
+        TileChangeList list = new(allocator);
+        Fill(list, 64);
+
+        allocator.Throws = true;
+        _ = Assert.Throws<NotSupportedException>(() =>
+        {
+            if (reserve)
+            {
+                list.Reserve(1);
+            }
+            else
+            {
+                list.Add(default, default);
+            }
+        });
+        AssertFilled(list, 64);
+        Assert.Equal(1, _allocator.LiveAllocationCount);
+
+        allocator.Throws = false;
+        Fill(list, 1_000, 64);
+        AssertFilled(list, 1_000);
+        list.Dispose();
     }
 
     // Below the first room, at it, and between two doublings: the room ends at the limit.
@@ -232,6 +267,21 @@ public sealed class TileChangeListTests : IDisposable
         Assert.Equal((changes == 0 ? 0 : 5, calls), (calls, _memory.Calls));
         Fill(other, 65);
         AssertFilled(other, 65);
+    }
+
+    // The allocator has to work until the list is disposed, not longer.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void Dispose_Again_LeavesTheAllocatorAlone(int changes)
+    {
+        FreeThrows allocator = new(_allocator);
+        TileChangeList list = new(allocator);
+        Fill(list, changes);
+        list.Dispose();
+
+        allocator.Throws = true;
+        list.Dispose();
     }
 
     [Fact]
@@ -390,5 +440,23 @@ public sealed class TileChangeListTests : IDisposable
         thread.Start();
         Assert.True(thread.Join(TimeSpan.FromSeconds(30)));
         return failure;
+    }
+
+    // Frees what it is given and throws then, when it is told to. It throws for null too.
+    private sealed unsafe class FreeThrows(INativeAllocator inner) : INativeAllocator
+    {
+        public bool Throws { get; set; }
+
+        public void* Allocate(nuint byteCount, nuint alignment, [CallerFilePath] string callerFile = "", [CallerLineNumber] int callerLine = 0) =>
+            inner.Allocate(byteCount, alignment, callerFile, callerLine);
+
+        public void Free(void* memory)
+        {
+            inner.Free(memory);
+            if (Throws)
+            {
+                throw new NotSupportedException();
+            }
+        }
     }
 }
