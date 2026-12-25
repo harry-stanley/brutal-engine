@@ -11,12 +11,19 @@ using BrutalEngine.TestUtilities;
 
 namespace BrutalEngine.Rendering2D.Tests.Rendering;
 
-/// <summary>What <see cref="Renderer2D.Record"/> returned, and the render passes of the frame the fake device then ran.</summary>
-internal sealed record RecordedFrame(Result Result, RecordedPass[] Passes)
+/// <summary>
+/// What <see cref="Renderer2D.Record"/> returned, and the uploads into buffers and the render passes of the frame the fake
+/// device then ran.
+/// </summary>
+internal sealed record RecordedFrame(Result Result, RecordedUpload[] Uploads, RecordedPass[] Passes)
 {
-    /// <summary>Decodes a plan. Every draw gets the state it runs with, whatever the order it was set in.</summary>
-    public static unsafe RecordedPass[] Decode(RecordedPlan plan, RecordingBackend backend)
+    /// <summary>
+    /// Decodes a plan, and runs its copies into buffers. Every draw gets the state it runs with, whatever the order it was set
+    /// in.
+    /// </summary>
+    public static unsafe (RecordedUpload[] Uploads, RecordedPass[] Passes) Decode(RecordedPlan plan, RecordingBackend backend)
     {
+        List<RecordedUpload> uploads = [];
         List<RecordedPass> passes = [];
         SetPipelineCommand pipeline = default;
         SetBindGroupCommand group = default;
@@ -28,6 +35,14 @@ internal sealed record RecordedFrame(Result Result, RecordedPass[] Passes)
         {
             switch (reader.Kind)
             {
+                case CommandKind.CopyBufferToBuffer:
+                    CopyBufferToBufferCommand copy = reader.Payload<CopyBufferToBufferCommand>();
+                    uploads.Add(new RecordedUpload(copy.Destination, copy.DestinationOffset, copy.Size));
+
+                    // Sound: the staging memory outlives the frame, and the copied bytes were allocated in it.
+                    new ReadOnlySpan<byte>((byte*)backend.Mapped[copy.Source] + copy.SourceOffset, (int)copy.Size)
+                        .CopyTo(backend.Contents[copy.Destination].AsSpan((int)copy.DestinationOffset));
+                    break;
                 case CommandKind.BeginRenderPass:
                     passes.Add(new RecordedPass(reader.Trailing<AttachmentCommand>().ToArray().Single(), reader.Payload<BeginRenderPassCommand>().Label, []));
                     (pipeline, group, vertices, viewport, scissor, push) = (default, default, default, default, default, default);
@@ -55,10 +70,15 @@ internal sealed record RecordedFrame(Result Result, RecordedPass[] Passes)
                     (_, TextureViewHandle texture, SamplerDescription sampler) = backend.BindGroups.Last(made => made.Id == group.BindGroup);
 
                     // Sound: the buffer's memory outlives the frame, and the instances were allocated in it.
-                    var instances = new ReadOnlySpan<byte>((byte*)backend.Mapped[vertices.Buffer] + vertices.Offset, (draw.FirstInstance + draw.InstanceCount) * SpriteInstance.Size);
+                    int size = (draw.FirstInstance + draw.InstanceCount) * SpriteInstance.Size;
+                    nint mapped = backend.Mapped[vertices.Buffer];
+                    ReadOnlySpan<byte> instances = mapped == 0
+                        ? backend.Contents[vertices.Buffer].AsSpan((int)vertices.Offset, size)
+                        : new ReadOnlySpan<byte>((byte*)mapped + vertices.Offset, size);
                     passes[^1].Draws.Add(new RecordedDraw(
                         ((GraphicsPipelineDescription)backend.Made[pipeline.Pipeline]).ColorTargets.Span[0],
                         group.BindGroup,
+                        vertices.Buffer,
                         texture,
                         sampler.MagFilter,
                         viewport,
@@ -72,9 +92,12 @@ internal sealed record RecordedFrame(Result Result, RecordedPass[] Passes)
             }
         }
 
-        return [.. passes];
+        return ([.. uploads], [.. passes]);
     }
 }
+
+/// <summary>A copy into a buffer before the first pass, with the buffer's backend id.</summary>
+internal sealed record RecordedUpload(ulong Buffer, long Offset, long Size);
 
 /// <summary>One render pass: its colour attachment, its label and its draws.</summary>
 internal sealed record RecordedPass(AttachmentCommand Target, DebugLabel Label, List<RecordedDraw> Draws);
@@ -83,6 +106,7 @@ internal sealed record RecordedPass(AttachmentCommand Target, DebugLabel Label, 
 internal sealed record RecordedDraw(
     ColorTargetState Pipeline,
     ulong BindGroup,
+    ulong Buffer,
     TextureViewHandle Texture,
     Filter Filter,
     Viewport Viewport,

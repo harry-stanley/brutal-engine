@@ -10,15 +10,16 @@ namespace BrutalEngine.Rendering2D.Internal.Rendering;
 
 /// <summary>
 /// Records planned views, each as one render pass that clears the view's area and draws its batches of sprites as instanced
-/// quads (docs/design/rendering2d.md, sections 4 and 6). It leaves out retained draws, which nothing uploads yet.
+/// quads (docs/design/rendering2d.md, sections 4 and 6), and its retained draws from the buffers of their batches (section
+/// 8).
 /// </summary>
 /// <param name="device">The device. Not owned.</param>
 /// <param name="gpu">The objects every sprite draw shares, on that device. Not owned.</param>
 /// <param name="filter">How sprites sample their textures: <see cref="Renderer2DOptions.SpriteFilter"/>.</param>
 /// <remarks>
-/// Everything that can fail for a view comes before its pass begins: its bind groups and the memory of its instances. Owner
-/// thread. The table of bind groups grows with the most textures the views of one frame drew; apart from that and the
-/// exceptions, only the device allocates.
+/// Everything that can fail for a view comes before its pass begins: its bind groups, the uploads of its batches and the
+/// memory of its instances. Owner thread. The table of bind groups grows with the most textures the views of one frame
+/// drew; apart from that and the exceptions, only the device allocates.
 /// </remarks>
 internal sealed class ViewRecorder(GraphicsDevice device, SpriteGpuObjects gpu, Filter filter)
 {
@@ -28,14 +29,18 @@ internal sealed class ViewRecorder(GraphicsDevice device, SpriteGpuObjects gpu, 
     // One bind group per texture the frame has drawn so far.
     private readonly Dictionary<TextureViewHandle, BindGroupHandle> _groups = [];
 
+    /// <summary>The bytes of retained batches uploaded since the caller last set it to 0. A failed upload doesn't count.</summary>
+    public long UploadedBytes { get; set; }
+
     /// <summary>Records one view.</summary>
     /// <param name="commands">The open frame's command list.</param>
     /// <param name="planned">The view. Not read again once a device call has lost the device.</param>
     /// <param name="sprites">What it draws; as <paramref name="planned"/>.</param>
     /// <param name="image">What it draws into, of the size it was planned for.</param>
     /// <returns>
-    /// Success; or the device's error for a bind group or memory. The view then has its pass with its clear and no sprite. It has
-    /// no pass when the clear needs a quad and the error is the quad's, or when the device is lost.
+    /// Success; or the device's error for a bind group, an upload or memory, the first in this order. The view then has
+    /// its pass with its clear and no draw, and a batch that was uploaded before the error stays so. It has no pass when
+    /// the clear needs a quad and the error is the quad's, or when the device is lost.
     /// </returns>
     /// <exception cref="ArgumentOutOfRangeException">The image's format isn't one that sprites are drawn into. No pass was begun.</exception>
     /// <remarks>
@@ -71,13 +76,16 @@ internal sealed class ViewRecorder(GraphicsDevice device, SpriteGpuObjects gpu, 
             }
         }
 
-        if (!sprites.Order.IsEmpty)
+        ReadOnlySpan<RetainedEntry> retained = planned.View.Packet.Retained;
+        result = MakeBindGroups(sprites.Batches);
+        if (result.IsSuccess)
         {
-            result = MakeBindGroups(sprites.Batches);
-            if (result.IsSuccess)
-            {
-                result = commands.AllocateTransient((long)sprites.Order.Length * SpriteInstance.Size, TransientUsage.Vertex, out instances);
-            }
+            result = Upload(sprites.Batches, retained);
+        }
+
+        if (result.IsSuccess && !sprites.Order.IsEmpty)
+        {
+            result = commands.AllocateTransient((long)sprites.Order.Length * SpriteInstance.Size, TransientUsage.Vertex, out instances);
         }
 
         // A DeviceLost handler has run, which may have planned other views or disposed the renderer.
@@ -99,16 +107,17 @@ internal sealed class ViewRecorder(GraphicsDevice device, SpriteGpuObjects gpu, 
             {
                 // From corner to corner of clip space, which the viewport maps to the area.
                 MemoryMarshal.Write(quad.Data, new SpriteInstance(new Vector2(2, 0), new Vector2(0, 2), new Vector2(-1, -1), new Vector4(0, 0, 1, 1), 0xFFFFFFFF, 0));
-                SetState(pass, gpu.GetPipeline(image.Format, opaque: true), quad, area, new SpritePushData(Matrix3x2.Identity, Matrix3x2.Identity, clear));
+                SetPipeline(pass, gpu.GetPipeline(image.Format, opaque: true), area);
+                SetInstances(pass, quad.Buffer, quad.Offset, new SpritePushData(Matrix3x2.Identity, Matrix3x2.Identity, clear));
                 pass.SetBindGroup(0, _groups[gpu.WhiteTexture]);
                 pass.Draw(new DrawArguments(VerticesPerSprite));
             }
 
-            if (!instances.Data.IsEmpty)
+            if (result.IsSuccess && !sprites.Batches.IsEmpty)
             {
                 sprites.WriteInstances(instances.Data);
-                SetState(pass, pipeline, instances, planned.Camera.Viewport, new SpritePushData(planned.Camera.WorldToClip, Matrix3x2.Identity, new ColorValue(1, 1, 1, 1)));
-                DrawBatches(pass, sprites.Batches);
+                SetPipeline(pass, pipeline, planned.Camera.Viewport);
+                DrawBatches(pass, sprites.Batches, retained, instances, planned.Camera.WorldToClip);
             }
         }
         finally
@@ -122,21 +131,49 @@ internal sealed class ViewRecorder(GraphicsDevice device, SpriteGpuObjects gpu, 
     /// <summary>Forgets the frame's bind groups, which go stale when it is submitted.</summary>
     public void Clear() => _groups.Clear();
 
-    // One bind group for each texture of the sprites that has none yet, up to the first failure.
+    // One bind group for each texture that has none yet, up to the first failure.
     private Result MakeBindGroups(ReadOnlySpan<SpriteBatch> batches)
     {
         foreach (ref readonly SpriteBatch batch in batches)
         {
-            if (batch.Kind != BatchKind.Sprites)
-            {
-                continue;
-            }
-
             Result result = MakeBindGroup(batch.Texture);
             if (result.IsFailure)
             {
                 return result;
             }
+        }
+
+        return Result.Success;
+    }
+
+    // What has changed in each retained batch since its last upload, up to the first failure, which leaves its batch
+    // changed. A batch that is drawn again has nothing left to upload.
+    private Result Upload(ReadOnlySpan<SpriteBatch> batches, ReadOnlySpan<RetainedEntry> retained)
+    {
+        foreach (ref readonly SpriteBatch cut in batches)
+        {
+            if (cut.Kind != BatchKind.Retained)
+            {
+                continue;
+            }
+
+            RetainedBatch2D batch = retained[cut.FirstInstance].Batch;
+            (int first, int count) = batch.Dirty;
+            if (count == 0)
+            {
+                continue;
+            }
+
+            // Refuses the null handle of a batch that a recovery left without a buffer.
+            ReadOnlySpan<byte> changed = MemoryMarshal.AsBytes(batch.Instances.Slice(first, count));
+            Result written = device.WriteBuffer(batch.Buffer, (long)first * SpriteInstance.Size, changed);
+            if (written.IsFailure)
+            {
+                return written;
+            }
+
+            batch.MarkUploaded();
+            UploadedBytes += changed.Length;
         }
 
         return Result.Success;
@@ -168,25 +205,47 @@ internal sealed class ViewRecorder(GraphicsDevice device, SpriteGpuObjects gpu, 
         return Result.Success;
     }
 
-    private static void SetState(
-        RenderPassEncoder pass, GraphicsPipelineHandle pipeline, in TransientAllocation instances, ScissorRect drawn, in SpritePushData push)
+    private static void SetPipeline(RenderPassEncoder pass, GraphicsPipelineHandle pipeline, ScissorRect drawn)
     {
         pass.SetPipeline(pipeline);
-        pass.SetVertexBuffer(0, instances.Buffer, instances.Offset);
         pass.SetViewport(new Viewport(drawn.X, drawn.Y, drawn.Width, drawn.Height));
         pass.SetScissor(drawn);
+    }
+
+    private static void SetInstances(RenderPassEncoder pass, BufferHandle buffer, long offset, in SpritePushData push)
+    {
+        pass.SetVertexBuffer(0, buffer, offset);
         pass.PushConstants(push);
     }
 
-    private void DrawBatches(RenderPassEncoder pass, ReadOnlySpan<SpriteBatch> batches)
+    private void DrawBatches(
+        RenderPassEncoder pass, ReadOnlySpan<SpriteBatch> batches, ReadOnlySpan<RetainedEntry> retained, in TransientAllocation instances, in Matrix3x2 worldToClip)
     {
         // No batch has the null handle: no bind group can be made for it.
         TextureViewHandle bound = default;
+
+        // Whether the view's own instances and constants are set, not those of a retained draw.
+        bool isOwn = false;
         foreach (ref readonly SpriteBatch batch in batches)
         {
-            if (batch.Kind != BatchKind.Sprites)
+            DrawArguments draw = new(VerticesPerSprite, batch.Count, 0, batch.FirstInstance);
+            if (batch.Kind == BatchKind.Retained)
             {
-                continue;
+                ref readonly RetainedEntry entry = ref retained[batch.FirstInstance];
+                draw = new DrawArguments(VerticesPerSprite, entry.Batch.Instances.Length);
+                if (draw.InstanceCount == 0)
+                {
+                    // Emptied since it was planned.
+                    continue;
+                }
+
+                SetInstances(pass, entry.Batch.Buffer, 0, SpritePushData.Create(worldToClip, entry.Draw));
+                isOwn = false;
+            }
+            else if (!isOwn)
+            {
+                SetInstances(pass, instances.Buffer, instances.Offset, new SpritePushData(worldToClip, Matrix3x2.Identity, new ColorValue(1, 1, 1, 1)));
+                isOwn = true;
             }
 
             if (batch.Texture != bound)
@@ -195,7 +254,7 @@ internal sealed class ViewRecorder(GraphicsDevice device, SpriteGpuObjects gpu, 
                 bound = batch.Texture;
             }
 
-            pass.Draw(new DrawArguments(VerticesPerSprite, batch.Count, 0, batch.FirstInstance));
+            pass.Draw(draw);
         }
     }
 }

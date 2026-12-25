@@ -37,6 +37,12 @@ internal sealed class RecordingBackend(FakeGraphicsBackend inner) : IGraphicsBac
     /// <summary>The memory of each host-visible buffer, by its backend id.</summary>
     public Dictionary<ulong, nint> Mapped { get; } = [];
 
+    /// <summary>
+    /// What the frames that were decoded have copied into each buffer that has no memory in <see cref="Mapped"/>, by its
+    /// backend id; 0xCD in every byte before.
+    /// </summary>
+    public Dictionary<ulong, byte[]> Contents { get; } = [];
+
     /// <summary>The creation that fails, by its index in <see cref="Created"/>; -1 (the default) for none.</summary>
     public int FailAt { get; set; } = -1;
 
@@ -82,6 +88,12 @@ internal sealed class RecordingBackend(FakeGraphicsBackend inner) : IGraphicsBac
             if (made.TryGetValue(out BackendBuffer buffer))
             {
                 records.Mapped[buffer.Id] = buffer.MappedPointer;
+                if (buffer.MappedPointer == 0 && records.KeepsCalls)
+                {
+                    byte[] contents = new byte[description.Size];
+                    Array.Fill(contents, (byte)0xCD);
+                    records.Contents[buffer.Id] = contents;
+                }
             }
 
             return made;
