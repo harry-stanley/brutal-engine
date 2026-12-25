@@ -12,19 +12,24 @@ namespace BrutalEngine.Cook.Assets;
 
 /// <summary>
 /// Writes the sidecars of an assets folder: the missing ones before anything is imported, and the changed ones afterwards
-/// (docs/design/asset-pipeline.md, section 4, "Steps").
+/// (docs/design/asset-pipeline.md, section 4, "Steps"). For the <c>meta</c> verb, which doesn't scan, it creates one sidecar.
 /// </summary>
 /// <remarks>
 /// <para>
-/// One for each run, and for one thread at a time. A file is looked at again right before it is written, because editors
-/// change the folder while the tool runs. Between that look and the write there is still a moment in which a change is lost:
-/// an <see cref="IFileSystem"/> can't create a file only if it is missing.
+/// One for each scan, or for each file of the verb, and for one thread at a time. A file is looked at again right before it
+/// is written, because editors change the folder while the tool runs. Between that look and the write there is still a
+/// moment in which a change is lost: an <see cref="IFileSystem"/> can't create a file only if it is missing.
 /// </para>
 /// <para>A write that fails leaves the old sidecar, or none, as <see cref="DirectoryFileSystem"/> promises.</para>
 /// </remarks>
-/// <param name="folder">The folder that was scanned, writable: <see cref="AssetsFolder.OpenForWriting"/> gives it.</param>
-/// <param name="registry">The registry of the scan. No importer is asked anything.</param>
-/// <param name="locked">Whether nothing may be written. What would have been is a problem then.</param>
+/// <param name="folder">
+/// The folder that was scanned, or that the source is in, writable: <see cref="AssetsFolder.OpenForWriting"/> gives it.
+/// </param>
+/// <param name="registry">The registry of the scan, or of the verb. No importer is asked anything.</param>
+/// <param name="locked">
+/// Whether nothing may be written after a scan. What would have been is a problem then. <see cref="Create"/> doesn't look
+/// at it.
+/// </param>
 /// <param name="printer">Gets the problems, and an info for each new sidecar.</param>
 internal sealed class MetaWriter(IFileSystem folder, ImporterRegistry registry, bool locked, DiagnosticPrinter printer)
 {
