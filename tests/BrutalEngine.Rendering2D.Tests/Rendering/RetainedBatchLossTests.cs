@@ -78,27 +78,99 @@ public sealed class RetainedBatchLossTests
     {
         using RendererRig rig = new();
         SwapchainHandle swapchain = rig.NewSwapchain();
-        RetainedBatch2D[] batches = [.. Enumerable.Range(0, 3).Select(i => rig.NewBatch(Sprites(i, 1)))];
-        int objects = rig.Recorder.Created.Count;
-        rig.LoseDevice();
-        rig.Recorder.FailAt = rig.Recorder.Created.Count + objects - 2;
 
-        Assert.Equal(rig.Recorder.Error, rig.Device.Recover().Error);
+        RetainedBatch2D[] batches = FailTheSecondBuffer(rig);
 
-        Assert.Equal(rig.Recorder.FailAt + 1, rig.Recorder.Created.Count);
         AssertDrawn(Draw(rig, swapchain, batches[0]), Sprites(0, 1));
         foreach (RetainedBatch2D batch in batches[1..])
         {
             ArgumentException e = Assert.Throws<ArgumentException>(() => Draw(rig, swapchain, batch));
-            Assert.Equal("buffer", e.ParamName);
-
-            // Before the pass of its view.
+            Assert.Equal("Renderer2D.Record: the batch of retained draw 0 of packet 'World' has no buffer: a recovery of the device couldn't make it.", e.Message);
             Assert.Empty(rig.LastPasses());
         }
 
         rig.LoseDevice();
         Assert.True(rig.Device.Recover().IsSuccess);
         AssertDrawn(Draw(rig, swapchain, batches), Sprites(0, 1), Sprites(1, 1), Sprites(2, 1));
+    }
+
+    // The first of three batches has its buffer, and the others have none. A view that draws the first alone comes before the
+    // one with the mistakes, which are looked for draw by draw, in each the disposal first.
+    [Theory]
+    [InlineData("no buffer", "retained draw 1 of packet 'World' has no buffer")]
+    [InlineData("no buffer, not drawn", "retained draw 1 of packet 'World' has no buffer")]
+    [InlineData("no buffer, no instances", "retained draw 1 of packet 'World' has no buffer")]
+    [InlineData("no buffer, then disposed", "retained draw 1 of packet 'World' has no buffer")]
+    [InlineData("disposed, then no buffer", "retained draw 1 of packet 'World' was disposed after Prepare")]
+    [InlineData("disposed and no buffer", "retained draw 1 of packet 'World' was disposed after Prepare")]
+    [InlineData("no buffer, packet changed", "the packet 'World' was changed after Prepare")]
+    public void BatchWithoutABuffer_IsRefusedBeforeTheFirstPass(string mistakes, string message)
+    {
+        using RendererRig rig = new();
+        SwapchainHandle swapchain = rig.NewSwapchain();
+        RetainedBatch2D[] batches = FailTheSecondBuffer(rig);
+        RetainedDraw2D draw = new() { Texture = rig.Renderer.WhiteTexture, Transform = Matrix3x2.Identity };
+        FramePacket2D good = rig.NewPacket();
+        good.AddRetained(batches[0], draw);
+        FramePacket2D bad = rig.NewPacket();
+        bad.AddRetained(batches[0], draw);
+        bad.AddRetained(batches[1], mistakes == "no buffer, not drawn" ? draw with { Transform = default } : draw);
+        bad.AddRetained(batches[2], draw);
+        if (mistakes == "no buffer, no instances")
+        {
+            batches[1].SetInstances([]);
+        }
+
+        rig.Renderer.Prepare([RendererRig.View(swapchain, good), RendererRig.View(swapchain, bad)]);
+        switch (mistakes)
+        {
+            case "no buffer, then disposed":
+                batches[2].Dispose();
+                break;
+            case "disposed, then no buffer" or "disposed and no buffer":
+                batches[1].Dispose();
+                break;
+            case "no buffer, packet changed":
+                bad.Clear();
+                break;
+            default:
+                break;
+        }
+
+        int groups = rig.Recorder.BindGroups.Count;
+        Exception e = Assert.ThrowsAny<Exception>(() => rig.Record());
+
+        Assert.Contains(message, e.Message, StringComparison.Ordinal);
+        Assert.Equal(
+            message.EndsWith("buffer", StringComparison.Ordinal) ? typeof(ArgumentException)
+                : mistakes.StartsWith("disposed", StringComparison.Ordinal) ? typeof(ObjectDisposedException) : typeof(InvalidOperationException),
+            e.GetType());
+
+        // Nothing is recorded or uploaded, not even for the view before it.
+        Assert.Empty(rig.LastPasses());
+        Assert.Equal((0, true, groups), (rig.Renderer.RetainedUploadBytes, batches[0].IsDirty, rig.Recorder.BindGroups.Count));
+        Assert.Contains("there is no plan", Assert.Throws<InvalidOperationException>(() => rig.Record()).Message, StringComparison.Ordinal);
+        AssertDrawn(Draw(rig, swapchain, batches[0]), Sprites(0, 1));
+
+        rig.LoseDevice();
+        Assert.True(rig.Device.Recover().IsSuccess);
+        RetainedBatch2D[] left = [.. batches.Where(batch => !batch.IsDisposed && batch.Count > 0)];
+        AssertDrawn(Draw(rig, swapchain, left), [.. left.Select(batch => Sprites(Array.IndexOf(batches, batch), 1))]);
+    }
+
+    // Lost again before a recovery that works: that isn't the game's mistake.
+    [Fact]
+    public void BatchWithoutABuffer_OnALostDevice_IsUnavailable()
+    {
+        using RendererRig rig = new();
+        SwapchainHandle swapchain = rig.NewSwapchain();
+        RetainedBatch2D[] batches = FailTheSecondBuffer(rig);
+        FramePacket2D packet = rig.NewPacket();
+        packet.AddRetained(batches[1], new RetainedDraw2D { Texture = rig.Renderer.WhiteTexture, Transform = Matrix3x2.Identity });
+        rig.Renderer.Prepare([RendererRig.View(swapchain, packet)]);
+        rig.LoseDevice();
+
+        Assert.Equal(ErrorKind.Unavailable, rig.Record().Result.Error.Kind);
     }
 
     // What another owner of the device does in its callbacks. The device calls the older owners last when it is lost, when the
@@ -243,6 +315,18 @@ public sealed class RetainedBatchLossTests
 
         Assert.Equal((typeof(GraphicsDevice).FullName, true), (e.ObjectName, batch.IsDisposed));
         memory.ThrowIfLeaks();
+    }
+
+    // Three batches after a recovery that made the first one's buffer and failed at the second's.
+    private static RetainedBatch2D[] FailTheSecondBuffer(RendererRig rig)
+    {
+        RetainedBatch2D[] batches = [.. Enumerable.Range(0, 3).Select(i => rig.NewBatch(Sprites(i, 1)))];
+        int objects = rig.Recorder.Created.Count;
+        rig.LoseDevice();
+        rig.Recorder.FailAt = rig.Recorder.Created.Count + objects - 2;
+        Assert.Equal(rig.Recorder.Error, rig.Device.Recover().Error);
+        Assert.Equal(rig.Recorder.FailAt + 1, rig.Recorder.Created.Count);
+        return batches;
     }
 
     // Draws batches where their instances are, in the order given.

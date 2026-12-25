@@ -696,6 +696,7 @@ public readonly ref struct RenderHookContext2D
 | A packet entry, drawn or not, with a material handle that isn't live | `StaleHandleException` naming the view, the packet and the entry; until materials exist, every handle but `default` |
 | A retained draw, drawn or not, whose batch was disposed after `AddRetained` | `Prepare` throws `ObjectDisposedException` naming the view, the packet and the draw; there is no plan. Disposed after `Prepare`, `Record` throws it before the first pass, naming the packet and the draw |
 | A retained draw, drawn or not, whose batch another renderer made | `Prepare` throws `ArgumentException` naming the view, the packet and the draw, after all its other checks; there is no plan |
+| A retained draw, drawn or not, whose batch has no buffer, because a recovery of the device couldn't make it | `Record` throws `ArgumentException` naming the packet and the draw, before the first pass; it looks at each draw right after its look for a disposed batch. While the device is lost, `Record` returns `Unavailable` instead. The next recovery that succeeds makes the buffer |
 | `Record` without a `Prepare` in the open frame, twice in a frame, or with a stale `CommandList` | `InvalidOperationException` (the device's own checks for the list) |
 | A stale texture view in a packet or draw | The device's `StaleHandleException` at the bind group |
 | Wrong thread; use after `Dispose`; a region index out of range | `WrongThreadException`; `ObjectDisposedException`; `ArgumentOutOfRangeException` |
