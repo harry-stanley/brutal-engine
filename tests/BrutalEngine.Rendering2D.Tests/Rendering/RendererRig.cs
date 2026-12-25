@@ -146,7 +146,7 @@ internal sealed class RendererRig : IDisposable
     /// <summary>Makes a batch with room for two instances more than it gets. The renderer disposes it, if the row doesn't.</summary>
     public RetainedBatch2D NewBatch(params ReadOnlySpan<Sprite2D> instances)
     {
-        RetainedBatch2D batch = Renderer.CreateRetainedBatch(new RetainedBatch2DOptions { Capacity = instances.Length + 2 }).Value;
+        RetainedBatch2D batch = Renderer.CreateRetainedBatch(new RetainedBatch2DOptions { Capacity = instances.Length + 2, DebugName = "Rig" }).Value;
         batch.SetInstances(instances);
         return batch;
     }

@@ -85,7 +85,7 @@ public sealed class RetainedBatchLossTests
         foreach (RetainedBatch2D batch in batches[1..])
         {
             ArgumentException e = Assert.Throws<ArgumentException>(() => Draw(rig, swapchain, batch));
-            Assert.Equal("Renderer2D.Record: the batch of retained draw 0 of packet 'World' has no buffer: a recovery of the device couldn't make it.", e.Message);
+            Assert.Equal("Renderer2D.Record: the batch of retained draw 0 of packet 'World' has no buffer: the last recovery of the device hasn't made it.", e.Message);
             Assert.Empty(rig.LastPasses());
         }
 

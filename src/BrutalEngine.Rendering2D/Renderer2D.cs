@@ -419,8 +419,8 @@ public sealed class Renderer2D : IDisposable
     /// A drawn sprite or batch has no texture (<see cref="WhiteTexture"/> is one for sprites of one colour), or one that
     /// can't be sampled. Or an image has no size, as <c>default(SwapchainImage)</c>, or a format that isn't one of the two
     /// sRGB ones. Or the batch of a retained draw, drawn or not, has no buffer, because the last recovery of the device
-    /// couldn't make it: the message names the packet and the draw, and nothing was recorded. A later recovery that
-    /// succeeds makes it.
+    /// hasn't made it: the message names the packet and the draw, and nothing was recorded. A recovery that succeeds makes
+    /// it.
     /// </exception>
     /// <exception cref="OutOfMemoryException">
     /// The device's tables, the frame's commands or, for a view that is planned again, the plan couldn't grow.
@@ -597,7 +597,7 @@ public sealed class Renderer2D : IDisposable
                 {
                     throw new ArgumentException(string.Create(
                         CultureInfo.InvariantCulture,
-                        $"Renderer2D.Record: the batch of retained draw {i} of packet '{packet.Name}' has no buffer: a recovery of the device couldn't make it."));
+                        $"Renderer2D.Record: the batch of retained draw {i} of packet '{packet.Name}' has no buffer: the last recovery of the device hasn't made it."));
                 }
             }
         }

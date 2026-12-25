@@ -23,8 +23,10 @@ namespace BrutalEngine.Rendering2D;
 /// </para>
 /// <para>
 /// Edits: a draw shows the batch as it is at <see cref="Renderer2D.Record"/>, not at <see cref="Renderer2D.Prepare"/>,
-/// which only decides by the bounds it had then whether a view shows it. When a batch is recorded, edited and recorded
-/// again in one frame of the device, both draws show the edit, because every upload of a frame comes before its draws.
+/// which only decides by the bounds it had then whether a view shows it. For a view that <see cref="Renderer2D.Record"/>
+/// plans again, because its window was resized, the bounds of that moment decide. When a batch is recorded, edited and
+/// recorded again in one frame of the device, both draws show the edit, because every upload of a frame comes before its
+/// draws.
 /// </para>
 /// <para>
 /// An instance is given as a <see cref="Sprite2D"/> in batch space, the space of <see cref="LocalBounds"/>, which each draw
@@ -155,9 +157,9 @@ public sealed unsafe class RetainedBatch2D : IDisposable
     }
 
     /// <summary>
-    /// Whether instances have changed since <see cref="Renderer2D.Record"/> last uploaded the batch. A failed upload
-    /// leaves it <see langword="true"/>. <see langword="false"/> while there is no instance: a new batch and one set to
-    /// no instances have nothing to upload.
+    /// Whether instances have changed since <see cref="Renderer2D.Record"/> last uploaded the batch, or a recovery of the
+    /// device has discarded what was uploaded. A failed upload leaves it <see langword="true"/>. <see langword="false"/>
+    /// while there is no instance: a new batch and one set to no instances have nothing to upload.
     /// </summary>
     /// <exception cref="WrongThreadException">Called from a thread other than the creating thread.</exception>
     /// <exception cref="ObjectDisposedException">The batch is disposed.</exception>
