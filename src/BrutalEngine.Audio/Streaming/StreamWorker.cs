@@ -62,6 +62,9 @@ internal sealed class StreamWorker : IDisposable
         _passMilliseconds = passMilliseconds;
     }
 
+    /// <summary>Gets the number of slots.</summary>
+    internal int Slots => _feeds.Length;
+
     /// <summary>Makes what <see cref="Add"/> hands over. The source stays the caller's until then, and none of its members is called.</summary>
     /// <param name="source">The source.</param>
     /// <param name="start">What the source is started with.</param>

@@ -31,7 +31,8 @@ internal sealed class EngineRig : IDisposable
     /// far beyond 1, where the mixer clamps them: master is turned down by <paramref name="headroom"/>, and
     /// <see cref="RenderInto"/> turns the output up again. A power of two changes no bit of a sample either way, unless the
     /// sample is so small that it is denormal once it's turned down. With <paramref name="effects"/>, those are what runs in
-    /// the setup's slots, on master too before it is turned down.
+    /// the setup's slots, on master too before it is turned down. No thread reads the streams, so a test makes the passes of
+    /// the stream worker itself, unless <paramref name="startStreams"/> starts one.
     /// </summary>
     public EngineRig(
         int maxVoices = 64,
@@ -39,7 +40,9 @@ internal sealed class EngineRig : IDisposable
         int sampleRate = 48_000,
         AudioMixerSetup? setup = null,
         float headroom = 65_536f,
-        Func<AudioEffectSettings, BusEffect?>? effects = null)
+        Func<AudioEffectSettings, BusEffect?>? effects = null,
+        int maxStreams = 1,
+        Action<Thread>? startStreams = null)
     {
         _headroom = headroom;
         _logger = new Logger(new LoggerOptions { Sinks = [_sink], MinimumLevel = LogLevel.Trace });
@@ -51,12 +54,12 @@ internal sealed class EngineRig : IDisposable
             Logger = _logger,
             Allocator = Allocator,
             MaxVoices = maxVoices,
-            MaxStreams = 1,
+            MaxStreams = maxStreams,
             CommandCapacity = commandCapacity,
             SampleRate = sampleRate,
             Setup = TurnDown(setup ?? new AudioMixerSetup(), headroom),
         };
-        Engine = AudioEngine.CreateCore(null, options, null, effects);
+        Engine = AudioEngine.CreateCore(null, options, null, effects, startStreams ?? (static _ => { }));
     }
 
     public AudioEngine Engine { get; }

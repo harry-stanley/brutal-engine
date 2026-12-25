@@ -3,10 +3,12 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using BrutalEngine.Audio.Backend;
 using BrutalEngine.Audio.Effects;
 using BrutalEngine.Audio.Internal;
 using BrutalEngine.Audio.Mixing;
+using BrutalEngine.Audio.Streaming;
 using BrutalEngine.Audio.Threading;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
@@ -84,6 +86,7 @@ public sealed class AudioEngine : IAudioEngine
     private readonly NativeRing<AudioCommand> _commands;
     private readonly NativeRing<AudioEventEntry> _events;
     private readonly ManagedRing<StreamEventEntry> _streamEvents;
+    private readonly StreamWorker _streams;
     private readonly EventList _eventList;
     private readonly CommandStaging _staging;
     private readonly VoiceTable _voices;
@@ -114,7 +117,8 @@ public sealed class AudioEngine : IAudioEngine
         AudioEngineOptions options,
         ResolvedBus[] buses,
         INativeAllocator allocator,
-        Func<AudioEffectSettings, BusEffect?>? effects)
+        Func<AudioEffectSettings, BusEffect?>? effects,
+        Action<Thread>? startStreamThread)
     {
         _owner = ThreadAffinity.CurrentThread();
         _options = options;
@@ -125,7 +129,6 @@ public sealed class AudioEngine : IAudioEngine
         int streamSlots = (int)BitOperations.RoundUpToPowerOf2((uint)(StreamEventSlotsPerStream * options.MaxStreams));
         _streamEvents = new ManagedRing<StreamEventEntry>(streamSlots);
         _scopes = new HandleAllocator(options.MaxScopes, options.MaxScopes);
-        _sources = new SourceTable((SourcesPerVoice * options.MaxVoices) + Mixer.FadeSlotsFor(options.MaxVoices));
         _buses = new BusTable(options.Setup, buses, null);
         _buses.HandOut(null);
         _effects = new EffectTable();
@@ -135,6 +138,8 @@ public sealed class AudioEngine : IAudioEngine
         BusGraph? graph = null;
         try
         {
+            _streams = new StreamWorker(options.MaxStreams, _streamEvents, _log, startStreamThread);
+            _sources = new SourceTable((SourcesPerVoice * options.MaxVoices) + Mixer.FadeSlotsFor(options.MaxVoices), _streams);
             _commands = new NativeRing<AudioCommand>(options.CommandCapacity, allocator);
             int eventSlots = (int)BitOperations.RoundUpToPowerOf2((uint)((EventSlotsPerVoice * options.MaxVoices) + ExtraEventSlots));
             _events = new NativeRing<AudioEventEntry>(eventSlots, allocator);
@@ -151,6 +156,7 @@ public sealed class AudioEngine : IAudioEngine
             _staging?.Dispose();
             _events?.Dispose();
             _commands?.Dispose();
+            _streams?.Dispose();
             _voices.Dispose();
             throw;
         }
@@ -287,49 +293,24 @@ public sealed class AudioEngine : IAudioEngine
         options.Validate();
         ThrowIfPastEnd(clip, options);
         int bus = _buses.SlotForClip(options.Bus);
-        if (!_voices.HasFreeSlot || !_sources.HasFreePlace)
+        if (!TryFindRoom(options.Priority, out Handle stolen))
         {
-            // What has finished since the last Update makes room before a voice is stolen.
-            Collect();
-        }
-
-        Handle stolen = _voices.HasFreeSlot ? default : _voices.FindCandidate(options.Priority);
-        if (!_sources.HasFreePlace || (!_voices.HasFreeSlot && stolen.IsNull))
-        {
-            Handle rejected = _voices.Reject();
-            AddFinished(rejected, AudioFinishReason.Rejected);
-            return new AudioVoice(rejected);
+            return Reject();
         }
 
         // What can fail comes first, so a call that throws steals no voice and leaves no command, reference or handle behind:
         // the staging buffer's growth, then the reference, which a Dispose of the clip on another thread can still refuse.
         _staging.EnsureRoom();
         clip.AddVoiceReference();
-        VoiceEntry entry = new() { Clip = clip, Priority = options.Priority };
-        Handle voice = stolen.IsNull ? _voices.Add(in entry) : _voices.Steal(stolen, in entry);
-        if (!stolen.IsNull)
+        VoiceSource source = new()
         {
-            AddFinished(stolen, AudioFinishReason.Stolen);
-        }
-
-        int source = _sources.Add(new VoiceSource
-        {
-            Voice = voice,
             Clip = clip,
             StartFrame = options.StartFrame,
             LoopStartFrame = options.LoopStartFrame < 0 ? clip.LoopStartFrame : options.LoopStartFrame,
             Loops = options.Loops,
             Bus = bus,
-        });
-        AudioCommand command = new() { Kind = AudioCommandKind.Play, Voice = voice, Frame = options.StartAt.Frame };
-        command.SetParameter(AudioCommand.VolumeWord, options.Volume);
-        command.SetParameter(AudioCommand.PitchWord, options.Pitch);
-        command.SetParameter(AudioCommand.PanWord, options.Pan);
-        command.SetParameter(AudioCommand.FadeWord, options.FadeInSeconds);
-        command.Parameters[AudioCommand.PausedWord] = options.StartPaused ? 1u : 0u;
-        command.Parameters[AudioCommand.SourceWord] = (uint)source;
-        _staging.Stage(in command);
-        return new AudioVoice(voice);
+        };
+        return StartVoice(source, in options, stolen);
     }
 
     /// <inheritdoc />
@@ -510,10 +491,12 @@ public sealed class AudioEngine : IAudioEngine
         ThrowIfMakesEffect("AudioEngine.Dispose");
         _disposed = true;
 
-        // Section 9's order: the device, the stream worker and sources first once they exist, then the voices' clips, then
-        // the effects: those of the graph the mixer uses by now, then the replaced ones and those it never took, with their
-        // graphs. The engine's native memory is freed last. The backend and a given allocator are borrowed and stay as they
-        // are, and the engine's own HeapAllocator is stateless, so it holds nothing more to release.
+        // Section 9's order: the device first once it exists, then the stream worker with the sources, which writes to the rings
+        // until then, then the voices' clips and rings, then the effects: those of the graph the mixer uses by now, then the
+        // replaced ones and those it never took, with their graphs. The engine's native memory is freed last. The backend and a
+        // given allocator are borrowed and stay as they are, and the engine's own HeapAllocator is stateless, so it holds
+        // nothing more to release.
+        _streams.Dispose();
         _sources.Dispose();
         _mixer.Buses.Dispose();
         _effects.Dispose();
@@ -530,6 +513,9 @@ public sealed class AudioEngine : IAudioEngine
 
     /// <summary>Gets the mixer, which the tests render through until the engine opens a device.</summary>
     internal Mixer Mixer => _mixer;
+
+    /// <summary>Gets the stream worker, whose passes a test can make itself.</summary>
+    internal StreamWorker Streams => _streams;
 
     /// <summary>Gets the number of slots in the command ring.</summary>
     internal int CommandRingCapacity => _commands.Capacity;
@@ -562,16 +548,18 @@ public sealed class AudioEngine : IAudioEngine
     internal int ScopeSlots => _scopes.MaxSlots;
 
     // The tests' seam: defaultAllocator stands in for the engine's own HeapAllocator when the options name none, and effects
-    // makes the effects that run in the buses' slots, those of SetBusEffect too, instead of BusEffect.Create.
+    // makes the effects that run in the buses' slots, those of SetBusEffect too, instead of BusEffect.Create. startStreamThread
+    // starts the stream worker's thread; one that does nothing leaves the worker's passes to the test.
     internal static AudioEngine CreateCore(
         IAudioBackend? backend,
         AudioEngineOptions options,
         INativeAllocator? defaultAllocator,
-        Func<AudioEffectSettings, BusEffect?>? effects = null)
+        Func<AudioEffectSettings, BusEffect?>? effects = null,
+        Action<Thread>? startStreamThread = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ResolvedBus[] buses = options.Validate();
-        return new AudioEngine(backend, options, buses, options.Allocator ?? defaultAllocator ?? new HeapAllocator(), effects);
+        return new AudioEngine(backend, options, buses, options.Allocator ?? defaultAllocator ?? new HeapAllocator(), effects, startStreamThread);
     }
 
     /// <summary>
@@ -724,6 +712,48 @@ public sealed class AudioEngine : IAudioEngine
         }
 
         _ = _customEffects.RemoveAll(static effect => effect.IsDisposed);
+    }
+
+    // Looks for a voice slot and a source place for a new voice, and changes nothing but what has finished. The stolen voice is
+    // the one whose slot the new voice gets; null when a slot is free.
+    private bool TryFindRoom(byte priority, out Handle stolen)
+    {
+        if (!_voices.HasFreeSlot || !_sources.HasFreePlace)
+        {
+            // What has finished since the last Update makes room before a voice is stolen.
+            Collect();
+        }
+
+        stolen = _voices.HasFreeSlot ? default : _voices.FindCandidate(priority);
+        return _sources.HasFreePlace && (_voices.HasFreeSlot || !stolen.IsNull);
+    }
+
+    private AudioVoice Reject()
+    {
+        Handle rejected = _voices.Reject();
+        AddFinished(rejected, AudioFinishReason.Rejected);
+        return new AudioVoice(rejected);
+    }
+
+    // Gives a source its voice and queues the play. Never throws behind TryFindRoom and the staging buffer's EnsureRoom.
+    private AudioVoice StartVoice(VoiceSource source, in AudioPlayOptions options, Handle stolen)
+    {
+        VoiceEntry entry = new() { Clip = source.Clip, Priority = options.Priority };
+        source.Voice = stolen.IsNull ? _voices.Add(in entry) : _voices.Steal(stolen, in entry);
+        if (!stolen.IsNull)
+        {
+            AddFinished(stolen, AudioFinishReason.Stolen);
+        }
+
+        AudioCommand command = new() { Kind = AudioCommandKind.Play, Voice = source.Voice, Frame = options.StartAt.Frame };
+        command.SetParameter(AudioCommand.VolumeWord, options.Volume);
+        command.SetParameter(AudioCommand.PitchWord, options.Pitch);
+        command.SetParameter(AudioCommand.PanWord, options.Pan);
+        command.SetParameter(AudioCommand.FadeWord, options.FadeInSeconds);
+        command.Parameters[AudioCommand.PausedWord] = options.StartPaused ? 1u : 0u;
+        command.Parameters[AudioCommand.SourceWord] = (uint)_sources.Add(in source);
+        _staging.Stage(in command);
+        return new AudioVoice(source.Voice);
     }
 
     // For a voice that ends in a call of the game: the mixer has no part in it, so the time is the one the game knows.
