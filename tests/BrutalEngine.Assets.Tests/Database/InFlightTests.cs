@@ -193,6 +193,9 @@ public sealed class InFlightTests : IDisposable
         _gates[3].WaitUntilHeld();
         _gates[4].WaitUntilHeld();
         Assert.Equal((callsForIt, 10), (Calls().Count(number => number == 2), Workers.InFlightBytes));
+
+        // Asset 1 is still held. A worker that gave up waiting at its gate would have started the others.
+        Assert.Equal(0, Workers.ArrivedCount);
     }
 
     // Asset 2 is raised, so it starts while its older entry is still in the queue. Behind that come 3 and 4, which go as well, and
@@ -361,6 +364,22 @@ public sealed class InFlightTests : IDisposable
         Assert.Equal(0, Workers.InFlightBytes);
     }
 
+    // A stream that is on its way counts nothing, so an asset that is larger than the bound doesn't wait for it.
+    [Fact]
+    public void LargerThanTheBound_StartsBesideAStream()
+    {
+        Create("1=9 2=9", max: 1, workers: 2, held: [1, 2], streams: [1]);
+        _ = Load(1);
+        Database.ProcessCompletions();
+        _gates[1].WaitUntilHeld();
+        _ = Load(2);
+        Database.ProcessCompletions();
+
+        _gates[2].WaitUntilHeld();
+
+        Assert.Equal((18, 0), (Workers.InFlightBytes, Workers.ArrivedCount));
+    }
+
     // Two workers wait for the bound, which the result of asset 1 uses up. A thread of its own owns the database, so that a
     // Dispose without an end fails only this row.
     [Fact]
@@ -444,7 +463,14 @@ public sealed class InFlightTests : IDisposable
     private static int Number(string id) => int.Parse(id[^12..], CultureInfo.InvariantCulture);
 
     private void Create(
-        string assets, long max, int workers, int[]? held = null, AssetLoaderTraits traits = default, PackCompression compression = PackCompression.None, ILogSink? sink = null)
+        string assets,
+        long max,
+        int workers,
+        int[]? held = null,
+        AssetLoaderTraits traits = default,
+        PackCompression compression = PackCompression.None,
+        ILogSink? sink = null,
+        int[]? streams = null)
     {
         foreach (int number in held ?? [])
         {
@@ -453,28 +479,27 @@ public sealed class InFlightTests : IDisposable
 
         _workerCount = workers;
         _logger = new Logger(new LoggerOptions { Sinks = [sink ?? _log] });
+        LoadScript load = (in AssetLoadContext context) =>
+        {
+            int number = Number(context.Id.ToString());
+            _gates.GetValueOrDefault(number)?.Hold();
+            return _scripts.GetValueOrDefault(number)?.Invoke(in context);
+        };
         _heroes = new TestLoader("hero")
         {
             TraitsToGive = traits,
             OnRelease = (hero, _) => _onRelease?.Invoke(Number(hero.Name)),
-            OnLoad = (in AssetLoadContext context) =>
-            {
-                int number = Number(context.Id.ToString());
-                _gates.GetValueOrDefault(number)?.Hold();
-                return _scripts.GetValueOrDefault(number)?.Invoke(in context);
-            },
+            OnLoad = load,
         };
         PackEntry[] entries =
         [
-            .. assets.Split(' ').Select(asset => asset.Split('=')).Select(asset => Entry(int.Parse(asset[0], CultureInfo.InvariantCulture), "hero") with
-            {
-                Content = new byte[int.Parse(asset[1], CultureInfo.InvariantCulture)],
-                Compression = compression,
-            }),
+            .. assets.Split(' ').Select(asset => asset.Split('=').Select(part => int.Parse(part, CultureInfo.InvariantCulture)).ToArray()).Select(asset =>
+                Entry(asset[0], streams?.Contains(asset[0]) == true ? "strm" : "hero") with { Content = new byte[asset[1]], Compression = compression }),
         ];
         _pack = AssetPack.Open(new MemoryStream(PackWriter.Write(entries)), "game.bepack").Value;
         _created = AssetDatabase.Create(new() { Logger = _logger, WorkerCount = workers, MaxInFlightBytes = max }).Value;
         _created.RegisterLoader(_heroes);
+        _created.RegisterLoader(new TestLoader("strm") { TraitsToGive = new() { Content = AssetContentMode.Stream }, OnLoad = load });
         _created.MountPack(_pack).ThrowIfFailed();
     }
 
