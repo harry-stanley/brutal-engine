@@ -45,6 +45,7 @@ public sealed class Shader2D : IDisposable
     /// <param name="bindings">The bindings, ascending by set, then binding, each once. They are copied.</param>
     /// <param name="pushConstantSize">The size of the push constants in bytes, or 0 for none.</param>
     /// <param name="pushConstantStages">The stages that use the push constants.</param>
+    /// <param name="set">The set that makes the shader, or <see langword="null"/> for none.</param>
     /// <remarks>
     /// Nothing is checked: whoever reads a cooked shader has done that. Only the order of the bindings is asserted, in a
     /// debug build.
@@ -54,7 +55,8 @@ public sealed class Shader2D : IDisposable
         ReadOnlySpan<ShaderEntryPoint2D> entryPoints,
         ReadOnlySpan<ShaderBinding2D> bindings,
         int pushConstantSize,
-        ShaderStages pushConstantStages)
+        ShaderStages pushConstantStages,
+        MaterialSet2D? set = null)
     {
         Debug.Assert(AreInOrder(bindings), "The bindings must ascend by set, then binding, each once.");
         _owner = ThreadAffinity.CurrentThread();
@@ -63,7 +65,13 @@ public sealed class Shader2D : IDisposable
         _bindings = bindings.ToArray();
         _pushConstantSize = pushConstantSize;
         _pushConstantStages = pushConstantStages;
+        Set = set;
     }
+
+    /// <summary>
+    /// The set that made the shader, the only one whose materials can use it, or <see langword="null"/>. Checks nothing.
+    /// </summary>
+    internal MaterialSet2D? Set { get; }
 
     /// <summary>Gets the name that messages give the shader. It still answers after <see cref="Dispose"/>.</summary>
     /// <exception cref="WrongThreadException">The calling thread isn't the one that made the shader.</exception>
