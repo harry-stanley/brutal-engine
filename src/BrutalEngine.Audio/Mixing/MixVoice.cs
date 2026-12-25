@@ -86,6 +86,12 @@ internal unsafe struct MixVoice
     /// </summary>
     internal bool IsStolen;
 
+    /// <summary>
+    /// Whether the stream's ring had too few frames when the voice last played, so the next block without enough goes on with the
+    /// same gap.
+    /// </summary>
+    internal bool IsStarved;
+
     /// <summary>The state the owner thread was last told.</summary>
     internal AudioVoiceState Reported;
 

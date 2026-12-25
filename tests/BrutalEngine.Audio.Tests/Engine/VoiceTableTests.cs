@@ -41,13 +41,14 @@ public sealed class VoiceTableTests : IDisposable
     public void CollectFinished_EndsVoicesWithoutAClip()
     {
         EventList events = new(4);
+        using NativeRing<AudioEventEntry> underruns = new(2, _memory);
         ManagedRing<StreamEventEntry> failures = new(2);
         Handle over = _table.Add(new VoiceEntry { Priority = 3 });
         Handle playing = _table.Add(new VoiceEntry { Priority = 7 });
         _table.Report(over, AudioVoiceState.Finished, AudioFinishReason.Failed, 500);
 
-        _table.CollectFinished(events, failures, default);
-        _table.CollectFinished(events, failures, default);
+        _table.CollectFinished(events, underruns, failures, default);
+        _table.CollectFinished(events, underruns, failures, default);
         events.Swap();
 
         AudioEvent finished = new(AudioEventKind.VoiceFinished, new AudioVoice(over), AudioFinishReason.Failed, new AudioTime(500), null);

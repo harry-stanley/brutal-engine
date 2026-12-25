@@ -7,10 +7,10 @@ namespace BrutalEngine.Audio.Internal;
 /// (docs/design/audio.md section 4, "Back to the game"): a kind, a voice, a frame and a bus index, with no managed
 /// reference.
 /// </summary>
-/// <remarks>The kinds arrive with the events that use them. A value copied by the rings.</remarks>
+/// <remarks>A value copied by the rings.</remarks>
 internal struct AudioEventEntry
 {
-    /// <summary>What happened.</summary>
+    /// <summary>What happened, an <see cref="AudioEventKind"/>.</summary>
     internal int Kind;
 
     /// <summary>The bus the event concerns, as an index into the engine's bus table.</summary>

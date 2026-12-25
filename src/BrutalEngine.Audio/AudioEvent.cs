@@ -14,7 +14,7 @@ namespace BrutalEngine.Audio;
 /// does, so this can be up to one block after <see cref="IAudioEngine.Time"/>. A voice that was rejected or stolen
 /// finishes in the play that did it, at the <see cref="IAudioEngine.Time"/> of that moment, although a stolen one still fades
 /// out. The failure of a stream has the <see cref="IAudioEngine.Time"/> that the game knew when the engine found it: the
-/// voice still plays what it has, and its own end comes later.
+/// voice still plays what it has, and its own end comes later. For a stream that has run dry it is the first silent frame.
 /// </param>
 /// <param name="Error">
 /// What failed, for <see cref="AudioEventKind.StreamFailed"/>; <see langword="null"/> with any other kind, also for the voice

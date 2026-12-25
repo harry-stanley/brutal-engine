@@ -53,8 +53,8 @@ namespace BrutalEngine.Audio;
 /// them), keeps its new size, and logs the first growth once, at <c>Warning</c> in the <c>Audio</c> category. Apart from a
 /// growth and a call that throws, <see cref="Update"/>, <see cref="Events"/>, the play of a clip, the calls that take a voice and
 /// those that find a bus allocate nothing. An update that disposes replaced buses and effects frees their memory. The play of a
-/// stream allocates its ring, 128 KiB of native memory that the update frees which finds its source disposed, a small record, and the
-/// stream thread when it is the first.
+/// stream allocates its ring, 128 KiB of native memory that is freed once its source is disposed, a small record, and the stream
+/// thread when it is the first.
 /// <see cref="Setup"/> allocates when it is first read after a change.
 /// <see cref="Dispose"/> frees the native memory.
 /// </para>
@@ -152,7 +152,7 @@ public sealed class AudioEngine : IAudioEngine
 
             // Throws when a sink of the logger runs out of memory. It comes before the mixer, which isn't freed below.
             WarnOfMissingFactories(buses, graph);
-            _mixer = new Mixer(_commands, _voices, _sources, _effects, graph, _outputFormat.SampleRate, allocator);
+            _mixer = new Mixer(_commands, _events, _voices, _sources, _effects, graph, _outputFormat.SampleRate, allocator);
         }
         catch
         {
@@ -629,8 +629,8 @@ public sealed class AudioEngine : IAudioEngine
     /// <summary>Gets the number of events that fit between two updates.</summary>
     internal int EventRoom => _eventList.Room;
 
-    /// <summary>Gets the number of events that found no room, over the engine's life, the stream worker's included.</summary>
-    internal long DroppedEvents => _eventList.DroppedCount + _streamEvents.DroppedCount;
+    /// <summary>Gets the number of events that found no room, over the engine's life, the mixer's and the stream worker's included.</summary>
+    internal long DroppedEvents => _eventList.DroppedCount + _events.DroppedCount + _streamEvents.DroppedCount;
 
     /// <summary>Gets what the owner thread notes of the voice in a slot.</summary>
     /// <param name="voice">A voice this engine issued.</param>
@@ -816,7 +816,7 @@ public sealed class AudioEngine : IAudioEngine
     // The mixer is done with a voice's clip before it reports the voice finished, so in this order one call sees both.
     private void Collect()
     {
-        _voices.CollectFinished(_eventList, _streamEvents, _time);
+        _voices.CollectFinished(_eventList, _events, _streamEvents, _time);
         _sources.CollectDone();
     }
 

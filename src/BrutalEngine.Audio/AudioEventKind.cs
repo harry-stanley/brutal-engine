@@ -21,4 +21,11 @@ public enum AudioEventKind
     /// wrong. The voice still plays the frames its source gave before, and finishes with <see cref="AudioFinishReason.Failed"/>.
     /// </summary>
     StreamFailed = 2,
+
+    /// <summary>
+    /// A stream has run dry: its source was too slow, so its voice is silent until more frames come, and then goes on where it
+    /// was. <see cref="AudioEvent.Voice"/> is the voice, and <see cref="AudioEvent.Time"/> the first silent frame. A gap gives
+    /// one event, however long it is.
+    /// </summary>
+    StreamUnderrun = 3,
 }

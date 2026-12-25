@@ -4,7 +4,9 @@ using System.Linq;
 using System.Threading;
 using BrutalEngine.Audio.Tests.Engine;
 using BrutalEngine.Core;
+using CsCheck;
 using Xunit;
+using static BrutalEngine.Audio.Mixing.Mixer;
 using static BrutalEngine.Audio.Tests.Streaming.StreamVoiceTests;
 
 namespace BrutalEngine.Audio.Tests.Streaming;
@@ -110,6 +112,38 @@ public sealed class StreamPlayTests
 
         Assert.Equal(rig.RecordOf(clip).Bus, rig.RecordOf(voice).Bus);
         Assert.Equal(Wave(0) * (isListed && named is null ? 0.5f : 1f), samples[0]);
+    }
+
+    // The slots a new stream can't have: the engine's only one for streams, or all voices with a higher priority.
+    [Theory]
+    [InlineData("streams", 255, false, false)]
+    [InlineData("streams", 0, true, false)]
+    [InlineData("streams", 128, true, true)]
+    [InlineData("voices", 127, false, false)]
+    public void NoSlot_Rejects(string full, byte priority, bool throws, bool logIsFull)
+    {
+        using EngineRig rig = new(maxVoices: 2);
+        ScriptedSource first = Source(2, 48_000, 100_000);
+        AudioVoice[] voices = [full == "streams" ? rig.Engine.Play(first, new AudioPlayOptions()) : rig.PlayMany(rig.Clip(), 1)[0], rig.PlayMany(rig.Clip(), 1)[0]];
+        List<string> calls = [];
+        ScriptedSource source = new("a", calls, 100) { OnDispose = throws ? () => throw new NotSupportedException("can't") : null };
+        rig.LogIsFull = logIsFull;
+        int blocks = rig.Allocator.Allocations;
+
+        AudioVoice rejected = rig.Engine.Play(source, new AudioPlayOptions { Priority = priority });
+
+        rig.LogIsFull = false;
+        Assert.Equal(["a Dispose"], calls);
+        Assert.Equal([Environment.CurrentManagedThreadId], source.Threads);
+        Assert.Equal((AudioVoiceState.Finished, blocks), (rig.Engine.GetState(rejected), rig.Allocator.Allocations));
+        Assert.Equal((1, 0, 2), (rig.Engine.VoicesRejected, rig.Engine.VoicesStolen, rig.Engine.StagedCommands));
+        Assert.All(voices, voice => Assert.True(rig.Engine.IsPlaying(voice)));
+        Assert.Equal(
+            throws && !logIsFull ? [$"Error Audio: The stream source {typeof(ScriptedSource)} threw when it was disposed: System.NotSupportedException: can't"] : [],
+            rig.Log.Select(entry => entry.Split('\n')[0].TrimEnd('\r')));
+        rig.Engine.Update();
+        Assert.Equal([Finished(rejected, AudioFinishReason.Rejected, 0)], rig.Engine.Events.ToArray());
+        Assert.Equal(0, first.Disposals);
     }
 
     [Theory]
@@ -326,5 +360,127 @@ public sealed class StreamPlayTests
         Assert.Empty(rig.Engine.Events.ToArray());
         Assert.Equal((0, 1), (rig.StreamEventCount, source.Disposals));
         Assert.True(rig.Engine.IsPlaying(next));
+    }
+
+    [Fact]
+    public void RandomVoices_StayConsistent()
+    {
+        Dictionary<string, int> ends = [];
+
+        // What a step does, and a number that picks its values.
+        Gen.Select(Gen.Int[0, 12], Gen.Int[0, 9_999]).Array[120].Sample(
+            steps =>
+            {
+                using EngineRig rig = new(maxVoices: 3, maxStreams: 2);
+                int blocks = rig.EngineMemory.LiveAllocationCount;
+                AudioClip clip = rig.Clip(700);
+                List<Played> played = [];
+                int waiting = 0;
+                foreach ((int step, int number) in steps)
+                {
+                    Played? some = played.Count == 0 ? null : played[^(1 + (number % Math.Min(4, played.Count)))];
+                    AudioPlayOptions options = new() { Priority = (byte)(number % 3 * 127), StartPaused = number % 13 == 0, Pitch = number % 2 == 0 ? 1f : 1.7f };
+                    switch (step)
+                    {
+                        case 0 or 1:
+                            played.Add(new Played(null, false) { Voice = rig.Engine.Play(clip, options) });
+                            break;
+                        case < 6:
+                            Played stream = new((number % 5) switch { 0 => 0, 1 => 300, 2 => 4_096, 3 => 9_000, _ => 60_000 }, number % 7 == 0);
+                            stream.Voice = rig.Engine.Play(stream.Source!, options);
+                            Assert.Equal(rig.Engine.IsPlaying(stream.Voice) ? 0 : 1, stream.Source!.Disposals);
+                            played.Add(stream);
+                            break;
+                        case 6 when some is not null:
+                            some.IsStopped |= rig.Engine.Stop(some.Voice);
+                            break;
+                        case 7 when some is not null:
+                            _ = rig.Engine.SetPaused(some.Voice, number % 3 == 0);
+                            break;
+                        case 8 or 9:
+                            rig.Engine.Streams.RunOnce();
+                            break;
+                        case 10 or 11:
+                            _ = rig.Render(BlockFrames * (1 + (number % 20)));
+                            break;
+                        default:
+                            Update();
+                            break;
+                    }
+
+                    // 76 events fit between two updates. A step brings two at most, and the voices from before seven more.
+                    if (++waiting == 30)
+                    {
+                        Update();
+                    }
+
+                    // No source is disposed under a voice that still plays.
+                    Assert.All(played, one => Assert.False(rig.Engine.IsPlaying(one.Voice) && one.Source?.Disposals > 0));
+                }
+
+                played.ForEach(one => one.IsStopped |= rig.Engine.Stop(one.Voice));
+                for (int i = 0; i < 4; i++)
+                {
+                    Update();
+                    rig.Engine.Streams.RunOnce();
+                    _ = rig.Render(BlockFrames * 2);
+                }
+
+                Assert.All(played, one => Assert.Equal((1, 1), (one.Ends, one.Source?.Disposals ?? 1)));
+                Assert.Equal((0, blocks), (rig.Engine.LiveVoices, rig.EngineMemory.LiveAllocationCount));
+                Assert.Equal((0, 0), (rig.Engine.Sources.FindStreamSlot(), rig.Engine.DroppedEvents));
+
+                void Update()
+                {
+                    waiting = 0;
+                    rig.Engine.Update();
+                    foreach (AudioEvent e in rig.Engine.Events)
+                    {
+                        // None comes behind the end of its voice.
+                        Played one = Assert.Single(played, one => one.Voice == e.Voice);
+                        Assert.Equal(0, one.Ends);
+                        Assert.True(e.Kind == AudioEventKind.VoiceFinished || one.Source is not null);
+                        Assert.Equal(e.Kind == AudioEventKind.StreamFailed ? new EngineError(ErrorKind.Io, "disk gone") : null, e.Error);
+                        one.Failures += e.Kind == AudioEventKind.StreamFailed ? 1 : 0;
+                        if (e.Kind == AudioEventKind.VoiceFinished)
+                        {
+                            one.Ends++;
+                            Assert.True(e.Reason != AudioFinishReason.Stopped || one.IsStopped);
+                            Assert.True(e.Reason != AudioFinishReason.Ended || !one.Fails);
+                            Assert.True(one.Failures <= (one.Fails ? 1 : 0) && (e.Reason != AudioFinishReason.Failed || one.Failures == 1));
+                            string end = $"{(one.Source is null ? "clip" : "stream")} {e.Reason}";
+                            ends[end] = ends.GetValueOrDefault(end) + 1;
+                        }
+                    }
+
+                    Assert.All(played, one => Assert.Equal(one.Ends == 0, rig.Engine.IsPlaying(one.Voice)));
+                }
+            },
+            iter: 300,
+            threads: 1);
+
+        // The run has met every way in which a voice ends.
+        Assert.All(
+            (string[])["clip Ended", "clip Stopped", "clip Stolen", "clip Rejected", "stream Ended", "stream Stopped", "stream Stolen", "stream Rejected", "stream Failed"],
+            end => Assert.True(ends.GetValueOrDefault(end) > 40, $"Only {ends.GetValueOrDefault(end)} times: {end}."));
+    }
+
+    /// <summary>A voice that was played: a clip, or a stream of some frames, which can fail in the read that would give the last ones.</summary>
+    private sealed class Played(int? frames, bool fails)
+    {
+        public ScriptedSource? Source { get; } = frames is not int length ? null : new("a", null, length)
+        {
+            OnRead = (before, given) => fails && before + given == length ? new EngineError(ErrorKind.Io, "disk gone") : given,
+        };
+
+        public bool Fails => fails;
+
+        public AudioVoice Voice { get; set; }
+
+        public bool IsStopped { get; set; }
+
+        public int Ends { get; set; }
+
+        public int Failures { get; set; }
     }
 }

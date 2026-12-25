@@ -108,6 +108,7 @@ BrutalEngine.Audio.AudioEvent.Voice.init -> void
 BrutalEngine.Audio.AudioEventKind
 BrutalEngine.Audio.AudioEventKind.None = 0 -> BrutalEngine.Audio.AudioEventKind
 BrutalEngine.Audio.AudioEventKind.StreamFailed = 2 -> BrutalEngine.Audio.AudioEventKind
+BrutalEngine.Audio.AudioEventKind.StreamUnderrun = 3 -> BrutalEngine.Audio.AudioEventKind
 BrutalEngine.Audio.AudioEventKind.VoiceFinished = 1 -> BrutalEngine.Audio.AudioEventKind
 BrutalEngine.Audio.AudioFinishReason
 BrutalEngine.Audio.AudioFinishReason.ClipDisposed = 6 -> BrutalEngine.Audio.AudioFinishReason

@@ -182,12 +182,14 @@ internal sealed unsafe class VoiceTable : IDisposable
     /// <summary>
     /// Ends every live voice the audio side has reported finished: notes the reason, frees the handle and adds the event. The
     /// reference on the clip, and a stream's ring, go with <see cref="SourceTable.CollectDone"/>. Also adds an event for each
-    /// failure of a live voice's stream, before the end of the voice.
+    /// underrun and failure of a live voice's stream, before the end of the voice.
     /// </summary>
     /// <param name="events">Where the events go, those of finished voices in the order of the slots.</param>
+    /// <param name="underruns">What the audio side reports besides; the calling thread is its consumer.</param>
     /// <param name="failures">What the stream worker reports; the calling thread is its consumer.</param>
     /// <param name="now">The time that a failure's event gets.</param>
-    internal void CollectFinished(EventList events, ManagedRing<StreamEventEntry> failures, AudioTime now)
+    internal void CollectFinished(
+        EventList events, NativeRing<AudioEventEntry> underruns, ManagedRing<StreamEventEntry> failures, AudioTime now)
     {
         foreach (ref VoiceEntry entry in _entries.AsSpan())
         {
@@ -199,9 +201,9 @@ internal sealed unsafe class VoiceTable : IDisposable
             ulong word = ReadWord(entry.Voice);
             if (IsReportOn(entry.Voice, word) && StateOf(word) == AudioVoiceState.Finished)
             {
-                // The worker reports a failure before the audio side can see it, so that of a voice which finished for it is there
-                // by now, and its handle isn't free yet.
-                CollectFailures(events, failures, now);
+                // The audio side reports an underrun before the end of its voice, and the worker a failure before the audio side
+                // can see it, so those of a finished voice are there by now, and its handle isn't free yet.
+                CollectOthers(events, underruns, failures, now);
 
                 // Sound: as for the word, whose read came first. The audio side writes the frame again only for the slot's next
                 // voice.
@@ -215,7 +217,7 @@ internal sealed unsafe class VoiceTable : IDisposable
             }
         }
 
-        CollectFailures(events, failures, now);
+        CollectOthers(events, underruns, failures, now);
     }
 
     /// <summary>
@@ -249,9 +251,21 @@ internal sealed unsafe class VoiceTable : IDisposable
         _frames = null;
     }
 
-    // A voice can be stopped or stolen while the worker is in the read that fails. No event tells of one that is gone.
-    private void CollectFailures(EventList events, ManagedRing<StreamEventEntry> failures, AudioTime now)
+    // A voice can be stolen behind its underrun, and stopped or stolen while the worker is in the read that fails. No event tells
+    // of one that is gone.
+    private void CollectOthers(
+        EventList events, NativeRing<AudioEventEntry> underruns, ManagedRing<StreamEventEntry> failures, AudioTime now)
     {
+        while (underruns.TryRead(out AudioEventEntry entry))
+        {
+            if (_handles.IsValid(entry.Voice))
+            {
+                AudioEvent underrun = new(
+                    (AudioEventKind)entry.Kind, new AudioVoice(entry.Voice), AudioFinishReason.None, new AudioTime(entry.Frame), null);
+                events.Add(in underrun);
+            }
+        }
+
         while (failures.TryRead(out StreamEventEntry failure))
         {
             if (_handles.IsValid(failure.Voice.Value))

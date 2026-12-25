@@ -150,6 +150,32 @@ public sealed class SourceTableTests : IDisposable
     }
 
     [Fact]
+    public void StreamSlots_GoUpToTheMostStreams()
+    {
+        // 64 is the highest MaxStreams.
+        using StreamWorker streams = new(64, new ManagedRing<StreamEventEntry>(2), _logger.CreateCategory("Audio"), static _ => { });
+        using SourceTable table = new(64, streams);
+        int[] places = new int[64];
+        for (int slot = 0; slot < places.Length; slot++)
+        {
+            Assert.Equal(slot, table.FindStreamSlot());
+            StreamRing ring = new(_memory);
+            streams.Add(slot, default, streams.Prepare(new ScriptedSource("a", null, 0), default, ring));
+            places[slot] = table.Add(new VoiceSource { Ring = ring, StreamSlot = slot });
+        }
+
+        Assert.Equal(-1, table.FindStreamSlot());
+
+        table.Finish(places[40]);
+        table.CollectDone();
+        streams.RunOnce();
+        table.CollectDone();
+
+        Assert.Equal(40, table.FindStreamSlot());
+        streams.Dispose();
+    }
+
+    [Fact]
     public void PlacesInUse_DoNotAllocate()
     {
         using SourceTable table = new(8, _streams);
