@@ -12,6 +12,8 @@ using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Memory;
 using BrutalEngine.Text.Interop;
+using BrutalEngine.Text.Tests.Unicode;
+using BrutalEngine.Text.Unicode;
 using Xunit;
 
 namespace BrutalEngine.Text.Tests;
@@ -24,6 +26,11 @@ public sealed partial class TextSystemTests
 {
     private const string PinnedVersion = "2.14.3";
     private const string DisposeMember = "TextSystem.Dispose";
+
+    // The first two blocks that Create allocates: the line-break table's and FreeType's memory record.
+    private const int TableBlock = 0;
+    private const int RecordBlock = 1;
+    private const int TableSize = 36_224;
 
     // Creation calls these itself; ImportBinding binds the rest.
     private static readonly string[] _calledByCreate = ["FT_Add_Default_Modules", "FT_Library_Version", "FT_New_Library"];
@@ -53,8 +60,8 @@ public sealed partial class TextSystemTests
 
     /// <summary>
     /// Each allocation a successful Create makes, counted from 1, with each exception it fails with: the one
-    /// <see cref="INativeAllocator"/> documents, and another. The first, whose exception reaches Create itself, also
-    /// fails with the two that mean a missing library when FreeType's imports throw them.
+    /// <see cref="INativeAllocator"/> documents, and another. The first two, whose exceptions reach Create itself, also
+    /// fail with the two that mean a missing library when FreeType's imports throw them.
     /// </summary>
     public static TheoryData<int, Type> AllocationsOfCreate()
     {
@@ -67,8 +74,12 @@ public sealed partial class TextSystemTests
             rows.Add(call, typeof(InvalidOperationException));
         }
 
-        rows.Add(1, typeof(DllNotFoundException));
-        rows.Add(1, typeof(EntryPointNotFoundException));
+        foreach (int call in (int[])[TableBlock + 1, RecordBlock + 1])
+        {
+            rows.Add(call, typeof(DllNotFoundException));
+            rows.Add(call, typeof(EntryPointNotFoundException));
+        }
+
         return rows;
     }
 
@@ -91,9 +102,11 @@ public sealed partial class TextSystemTests
 
         using TextSystem system = Create(allocator);
 
-        // The memory record, the library, and at least one block for each of FreeType's many modules.
-        Assert.True(allocator.LiveAllocationCount > 10, allocator.CreateLeakReport());
-        Assert.All(allocator.GetLiveAllocations(), allocation => Assert.Equal((nuint)16, allocation.Alignment));
+        // The line-break table, then what FreeType uses: the memory record, the library, and at least one block for each
+        // of its many modules.
+        NativeAllocationInfo[] blocks = allocator.GetLiveAllocations();
+        Assert.Equal((nuint)TableSize, Assert.Single(blocks, block => block.Alignment != 16).ByteCount);
+        Assert.True(blocks.Length - 1 > 10, allocator.CreateLeakReport());
         system.Dispose();
         allocator.ThrowIfLeaks();
     }
@@ -162,6 +175,94 @@ public sealed partial class TextSystemTests
         Assert.True(result.IsFailure);
         Assert.Equal(ErrorKind.OutOfMemory, result.Error.Kind);
         tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
+    public void Create_LoadsTheLineBreakTable()
+    {
+        using TextSystem system = Create(NewAllocator());
+
+        Assert.Equal(LineBreakClass.Id, LineBreaksOf(system).Get(0x4E00).Class);
+        Assert.Equal(LineBreakClass.Zwj, LineBreaksOf(system).Get(0x200D).Class);
+    }
+
+    // The table is loaded before FreeType is started, so every later step has it to free.
+    [Theory]
+    [InlineData("the table is refused", ErrorKind.InvalidData)]
+    [InlineData("no memory for the table", ErrorKind.OutOfMemory)]
+    [InlineData("no memory for the memory record", ErrorKind.OutOfMemory)]
+    [InlineData("no memory for the library", ErrorKind.OutOfMemory)]
+    [InlineData("no memory for a module", ErrorKind.OutOfMemory)]
+    [InlineData("a binding call reports an error", ErrorKind.Native)]
+    [InlineData("a binding call throws", ErrorKind.Unavailable)]
+    public void FailedStep_FreesTheTable(string step, ErrorKind expected)
+    {
+        TrackingAllocator tracking = NewAllocator();
+        int failingCall = step switch
+        {
+            "no memory for the table" => 1,
+            "no memory for the memory record" => 2,
+            "no memory for the library" => 3,
+            "no memory for a module" => 4,
+            _ => 0,
+        };
+        ScriptedAllocator allocator = new(tracking) { FailingCall = failingCall };
+
+        Result<TextSystem> result = TextSystem.CreateCore(
+            new TextSystemOptions { Allocator = allocator },
+            ImportBinding.BindDoneLibrary,
+            library => step switch
+            {
+                "a binding call reports an error" => EngineError.Native(7, "A binding call failed."),
+                "a binding call throws" => throw new DllNotFoundException("No 'freetype'."),
+                _ => ImportBinding.BindAll(library),
+            },
+            step == "the table is refused" ? BrokenTable : LineBreakTable.OpenFile);
+        result.GetValueOrDefault(null!)?.Dispose();
+
+        Assert.True(result.IsFailure);
+        Assert.Equal(expected, result.Error.Kind);
+        if (failingCall == 1)
+        {
+            Assert.Equal((nuint)TableSize, allocator.FailedByteCount);
+            Assert.Empty(allocator.Allocated);
+            Assert.Empty(allocator.Freed);
+        }
+        else
+        {
+            Assert.Equal((nuint)TableSize, allocator.Allocated[TableBlock].ByteCount);
+            Assert.Single(allocator.Freed, allocator.Allocated[TableBlock].Address);
+        }
+
+        if (expected == ErrorKind.InvalidData)
+        {
+            // Refused before FreeType gets any memory.
+            _ = Assert.Single(allocator.Allocated);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Theory]
+    [InlineData(true, ErrorKind.InvalidData)]
+    [InlineData(false, ErrorKind.Native)]
+    public void Create_FailsAndTheTableCannotBeFreed_ReturnsItsErrorAndLogsTheFree(bool isRefused, ErrorKind expected)
+    {
+        TrackingAllocator tracking = NewAllocator();
+        ScriptedAllocator allocator = new(tracking) { RefusedBlock = TableBlock };
+        RecordingSink sink = new();
+        using Logger logger = NewLogger(sink);
+
+        Result<TextSystem> result = TextSystem.CreateCore(
+            new TextSystemOptions { Allocator = allocator, Logger = logger },
+            ImportBinding.BindDoneLibrary,
+            _ => EngineError.Native(7, "A binding call failed."),
+            isRefused ? BrokenTable : LineBreakTable.OpenFile);
+
+        Assert.Equal(expected, result.Error.Kind);
+        AssertRefusedFreeLogged(sink, "Injected free failure 1.");
+        Assert.Equal((nuint)TableSize, allocator.Allocated[TableBlock].ByteCount);
+        AssertOnlyOneIsLeft(tracking, allocator, TableBlock);
     }
 
     [Fact]
@@ -239,7 +340,7 @@ public sealed partial class TextSystemTests
     public void Create_FailsAndTheRecordCannotBeFreed_ReturnsItsErrorAndLogsTheFree()
     {
         TrackingAllocator tracking = NewAllocator();
-        ScriptedAllocator allocator = new(tracking) { RefuseRecordFree = true };
+        ScriptedAllocator allocator = new(tracking) { RefusedBlock = RecordBlock };
         RecordingSink sink = new();
         using Logger logger = NewLogger(sink);
         var expected = EngineError.Native(7, "A binding call failed.");
@@ -249,7 +350,7 @@ public sealed partial class TextSystemTests
 
         Assert.Equal(expected, result.Error);
         AssertRefusedFreeLogged(sink, "Injected free failure 1.");
-        AssertOnlyTheRecordIsLeft(tracking, allocator);
+        AssertOnlyOneIsLeft(tracking, allocator, RecordBlock);
     }
 
     // A missing library, or a missing FT_Done_Library, must show before there's a library to close.
@@ -430,7 +531,27 @@ public sealed partial class TextSystemTests
         allocator.ReleaseFreed();
 
         Assert.Equal(tracking.TotalAllocationCount, allocator.Freed.Count);
-        Assert.Equal(allocator.FirstAllocated, allocator.Freed[^1]);
+        Assert.Equal(allocator.Allocated[RecordBlock].Address, allocator.Freed[^1]);
+        tracking.ThrowIfLeaks();
+    }
+
+    // Before the library is closed, the order of the design note.
+    [Fact]
+    public void Dispose_FreesTheTable()
+    {
+        TrackingAllocator tracking = NewAllocator();
+        ScriptedAllocator allocator = new(tracking);
+        TextSystem system = Create(allocator);
+        (nint table, nuint byteCount) = allocator.Allocated[TableBlock];
+        int freedByCreate = allocator.Freed.Count;
+        Assert.Equal((nuint)TableSize, byteCount);
+        Assert.DoesNotContain(table, allocator.Freed);
+
+        system.Dispose();
+        system.Dispose();
+
+        Assert.Equal(table, allocator.Freed[freedByCreate]);
+        Assert.Single(allocator.Freed, table);
         tracking.ThrowIfLeaks();
     }
 
@@ -438,10 +559,12 @@ public sealed partial class TextSystemTests
     [InlineData(0)]
     [InlineData(1)]
     [InlineData(2)]
-    [InlineData(0, true)]
-    public void DisposeOrFailedCreate_LetsTheAllocatorGo(int failingCall, bool refuseRecordFree = false)
+    [InlineData(3)]
+    [InlineData(0, TableBlock)]
+    [InlineData(0, RecordBlock)]
+    public void DisposeOrFailedCreate_LetsTheAllocatorGo(int failingCall, int refusedBlock = -1)
     {
-        WeakReference allocator = CreateAndDispose(failingCall, refuseRecordFree);
+        WeakReference allocator = CreateAndDispose(failingCall, refusedBlock);
 
         for (int i = 0; i < 10 && allocator.IsAlive; i++)
         {
@@ -471,21 +594,28 @@ public sealed partial class TextSystemTests
         allocator.ThrowIfLeaks();
     }
 
-    [Fact]
-    public void Dispose_AllocatorRefusesAFree_LogsItAndFreesTheRest()
+    // The first block that Dispose frees is the line-break table, the second one of FreeType's. INativeAllocator names no
+    // exception for a refused free, so the table's is refused with two.
+    [Theory]
+    [InlineData(0, true, typeof(InvalidOperationException))]
+    [InlineData(0, true, typeof(NotSupportedException))]
+    [InlineData(1, false, typeof(InvalidOperationException))]
+    public void Dispose_AllocatorRefusesAFree_LogsItAndFreesTheRest(int freesBefore, bool isTheTable, Type refusal)
     {
         TrackingAllocator tracking = NewAllocator();
-        ScriptedAllocator allocator = new(tracking);
+        ScriptedAllocator allocator = new(tracking) { Refusal = refusal };
         RecordingSink sink = new();
         using Logger logger = NewLogger(sink);
         TextSystem system = TextSystem.Create(new TextSystemOptions { Allocator = allocator, Logger = logger }).Value;
 
+        allocator.FreesToAllow = freesBefore;
         allocator.FreesToRefuse = 1;
         system.Dispose();
 
         AssertRefusedFreeLogged(sink, "Injected free failure 1.");
-        Assert.Equal(1, tracking.LiveAllocationCount);
-        Assert.Equal(allocator.FirstAllocated, allocator.Freed[^1]);
+        NativeAllocationInfo left = Assert.Single(tracking.GetLiveAllocations());
+        Assert.Equal(isTheTable, left.Address == allocator.Allocated[TableBlock].Address);
+        Assert.Equal(allocator.Allocated[RecordBlock].Address, allocator.Freed[^1]);
     }
 
     [Fact]
@@ -509,7 +639,7 @@ public sealed partial class TextSystemTests
     public void Dispose_AllocatorRefusesToFreeTheRecord_LogsItAndFreesTheRest()
     {
         TrackingAllocator tracking = NewAllocator();
-        ScriptedAllocator allocator = new(tracking) { RefuseRecordFree = true };
+        ScriptedAllocator allocator = new(tracking) { RefusedBlock = RecordBlock };
         RecordingSink sink = new();
         using Logger logger = NewLogger(sink);
         TextSystem system = TextSystem.Create(new TextSystemOptions { Allocator = allocator, Logger = logger }).Value;
@@ -517,7 +647,7 @@ public sealed partial class TextSystemTests
         system.Dispose();
 
         AssertRefusedFreeLogged(sink, "Injected free failure 1.");
-        AssertOnlyTheRecordIsLeft(tracking, allocator);
+        AssertOnlyOneIsLeft(tracking, allocator, RecordBlock);
     }
 
     [Fact]
@@ -532,6 +662,9 @@ public sealed partial class TextSystemTests
     // Sound: a ref to a private field of a live object; the field is the library handle TextSystem keeps.
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_library")]
     private static extern ref nint LibraryOf(TextSystem system);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_lineBreaks")]
+    private static extern ref LineBreakTable LineBreaksOf(TextSystem system);
 
     // FT_Error FT_Property_Get(FT_Library, const FT_String*, const FT_String*, void*): freetype/ftmodapi.h:476-479.
     [LibraryImport("freetype", EntryPoint = "FT_Property_Get")]
@@ -578,13 +711,21 @@ public sealed partial class TextSystemTests
         Assert.Contains(failure, message, StringComparison.Ordinal);
     }
 
-    private static void AssertOnlyTheRecordIsLeft(TrackingAllocator tracking, ScriptedAllocator allocator) =>
-        Assert.Equal(allocator.FirstAllocated, Assert.Single(tracking.GetLiveAllocations()).Address);
+    private static void AssertOnlyOneIsLeft(TrackingAllocator tracking, ScriptedAllocator allocator, int block) =>
+        Assert.Equal(allocator.Allocated[block].Address, Assert.Single(tracking.GetLiveAllocations()).Address);
+
+    // Its last byte is changed, so the CRC, which is checked in the native memory, is wrong.
+    private static MemoryStream BrokenTable()
+    {
+        byte[] file = LineBreakTableTests.FileBytes();
+        file[^1] ^= 1;
+        return new MemoryStream(file);
+    }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference CreateAndDispose(int failingCall, bool refuseRecordFree)
+    private static WeakReference CreateAndDispose(int failingCall, int refusedBlock)
     {
-        ScriptedAllocator allocator = new(new HeapAllocator()) { FailingCall = failingCall, RefuseRecordFree = refuseRecordFree };
+        ScriptedAllocator allocator = new(new HeapAllocator()) { FailingCall = failingCall, RefusedBlock = refusedBlock };
         Result<TextSystem> result = TextSystem.Create(new TextSystemOptions { Allocator = allocator });
         Assert.Equal(failingCall == 0, result.IsSuccess);
         result.GetValueOrDefault(null!)?.Dispose();
@@ -657,7 +798,7 @@ public sealed partial class TextSystemTests
         Assert.Contains("Total: 1, Errors: 0, Failed: 0, Skipped: 0", report, StringComparison.Ordinal);
     }
 
-    /// <summary>Passes calls through, notes the first block and every free, and fails the calls it's told to.</summary>
+    /// <summary>Passes calls through, notes every block and every free, and fails the calls it's told to.</summary>
     private sealed unsafe class ScriptedAllocator(INativeAllocator inner) : INativeAllocator
     {
         private int _calls;
@@ -669,15 +810,25 @@ public sealed partial class TextSystemTests
         /// <summary>The exception it throws.</summary>
         public Type Failure { get; init; } = typeof(InsufficientMemoryException);
 
-        public bool Failed { get; private set; }
+        /// <summary>The size that <see cref="FailingCall"/> asked for; 0 until it did.</summary>
+        public nuint FailedByteCount { get; private set; }
+
+        public bool Failed => FailedByteCount != 0;
+
+        /// <summary>How many of the next frees pass before <see cref="FreesToRefuse"/> counts.</summary>
+        public int FreesToAllow { get; set; }
 
         /// <summary>How many of the next frees throw. Each message has its number, counted from 1.</summary>
         public int FreesToRefuse { get; set; }
 
-        /// <summary>Whether freeing the first block, which is the memory record, throws.</summary>
-        public bool RefuseRecordFree { get; init; }
+        /// <summary>The block whose free throws, by its place in <see cref="Allocated"/>; -1 is none.</summary>
+        public int RefusedBlock { get; init; } = -1;
 
-        public nint FirstAllocated { get; private set; }
+        /// <summary>The exception a refused free throws.</summary>
+        public Type Refusal { get; init; } = typeof(InvalidOperationException);
+
+        /// <summary>The blocks allocated so far, in order.</summary>
+        public List<(nint Address, nuint ByteCount)> Allocated { get; } = [];
 
         /// <summary>The blocks freed so far, in order.</summary>
         public List<nint> Freed { get; } = [];
@@ -689,21 +840,22 @@ public sealed partial class TextSystemTests
         {
             if (++_calls == FailingCall)
             {
-                Failed = true;
+                FailedByteCount = byteCount;
                 throw (Exception)Activator.CreateInstance(Failure, "Injected allocation failure.")!;
             }
 
             void* memory = inner.Allocate(byteCount, alignment, callerFile, callerLine);
-            FirstAllocated = FirstAllocated == 0 ? (nint)memory : FirstAllocated;
+            Allocated.Add(((nint)memory, byteCount));
             return memory;
         }
 
         public void Free(void* memory)
         {
-            if (FreesToRefuse > 0 || (RefuseRecordFree && (nint)memory == FirstAllocated))
+            bool isRefusedBlock = RefusedBlock >= 0 && (nint)memory == Allocated[RefusedBlock].Address;
+            if (isRefusedBlock || (FreesToRefuse > 0 && --FreesToAllow < 0))
             {
                 FreesToRefuse--;
-                throw new InvalidOperationException($"Injected free failure {++_refusedFrees}.");
+                throw (Exception)Activator.CreateInstance(Refusal, $"Injected free failure {++_refusedFrees}.")!;
             }
 
             Freed.Add((nint)memory);
