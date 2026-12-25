@@ -176,6 +176,7 @@ internal sealed class EngineRig : IDisposable
         ManagedRing<StreamEventEntry> ring = StreamEvents(Engine);
         while (ring.TryWrite(new StreamEventEntry(new AudioVoice(new Handle(50, 9)), new EngineError(ErrorKind.Io, "nobody's"))))
         {
+            // Until none fits.
         }
 
         ring.Publish();
@@ -187,6 +188,7 @@ internal sealed class EngineRig : IDisposable
         NativeRing<AudioEventEntry> ring = AudioEvents(Engine);
         while (ring.TryWrite(new AudioEventEntry { Kind = (int)AudioEventKind.StreamUnderrun, Voice = new Handle(50, 9) }))
         {
+            // Until none fits.
         }
 
         ring.Publish();

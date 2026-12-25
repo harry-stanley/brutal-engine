@@ -192,7 +192,8 @@ public sealed class StreamVoiceTests
         float[] expected = new float[2_048];
         for (int i = 0; first >= 0 && i < frames * 2 && (first - 512) * 2 + i < 2_048; i++)
         {
-            expected[((first - 512) * 2) + i] = Wave(i) * Math.Min(1f, ((i / 2) + 1) / 480f);
+            int frame = i / 2;
+            expected[((first - 512) * 2) + i] = Wave(i) * Math.Min(1f, (frame + 1) / 480f);
         }
 
         Assert.Equal(expected, samples);
@@ -245,7 +246,14 @@ public sealed class StreamVoiceTests
         float[] samples = rig.Render(256);
         rig.Engine.Update();
 
-        Assert.Equal(Enumerable.Range(0, 512).Select(i => i < 200 ? Wave(i + (16_284 * 2)) * (1f - (((i / 2) + 1) / 240f)) : 0f), samples);
+        float[] expected = new float[512];
+        for (int i = 0; i < 200; i++)
+        {
+            int frame = i / 2;
+            expected[i] = Wave(i + (16_284 * 2)) * (1f - ((frame + 1) / 240f));
+        }
+
+        Assert.Equal(expected, samples);
         Assert.Equal(1, rig.Engine.Mixer.StreamUnderruns);
         Assert.Empty(rig.Engine.Events.ToArray());
         Assert.Equal(AudioVoiceState.Finished, rig.Engine.GetState(voice));
