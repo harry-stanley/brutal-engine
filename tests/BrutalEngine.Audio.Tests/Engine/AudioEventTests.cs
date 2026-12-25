@@ -163,6 +163,7 @@ public sealed class AudioEventTests
             }
         });
         audio.Start();
+        using NativeRing<AudioEventEntry> underruns = new(2, new HeapAllocator());
         ManagedRing<StreamEventEntry> failures = new(2);
         int seen = 0;
         int wrong = 0;
@@ -174,7 +175,7 @@ public sealed class AudioEventTests
             Volatile.Write(ref next, bits);
             for (uint i = 1; table.LiveCount > 0 && (i % 64 != 0 || watch.Elapsed < TimeSpan.FromSeconds(30)); i++)
             {
-                table.CollectFinished(events, failures, default);
+                table.CollectFinished(events, underruns, failures, default);
                 if (i % 64 == 0)
                 {
                     _ = Thread.Yield();

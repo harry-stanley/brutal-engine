@@ -51,7 +51,7 @@ public sealed class AudioEnumTests
     public void EventKind_MatchesTable()
     {
         // Written from docs/design/audio.md section 1, "Events, levels and statistics": the kinds that something raises.
-        AssertMembers<AudioEventKind>([("None", 0), ("VoiceFinished", 1), ("StreamFailed", 2)]);
+        AssertMembers<AudioEventKind>([("None", 0), ("VoiceFinished", 1), ("StreamFailed", 2), ("StreamUnderrun", 3)]);
     }
 
     [Fact]

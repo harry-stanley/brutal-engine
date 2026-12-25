@@ -37,11 +37,12 @@ namespace BrutalEngine.Audio.Mixing;
 /// from its first frame.
 /// </para>
 /// <para>
-/// A stream sounds as a clip of the same frames does. Its frames can only be read once and in order, so a turn of a voice first
-/// copies those it needs out of the stream's ring, with the neighbours the resampler reads, and frees them behind that, but for
-/// the one before the voice's place. A stream can't skip either: one that is late starts from its first frame, with all of its
-/// fade-in. It isn't started before its source is, and is silent while its ring is empty. It ends behind the last frame of its
-/// source, also when that has failed.
+/// A stream sounds as a clip of the same frames does. Its frames can only be read once and in order, so a turn of a voice
+/// first copies those it needs out of the stream's ring, with the neighbours the resampler reads, and frees them behind
+/// that, but for the one before the voice's place. A stream can't skip either: one that is late starts from its first
+/// frame, with all of its fade-in. It isn't started before its ring holds 4,096 frames or all there are. When the ring
+/// has too few for a block, the voice is silent behind them and goes on where it was once there are more. It ends behind
+/// the last frame of its source, also when that has failed.
 /// </para>
 /// <para>
 /// A stop fades out from exactly its frame, or from the next block when that has passed, and from the gain the fade-in or
@@ -64,8 +65,9 @@ namespace BrutalEngine.Audio.Mixing;
 /// The owner thread creates the mixer, reads <see cref="NextFrame"/>, and disposes it once no call can come any more.
 /// </para>
 /// <para>
-/// Memory: one 64-byte aligned block from the allocator: the last rendered block, a second one for the voice at hand, room for
-/// 9,000 stereo frames of a stream (72,000 bytes), and a <see cref="MixVoice"/> per voice slot and per fade slot. Only the constructor allocates.
+/// Memory: one 64-byte aligned block from the allocator: the last rendered block, a second one for the voice at hand,
+/// room for 9,000 stereo frames of a stream (72,000 bytes), and a <see cref="MixVoice"/> per voice slot and per fade
+/// slot. Only the constructor allocates.
 /// </para>
 /// </remarks>
 internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
@@ -84,6 +86,9 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     private const int StreamFrames = 9_000;
     private const int StreamSamples = StreamFrames * Channels;
 
+    // A quarter of a ring, so a stream doesn't start only to run dry at once.
+    private const int StreamStartFrames = 4_096;
+
     private const int MinFadeSlots = 8;
     private const int VoicesPerFadeSlot = 4;
 
@@ -91,6 +96,7 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     private const int ShortestFadesPerSecond = 200;
 
     private readonly NativeRing<AudioCommand> _commands;
+    private readonly NativeRing<AudioEventEntry> _events;
     private readonly VoiceTable _table;
     private readonly SourceTable _sources;
     private readonly EffectTable _effects;
@@ -106,6 +112,7 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
 
     /// <summary>Creates a mixer at frame 0, with no voice.</summary>
     /// <param name="commands">The ring the commands come from; borrowed.</param>
+    /// <param name="events">Where it reports the underruns of streams, as the producer; borrowed.</param>
     /// <param name="table">Where the mixer reports on the voices; borrowed.</param>
     /// <param name="sources">What the voices play; borrowed.</param>
     /// <param name="effects">Where new effects and graphs come from and replaced ones go; borrowed.</param>
@@ -115,6 +122,7 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     /// <exception cref="OutOfMemoryException">The allocator failed.</exception>
     internal Mixer(
         NativeRing<AudioCommand> commands,
+        NativeRing<AudioEventEntry> events,
         VoiceTable table,
         SourceTable sources,
         EffectTable effects,
@@ -123,6 +131,7 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         INativeAllocator allocator)
     {
         _commands = commands;
+        _events = events;
         _table = table;
         _sources = sources;
         _effects = effects;
@@ -134,8 +143,8 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         _fadeSlots = FadeSlotsFor(table.Slots);
 
         // Sound: the size is two whole blocks of samples, the frames of a stream and one record per slot of both kinds, and
-        // Allocate never returns null. The samples take a multiple of 64 bytes, so the records after them are aligned too. Clear leaves no voice in
-        // any voice slot, and a fade slot is written before it's read.
+        // Allocate never returns null. The samples take a multiple of 64 bytes, so the records after them are aligned too.
+        // Clear leaves no voice in any voice slot, and a fade slot is written before it's read.
         int records = (table.Slots + _fadeSlots) * sizeof(MixVoice);
         _memory = (float*)allocator.Allocate((nuint)((((2 * BlockSamples) + StreamSamples) * sizeof(float)) + records), BlockAlignment);
         Voices.Clear();
@@ -150,6 +159,12 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     /// thread only.
     /// </summary>
     internal long LateStarts { get; private set; }
+
+    /// <summary>
+    /// Gets the number of blocks in which a playing stream's ring had too few frames, over all streams, stolen ones included.
+    /// Audio thread only.
+    /// </summary>
+    internal long StreamUnderruns { get; private set; }
 
     /// <summary>Gets the graph in use. Audio thread; the owner thread only when no call of <see cref="Render"/> can come.</summary>
     internal BusGraph Buses => _buses;
@@ -369,13 +384,15 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         ChangePause(ref voice, in command, blockStart);
     }
 
-    // Whether a voice can begin. A stream can once its source has started, or has failed to, and takes its format then.
+    // Whether a voice can begin. A stream can once its ring has enough, or its source has no more to give, also because it
+    // couldn't start. It takes its format then.
     private bool IsReady(ref MixVoice voice)
     {
         if (voice.IsStream && !voice.HasStarted)
         {
             StreamRing ring = _sources[voice.Source].Ring!;
-            if (ring.Look(out _) == StreamState.Waiting)
+            StreamState state = ring.Look(out int there);
+            if (state == StreamState.Waiting || (state == StreamState.Running && there < StreamStartFrames))
             {
                 return false;
             }
@@ -386,6 +403,27 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         }
 
         return true;
+    }
+
+    // Counts a block in which a stream was starved, and tells the owner thread of the first one of a gap. The event is
+    // published at once, so that it is there before the voice's end can be. The owner thread leaves out that of a stolen
+    // voice.
+    private void Starve(ref MixVoice voice, long frame)
+    {
+        StreamUnderruns++;
+        if (voice.IsStarved)
+        {
+            return;
+        }
+
+        if (_events.TryWrite(new AudioEventEntry { Kind = (int)AudioEventKind.StreamUnderrun, Voice = voice.Voice, Frame = frame }))
+        {
+            _events.Publish();
+        }
+        else
+        {
+            _events.RecordDrop();
+        }
     }
 
     // Copies the frames of a stream that the next output frames need. Returns how many output frames they are enough for: fewer
@@ -539,6 +577,8 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
 
         // Each turn goes up to the frame where something changes: the voice's start or stop, the silence of a pause or the
         // block's end. The clip's repeats go on inside a turn, and its end cuts one short.
+        bool hasPlayed = false;
+        bool isStarved = false;
         for (int done = 0; done < BlockFrames;)
         {
             long now = blockStart + done;
@@ -561,6 +601,13 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
                 int frames = ring is null ? (int)count : CopyFrames(ref voice, ring, (int)count, done);
                 ClipCursor start = voice.Cursor;
                 voice.AddTo(_buses.Open(voice.Bus).Slice(done * Channels, (int)count * Channels), VoiceBlock[..(frames * Channels)], done);
+                hasPlayed = true;
+                if (frames < count && !voice.Cursor.HasEnded && !isStarved)
+                {
+                    isStarved = true;
+                    Starve(ref voice, now + frames);
+                }
+
                 if (voice.Cursor.HasEnded || voice.HasFadedOut)
                 {
                     // A turn isn't cut where a fade-out ends: the voice goes on without a sound, and its clip can end there too.
@@ -578,6 +625,8 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             done += (int)count;
         }
 
+        // A pause doesn't end a gap.
+        voice.IsStarved = hasPlayed ? isStarved : voice.IsStarved;
         voice.Left.Advance(BlockFrames);
         voice.Right.Advance(BlockFrames);
         voice.Step = new StepRamp(voice.Step.Last);

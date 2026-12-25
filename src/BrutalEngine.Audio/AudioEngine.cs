@@ -152,7 +152,7 @@ public sealed class AudioEngine : IAudioEngine
 
             // Throws when a sink of the logger runs out of memory. It comes before the mixer, which isn't freed below.
             WarnOfMissingFactories(buses, graph);
-            _mixer = new Mixer(_commands, _voices, _sources, _effects, graph, _outputFormat.SampleRate, allocator);
+            _mixer = new Mixer(_commands, _events, _voices, _sources, _effects, graph, _outputFormat.SampleRate, allocator);
         }
         catch
         {
@@ -629,8 +629,8 @@ public sealed class AudioEngine : IAudioEngine
     /// <summary>Gets the number of events that fit between two updates.</summary>
     internal int EventRoom => _eventList.Room;
 
-    /// <summary>Gets the number of events that found no room, over the engine's life, the stream worker's included.</summary>
-    internal long DroppedEvents => _eventList.DroppedCount + _streamEvents.DroppedCount;
+    /// <summary>Gets the number of events that found no room, over the engine's life, the mixer's and the stream worker's included.</summary>
+    internal long DroppedEvents => _eventList.DroppedCount + _events.DroppedCount + _streamEvents.DroppedCount;
 
     /// <summary>Gets what the owner thread notes of the voice in a slot.</summary>
     /// <param name="voice">A voice this engine issued.</param>
@@ -816,7 +816,7 @@ public sealed class AudioEngine : IAudioEngine
     // The mixer is done with a voice's clip before it reports the voice finished, so in this order one call sees both.
     private void Collect()
     {
-        _voices.CollectFinished(_eventList, _streamEvents, _time);
+        _voices.CollectFinished(_eventList, _events, _streamEvents, _time);
         _sources.CollectDone();
     }
 

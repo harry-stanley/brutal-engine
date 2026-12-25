@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using BrutalEngine.Audio.Streaming;
 using BrutalEngine.Audio.Tests.Engine;
 using BrutalEngine.Audio.Tests.Mixing;
 using BrutalEngine.Core;
@@ -151,6 +152,129 @@ public sealed class StreamVoiceTests
         }
     }
 
+    // How many frames the ring gets when two blocks have been mixed, whether more follow, the start frame, and whether the voice is
+    // paused until then: the frame it starts at, or -1, and the late starts. The test writes to the ring in the worker's place.
+    [Theory]
+    [InlineData(4_095, "running", 0, false, -1, 0)]
+    [InlineData(4_095, "running", 300, false, -1, 0)]
+    [InlineData(4_096, "running", 0, false, 512, 0)]
+    [InlineData(4_096, "running", 300, false, 512, 1)]
+    [InlineData(4_096, "running", 600, false, 600, 0)]
+    [InlineData(4_096, "running", 0, true, 512, 0)]
+    [InlineData(4_096, "running", 300, true, 512, 0)]
+    [InlineData(100, "ended", 0, false, 512, 0)]
+    [InlineData(100, "ended", 300, false, 512, 1)]
+    [InlineData(100, "failed", 600, false, 600, 0)]
+    [InlineData(0, "ended", 300, false, 512, 1)]
+    public void Start_WaitsForTheRing(int frames, string state, int startAt, bool isPaused, int first, int lateStarts)
+    {
+        using EngineRig rig = new();
+        AudioPlayOptions options = new() { StartAt = new AudioTime(startAt), StartPaused = isPaused, FadeInSeconds = 0.01f };
+        AudioVoice voice = rig.Engine.Play(Source(2, 48_000, 0), options);
+        rig.Engine.Update();
+        Assert.All(rig.Render(512), sample => Assert.Equal(0f, sample));
+        Assert.Equal(isPaused ? AudioVoiceState.Paused : AudioVoiceState.Pending, rig.Engine.GetState(voice));
+
+        StreamRing ring = rig.RingOf(voice);
+        ring.Start(new AudioFormat(48_000, 2));
+        Span<float> room = ring.Room(frames);
+        for (int i = 0; i < room.Length; i++)
+        {
+            room[i] = Wave(i);
+        }
+
+        ring.Publish(frames, state switch { "ended" => StreamState.Ended, "failed" => StreamState.Failed, _ => StreamState.Running });
+        Assert.True(!isPaused || rig.Engine.SetPaused(voice, false));
+        rig.Engine.Update();
+        float[] samples = rig.Render(1_024);
+        rig.Engine.Update();
+
+        float[] expected = new float[2_048];
+        for (int i = 0; first >= 0 && i < frames * 2 && (first - 512) * 2 + i < 2_048; i++)
+        {
+            expected[((first - 512) * 2) + i] = Wave(i) * Math.Min(1f, ((i / 2) + 1) / 480f);
+        }
+
+        Assert.Equal(expected, samples);
+        Assert.Equal((lateStarts, 0), (rig.Engine.Mixer.LateStarts, rig.Engine.Mixer.StreamUnderruns));
+        AudioFinishReason reason = state == "failed" ? AudioFinishReason.Failed : AudioFinishReason.Ended;
+        Assert.Equal(state == "running" ? [] : [Finished(voice, reason, first + frames)], rig.Engine.Events.ToArray());
+        Assert.Equal(state != "running" ? AudioVoiceState.Finished : first < 0 ? AudioVoiceState.Pending : AudioVoiceState.Playing, rig.Engine.GetState(voice));
+    }
+
+    [Fact]
+    public void Underrun_GoesOn()
+    {
+        // The worker fills the ring once, and its 16,384 frames are over in the middle of a block. That one and two more are
+        // starved, then the ring is filled again. It still has the frame before the voice's place, so 16,383 fit, and the second gap
+        // is the last frame of a block and the next block.
+        using EngineRig rig = new();
+        AudioVoice voice = rig.Engine.Play(Source(2, 48_000, 100_000), new AudioPlayOptions { StartAt = new AudioTime(100) });
+        float[] samples =
+        [
+            .. rig.RenderStreams(256), .. rig.Render(16_896), .. rig.RenderStreams(256), .. rig.Render(16_384), .. rig.RenderStreams(512),
+        ];
+
+        Assert.Equal(
+            Enumerable.Range(0, 34_304 * 2).Select(i => (i / 2) switch
+            {
+                < 100 => 0f,
+                < 16_484 => Wave(i - 200),
+                < 17_152 => 0f,
+                < 33_535 => Wave(i - 200 - (668 * 2)),
+                < 33_792 => 0f,
+                _ => Wave(i - 200 - ((668 + 257) * 2)),
+            }),
+            samples);
+        Assert.Equal((3 + 2, 0), (rig.Engine.Mixer.StreamUnderruns, rig.Engine.DroppedEvents));
+        Assert.Equal([Underrun(voice, 16_484), Underrun(voice, 33_535)], rig.Events);
+        Assert.Equal(AudioVoiceState.Playing, rig.Engine.GetState(voice));
+    }
+
+    [Fact]
+    public void Underrun_OfAStolenVoice_GivesNoEvent()
+    {
+        // The ring has 100 frames left when the voice loses its slot, and its fade-out takes 240.
+        using EngineRig rig = new(maxVoices: 1);
+        AudioVoice voice = rig.Engine.Play(Source(2, 48_000, 100_000), new AudioPlayOptions { StartAt = new AudioTime(100) });
+        _ = rig.RenderStreams(256);
+        _ = rig.Render(16_128);
+        _ = rig.Engine.Play(rig.Clip(2_000), new AudioPlayOptions());
+        rig.Engine.Update();
+
+        float[] samples = rig.Render(256);
+        rig.Engine.Update();
+
+        Assert.Equal(Enumerable.Range(0, 512).Select(i => i < 200 ? Wave(i + (16_284 * 2)) * (1f - (((i / 2) + 1) / 240f)) : 0f), samples);
+        Assert.Equal(1, rig.Engine.Mixer.StreamUnderruns);
+        Assert.Empty(rig.Engine.Events.ToArray());
+        Assert.Equal(AudioVoiceState.Finished, rig.Engine.GetState(voice));
+    }
+
+    // The gap comes before the end of its voice, and one without room in the ring is counted.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UnderrunAndEnd_ComeInOrder(bool isDropped)
+    {
+        using EngineRig rig = new();
+        AudioVoice voice = rig.Engine.Play(Source(2, 48_000, 100_000), new AudioPlayOptions());
+        _ = rig.RenderStreams(256);
+        Assert.True(rig.Engine.Stop(voice, new AudioTime(16_500), 0f));
+        rig.Engine.Update();
+        if (isDropped)
+        {
+            rig.FillAudioEvents();
+        }
+
+        _ = rig.Render(16_640);
+        rig.Engine.Update();
+
+        AudioEvent finished = Finished(voice, AudioFinishReason.Stopped, 16_740);
+        Assert.Equal(isDropped ? [finished] : [Underrun(voice, 16_384), finished], rig.Engine.Events.ToArray());
+        Assert.Equal((2, isDropped ? 1 : 0), (rig.Engine.Mixer.StreamUnderruns, rig.Engine.DroppedEvents));
+    }
+
     [Fact]
     public void LateStart_LosesNothing()
     {
@@ -211,7 +335,7 @@ public sealed class StreamVoiceTests
         clip.AsSpan(0, played * 2).CopyTo(expected);
         clip.AsSpan(played * 2, (length - played) * 2).CopyTo(expected.AsSpan(22_528 * 2));
         Assert.Equal(expected, samples);
-        Assert.Equal([Finished(voice, AudioFinishReason.Ended, 22_528 + length - played)], rig.Events);
+        Assert.Equal([Underrun(voice, played), Finished(voice, AudioFinishReason.Ended, 22_528 + length - played)], rig.Events);
     }
 
     [Fact]
@@ -224,13 +348,14 @@ public sealed class StreamVoiceTests
 
         Assert.True(rig.Engine.SetPaused(voice, true));
         rig.Engine.Update();
-        _ = rig.Render(256);
+        _ = rig.Render(512);
         Assert.Equal(AudioVoiceState.Paused, rig.Engine.GetState(voice));
         Assert.True(rig.Engine.SetPaused(voice, false) && rig.Engine.Stop(voice, new AudioTime(17_500), 0.05f));
         rig.Engine.Update();
         _ = rig.Render(4_096);
         rig.Engine.Update();
 
+        // The pause hasn't made two gaps of it.
         Assert.Equal([Finished(voice, AudioFinishReason.Stopped, 19_900)], rig.Engine.Events.ToArray());
     }
 
@@ -266,6 +391,9 @@ public sealed class StreamVoiceTests
 
         static ScriptedSource Endless(int channels) => new("a", null, long.MaxValue / 4, channels) { Sample = static i => i % 100 };
     }
+
+    private static AudioEvent Underrun(AudioVoice voice, long frame) =>
+        new(AudioEventKind.StreamUnderrun, voice, AudioFinishReason.None, new AudioTime(frame), null);
 
     /// <summary>A sample from -5,000 to 5,006, never the same as those around it.</summary>
     internal static float Wave(long i) => (i * 7_919 % 10_007) - 5_000;

@@ -7,6 +7,7 @@ using System.Threading;
 using BrutalEngine.Audio.Effects;
 using BrutalEngine.Audio.Internal;
 using BrutalEngine.Audio.Mixing;
+using BrutalEngine.Audio.Streaming;
 using BrutalEngine.Audio.Threading;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
@@ -180,6 +181,17 @@ internal sealed class EngineRig : IDisposable
         ring.Publish();
     }
 
+    /// <summary>Fills the ring from the audio thread with events of voices that never were, as the audio thread.</summary>
+    public void FillAudioEvents()
+    {
+        NativeRing<AudioEventEntry> ring = AudioEvents(Engine);
+        while (ring.TryWrite(new AudioEventEntry { Kind = (int)AudioEventKind.StreamUnderrun, Voice = new Handle(50, 9) }))
+        {
+        }
+
+        ring.Publish();
+    }
+
     /// <summary>The failures the stream worker has reported and the engine hasn't seen.</summary>
     public int StreamEventCount => StreamEvents(Engine).Count;
 
@@ -221,6 +233,9 @@ internal sealed class EngineRig : IDisposable
 
         throw new InvalidOperationException($"No place of the source table is {voice}'s.");
     }
+
+    /// <summary>The ring of a stream that is still in use, whose frames a test can give in the worker's place.</summary>
+    public StreamRing RingOf(AudioVoice voice) => Engine.Sources[SourceOf(voice)].Ring!;
 
     /// <summary>Marks a voice's source done and reports it finished, as the audio thread will when its sound ends.</summary>
     public void Finish(AudioVoice voice, AudioFinishReason reason = AudioFinishReason.Ended)
@@ -273,6 +288,10 @@ internal sealed class EngineRig : IDisposable
     // Only the worker writes to its ring: this binds to the engine's private field by name at run time.
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_streamEvents")]
     private static extern ref ManagedRing<StreamEventEntry> StreamEvents(AudioEngine engine);
+
+    // As above, for the mixer's ring.
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_events")]
+    private static extern ref NativeRing<AudioEventEntry> AudioEvents(AudioEngine engine);
 
     // The engine queues only what its calls ask for: this binds to its private field by name at run time.
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_staging")]

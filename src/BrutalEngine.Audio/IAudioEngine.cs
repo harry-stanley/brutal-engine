@@ -60,8 +60,8 @@ public interface IAudioEngine : IDisposable
 
     /// <summary>
     /// Gets what has happened, as the last <see cref="Update"/> collected it: one event for each voice that has finished since
-    /// the update before, with the reason and the frame. A rejected play and a stolen voice give one too. A stream that fails
-    /// gives one of its own, before the end of its voice.
+    /// the update before, with the reason and the frame. A rejected play and a stolen voice give one too. A stream that runs dry
+    /// or fails gives one of its own, before the end of its voice.
     /// </summary>
     /// <value>
     /// The events in the order the engine found them: first what a play found or ended, in the order of the
@@ -194,12 +194,17 @@ public interface IAudioEngine : IDisposable
     /// </returns>
     /// <remarks>
     /// <para>
-    /// The voice can't start before the stream thread has started the source. A stream that is late, for that reason or because
-    /// its <see cref="AudioPlayOptions.StartAt"/> had passed, skips nothing: it starts with its first frame and with all of its
-    /// fade-in. The voice finishes as <see cref="AudioFinishReason.Ended"/> behind the source's last frame. When the source
-    /// fails, it plays the frames given before that and finishes as <see cref="AudioFinishReason.Failed"/>, and an event of the
-    /// kind <see cref="AudioEventKind.StreamFailed"/> has the error, unless the voice is gone by then or too many events wait.
-    /// A voice that fades out after a stop finishes for the stop's reason in any case.
+    /// The voice starts once the stream thread has read 4,096 frames, or all there are; <see cref="AudioPlayOptions.StartPaused"/>
+    /// lets it read ahead of a start that has to be on time. A stream that is late, for that reason or because its
+    /// <see cref="AudioPlayOptions.StartAt"/> had passed, skips nothing: it starts with its first frame and with all of its
+    /// fade-in. When the source is too slow later on, the voice is silent until there are more frames, and goes on where it was;
+    /// an event of the kind <see cref="AudioEventKind.StreamUnderrun"/> tells of each such gap.
+    /// </para>
+    /// <para>
+    /// The voice finishes as <see cref="AudioFinishReason.Ended"/> behind the source's last frame. When the source fails, it
+    /// plays the frames given before that and finishes as <see cref="AudioFinishReason.Failed"/>, and an event of the kind
+    /// <see cref="AudioEventKind.StreamFailed"/> has the error, unless the voice is gone by then or too many events wait. A
+    /// voice that fades out after a stop finishes for the stop's reason in any case.
     /// </para>
     /// <para>
     /// <see cref="AudioEngineOptions.MaxStreams"/> streams fit, whatever their priority: one more is rejected, because even a
