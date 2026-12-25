@@ -34,7 +34,7 @@ public sealed partial class InputRecorderTests
         ["push menu"] = new(Contexts: "game menu"),
         ["pop game; push menu; push game"] = new(Contexts: "menu game"),
         ["pop game"] = new(Contexts: ""),
-        ["+W/w; +F1"] = new(Keys: "W/w F1"),
+        ["+W/w; +Sleep"] = new(Keys: "W/w Sleep"),
         ["+Space/x +A/a; -A"] = new(Keys: "Space/x"),
         ["+mouse:Left +mouse:X2"] = new(Buttons: MouseButtons.Left | MouseButtons.X2),
         ["move=1.5,-2"] = new(X: 15, Y: -20),
@@ -56,7 +56,9 @@ public sealed partial class InputRecorderTests
     [MemberData(nameof(StartCalls))]
     public void StartState_IsStored(string calls)
     {
-        ButtonRig rig = new(_map);
+        // The map before it had the contexts in another order, so a context's number in the service isn't its place in the map.
+        ButtonRig rig = new(Parse("menu: ok key:F1 | game: jump key:Space"), ["game"]);
+        rig.Service.SetMap(_map);
         _ = Do(rig, calls);
 
         InputRecorder recorder = rig.Service.StartRecording(new());

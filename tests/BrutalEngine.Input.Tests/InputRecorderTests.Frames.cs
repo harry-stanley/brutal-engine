@@ -28,7 +28,7 @@ public sealed partial class InputRecorderTests
 
     // The game's own calls aren't.
     [InlineData("@1; push menu; set jump 0 key:E; rebase; step; +E @2; reset; pop menu; step", "@1 #1; +E @2 #1")]
-    [InlineData("@1; listen jump; +F2 @2; step; apply keep; -F2 @3", "@1; +F2 @2 #1; -F2 @3")]
+    [InlineData("@1; listen jump; step; +F2 @2; step; apply keep; -F2 @3", "@1 #1; +F2 @2 #1; -F2 @3")]
     public void Frames_AreStored(string calls, string frames)
     {
         // The step and the skipped batch from before the start aren't in it either, as a frame has come since.
