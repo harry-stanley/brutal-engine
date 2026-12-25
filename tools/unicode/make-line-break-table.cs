@@ -65,7 +65,7 @@ for (int i = 0; i < args.Length; i++)
     }
 }
 
-if (output is null)
+if (string.IsNullOrEmpty(output))
 {
     Console.Error.WriteLine("Usage: dotnet run tools/unicode/make-line-break-table.cs -- <output> [--check] [--from <folder>]");
     return 2;

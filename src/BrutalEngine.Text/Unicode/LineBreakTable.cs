@@ -43,8 +43,8 @@ internal sealed unsafe class LineBreakTable : IDisposable
     /// <returns>
     /// The table; or <see cref="ErrorKind.InvalidData"/>, with nothing left allocated, when the file is missing or its
     /// magic, its format, the 0 behind its Unicode version, its length, its CRC-32 or a block number is wrong. The first
-    /// of these, in this order, is the one the message names. The version itself isn't checked: it only says which data
-    /// the table was made from.
+    /// of these, in this order, is the one the message names, except that a file shorter than the header is refused for
+    /// its length. The version itself isn't checked: it only says which data the table was made from.
     /// </returns>
     /// <remarks>
     /// Throws what <paramref name="allocator"/> throws when it has no memory, and leaves nothing allocated. No managed
