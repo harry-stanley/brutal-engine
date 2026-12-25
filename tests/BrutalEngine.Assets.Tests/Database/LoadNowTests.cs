@@ -10,6 +10,7 @@ using BrutalEngine.Assets.Packs;
 using BrutalEngine.Assets.Tests.Packs;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
+using BrutalEngine.Platform.Vfs;
 using Xunit;
 using PackCompression = BrutalEngine.Assets.Tests.Packs.PackCompression;
 
@@ -419,6 +420,7 @@ public sealed class LoadNowTests : IDisposable
     [Theory]
     [InlineData("Load")]
     [InlineData("Load by reference")]
+    [InlineData("Load by path")]
     [InlineData("LoadNow")]
     [InlineData("RegisterLoader")]
     [InlineData("MountPack")]
@@ -430,12 +432,14 @@ public sealed class LoadNowTests : IDisposable
     [InlineData("CreateGroup")]
     public void LoaderCallingTheDatabase_Throws(string member)
     {
-        Mount(Entry(1, "hero", [1]), Entry(2, "BLOB", [2]));
+        var path = VfsPath.Parse("res://2.bin");
+        Mount(Entry(1, "hero", [1]), Entry(2, "BLOB", [2]) with { Path = "2.bin" });
         AssetPack idle = Mount(Entry(3, "BLOB", [3]));
         AssetPack spare = Open(Entry(4, "BLOB", [4]));
         AssetHandle<BytesAsset> bytes = _database.LoadNow<BytesAsset>(Id(2)).Value;
         Exception? thrown = null;
         Exception? elsewhere = null;
+        int queries = 0;
         _heroes.OnCall = () =>
         {
             thrown = Record.Exception(() => Call(valid: false));
@@ -451,6 +455,15 @@ public sealed class LoadNowTests : IDisposable
             Assert.Equal(Id(2), _database.GetId(bytes));
             Assert.Equal(1, _database.GetReferenceCount(bytes));
             Assert.Equal(AssetState.Loaded, _database.GetState(bytes));
+            Assert.True(_database.TryResolve(path, out AssetId found));
+            Assert.True(_database.TryGetSourcePath(found, out VfsPath foundPath));
+            Assert.Equal((Id(2), path), (found, foundPath));
+            Assert.True(_database.CanLoad<BytesAsset>(Id(3)));
+            List<AssetSource> all = [];
+            _database.GetCatalogue(all);
+            Assert.Equal((3, 3), (all.Count, _database.CatalogueCount));
+            Assert.Null(_database.Graphics);
+            queries++;
         };
 
         AssetHandle<Hero> hero = _database.LoadNow<Hero>(Id(1)).Value;
@@ -461,7 +474,7 @@ public sealed class LoadNowTests : IDisposable
             Assert.IsType<InvalidOperationException>(thrown).Message);
         Assert.Equal(api, Assert.IsType<WrongThreadException>(elsewhere).ApiName);
         Assert.Same(Assert.Single(_heroes.Loaded), _database.Get(hero));
-        Assert.Equal((1, 1), (References(1), References(2)));
+        Assert.Equal((1, 1, 1), (References(1), References(2), queries));
 
         // Once the load is over, the member works.
         _heroes.OnCall = null;
@@ -476,6 +489,9 @@ public sealed class LoadNowTests : IDisposable
                     break;
                 case "Load by reference":
                     _database.Load(new AssetRef<BytesAsset>(valid ? Id(2) : default)).ToResult().ThrowIfFailed();
+                    break;
+                case "Load by path":
+                    _database.Load<BytesAsset>(valid ? path : default).ToResult().ThrowIfFailed();
                     break;
                 case "LoadNow":
                     _database.LoadNow<BytesAsset>(valid ? Id(2) : default).ToResult().ThrowIfFailed();

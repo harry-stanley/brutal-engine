@@ -11,6 +11,7 @@ using BrutalEngine.Assets.Packs;
 using BrutalEngine.Assets.Tests.Packs;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
+using BrutalEngine.Platform.Vfs;
 using Xunit;
 
 namespace BrutalEngine.Assets.Tests.Database;
@@ -23,6 +24,7 @@ public sealed class AssetDatabaseTests : IDisposable
     private const string FailingId = "dddddddd-eeee-4fff-8000-222222222222";
 
     private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(30);
+    private static readonly VfsPath _path = VfsPath.Parse("res://a.bin");
 
     private readonly RecordingSink _sink = new();
     private readonly Logger _logger;
@@ -32,7 +34,7 @@ public sealed class AssetDatabaseTests : IDisposable
     private readonly AssetPack _mounted = Open("mounted.bepack", TestPacks.FirstId);
     private readonly AssetPack _unmounted = Open("unmounted.bepack", TestPacks.SecondId);
     private readonly AssetPack _inUse = Open(
-        "in-use.bepack", new(TestPacks.ThirdId, "BLOB", [3, 1, 2]), new(FailingId, "BLOB", []) { Dependencies = [TestPacks.SecondId] });
+        "in-use.bepack", new(TestPacks.ThirdId, "BLOB", [3, 1, 2]) { Path = "a.bin" }, new(FailingId, "BLOB", []) { Dependencies = [TestPacks.SecondId] });
     private AssetHandle<BytesAsset> _loaded;
     private AssetHandle<BytesAsset> _failed;
 
@@ -40,8 +42,8 @@ public sealed class AssetDatabaseTests : IDisposable
 
     // Every public instance member, read by reflection and named with its parameter types, so a new member or a new
     // overload without a case in Call fails its rows. The flag is whether the call's arguments are valid. Only a member
-    // that takes an object, a handle or an enum has the invalid row, with a null or an undefined value: the members that
-    // take an id take any.
+    // that takes an object, a handle, a path or an enum has the invalid row, with a null, a default or an undefined value: the
+    // members that take an id take any.
     public static TheoryData<string, bool> Members()
     {
         TheoryData<string, bool> rows = [];
@@ -58,7 +60,7 @@ public sealed class AssetDatabaseTests : IDisposable
         return rows;
 
         static bool TakesNull(Type type) =>
-            (!type.IsValueType && !type.IsByRef) || type.IsEnum || (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(AssetHandle<>));
+            (!type.IsValueType && !type.IsByRef) || type.IsEnum || type == typeof(VfsPath) || (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(AssetHandle<>));
     }
 
     public void Dispose()
@@ -687,6 +689,27 @@ public sealed class AssetDatabaseTests : IDisposable
             case "BrutalEngine.Core.Result`1[BrutalEngine.Assets.AssetHandle`1[T]] Load[T](BrutalEngine.Assets.AssetRef`1[T], BrutalEngine.Assets.AssetPriority)":
                 AssetRef<BytesAsset> reference = new(AssetId.Parse(TestPacks.ThirdId));
                 Assert.Equal(_loaded, database.Load(valid ? reference : default, (AssetPriority)(valid ? 1 : 2)).Value);
+                break;
+            case "BrutalEngine.Core.Result`1[BrutalEngine.Assets.AssetHandle`1[T]] Load[T](BrutalEngine.Platform.Vfs.VfsPath, BrutalEngine.Assets.AssetPriority)":
+                Assert.Equal(_loaded, database.Load<BytesAsset>(valid ? _path : default, (AssetPriority)(valid ? 1 : 2)).Value);
+                break;
+            case "Boolean TryResolve(BrutalEngine.Platform.Vfs.VfsPath, BrutalEngine.Assets.AssetId ByRef)":
+                Assert.True(database.TryResolve(valid ? _path : default, out _));
+                break;
+            case "Boolean TryGetSourcePath(BrutalEngine.Assets.AssetId, BrutalEngine.Platform.Vfs.VfsPath ByRef)":
+                Assert.True(database.TryGetSourcePath(AssetId.Parse(TestPacks.ThirdId), out _));
+                break;
+            case "Boolean CanLoad[T](BrutalEngine.Assets.AssetId)":
+                Assert.True(database.CanLoad<BytesAsset>(AssetId.Parse(TestPacks.ThirdId)));
+                break;
+            case "Int32 get_CatalogueCount()":
+                Assert.Equal(3, database.CatalogueCount);
+                break;
+            case "Void GetCatalogue(System.Collections.Generic.List`1[BrutalEngine.Assets.AssetSource])":
+                database.GetCatalogue(valid ? [] : null!);
+                break;
+            case "BrutalEngine.Graphics.GraphicsDevice get_Graphics()":
+                Assert.Null(database.Graphics);
                 break;
             case "BrutalEngine.Assets.AssetState GetState[T](BrutalEngine.Assets.AssetHandle`1[T])":
                 Assert.Equal(AssetState.Loaded, database.GetState(valid ? _loaded : default));

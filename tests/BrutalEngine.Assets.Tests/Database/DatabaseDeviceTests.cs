@@ -39,6 +39,7 @@ public sealed class DatabaseDeviceTests
             InvalidOperationException refused = Assert.Throws<InvalidOperationException>(() => without.RegisterLoader(loader));
             Assert.Contains("this database has none (AssetDatabaseOptions.Graphics)", refused.Message, StringComparison.Ordinal);
             Assert.False(without.TryGetLoader(kind, out _));
+            Assert.Null(without.Graphics);
         }
 
         using (AssetDatabase database = InlineDatabase.Create(new AssetDatabaseOptions { Logger = logger, Graphics = device }))
@@ -46,6 +47,7 @@ public sealed class DatabaseDeviceTests
             database.RegisterLoader(loader);
             Assert.True(database.TryGetLoader(kind, out LoaderSlot? slot));
             Assert.True(slot.Traits.RecreateOnDeviceLoss);
+            Assert.Same(device, database.Graphics);
         }
 
         // The device is the caller's: it still works after the database is disposed.

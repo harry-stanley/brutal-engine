@@ -17,13 +17,17 @@ public sealed partial class AssetDatabase
     // Every asset of every mounted pack. No id is none, because opening a pack refuses that id.
     private readonly Dictionary<AssetId, CatalogueEntry> _catalogue = [];
 
+    // How many of them come from their source instead.
+    private int _hiddenCount;
+
     /// <summary>Mounts a pack: adds its assets to the catalogue.</summary>
     /// <param name="pack">
     /// The pack. The caller owns it, and disposes it after unmounting it or disposing the database.
     /// </param>
     /// <returns>
-    /// Success; or <see cref="ErrorKind.InvalidData"/>, naming the id and both packs, when another mounted pack has an
-    /// asset with the same id. Nothing of the pack is mounted then.
+    /// Success; or <see cref="ErrorKind.InvalidData"/>, naming both packs and the id or the path, when another mounted pack
+    /// has an asset with the same id, or else one with the same path. That also goes for assets that have a source. Nothing
+    /// of the pack is mounted then.
     /// </returns>
     /// <remarks>
     /// Reads only what opening the pack read, so it reads no file and doesn't notice a pack that is disposed. An asset that
@@ -46,7 +50,7 @@ public sealed partial class AssetDatabase
             throw new InvalidOperationException($"Pack {pack.Name} is already mounted in this asset database.");
         }
 
-        // Every id is checked before the first is added, so a pack that fails leaves nothing behind.
+        // Everything is checked before the first asset is added, so a pack that fails leaves nothing behind.
         for (int i = 0; i < pack.EntryCount; i++)
         {
             AssetId id = pack.GetEntry(i).Id;
@@ -58,11 +62,32 @@ public sealed partial class AssetDatabase
             }
         }
 
-        // Before anything changes, because a log call can throw.
         for (int i = 0; i < pack.EntryCount; i++)
         {
-            if (_sources.TryGetValue(pack.GetEntry(i).Id, out SourceAsset? source))
+            if (pack.GetEntry(i).Path is not string path)
             {
+                continue;
+            }
+
+            // Otherwise the path would lead to the asset of whichever pack came first.
+            foreach (AssetPack mounted in _packs)
+            {
+                if (mounted.TryFindPath(path, out _))
+                {
+                    return new EngineError(
+                        ErrorKind.InvalidData,
+                        $"{pack.Name}: the pack can't be mounted, because path res://{path} is also in {mounted.Name}, which is mounted");
+                }
+            }
+        }
+
+        // Before anything changes, because a log call can throw.
+        int hidden = 0;
+        for (int i = 0; i < pack.EntryCount; i++)
+        {
+            if (_sources.Assets.TryGetValue(pack.GetEntry(i).Id, out SourceAsset? source))
+            {
+                hidden++;
                 _log.Debug($"Asset {pack.GetEntry(i).Id} comes from its source {source.Path}, and not from {pack.Name}.");
             }
         }
@@ -70,6 +95,7 @@ public sealed partial class AssetDatabase
         // What can run out of memory comes first: with the room reserved, adding the entries can't fail halfway.
         _catalogue.EnsureCapacity(_catalogue.Count + pack.EntryCount);
         _packs.Add(pack);
+        _hiddenCount += hidden;
         for (int i = 0; i < pack.EntryCount; i++)
         {
             AssetPackEntry entry = pack.GetEntry(i);
@@ -123,7 +149,9 @@ public sealed partial class AssetDatabase
         _packs.Remove(pack);
         for (int i = 0; i < pack.EntryCount; i++)
         {
-            _catalogue.Remove(pack.GetEntry(i).Id);
+            AssetId id = pack.GetEntry(i).Id;
+            _catalogue.Remove(id);
+            _hiddenCount -= _sources.Assets.ContainsKey(id) ? 1 : 0;
         }
     }
 
@@ -140,7 +168,7 @@ public sealed partial class AssetDatabase
     public bool Contains(AssetId id)
     {
         ThrowIfUnusable("AssetDatabase.Contains");
-        return _sources.ContainsKey(id) || _catalogue.ContainsKey(id);
+        return _sources.Assets.ContainsKey(id) || _catalogue.ContainsKey(id);
     }
 
     /// <summary>

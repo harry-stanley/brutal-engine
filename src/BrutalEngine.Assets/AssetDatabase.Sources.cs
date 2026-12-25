@@ -10,8 +10,8 @@ namespace BrutalEngine.Assets;
 /// <content>Development mode: the assets of the source files.</content>
 public sealed partial class AssetDatabase
 {
-    // Every asset that a sidecar declares, found when the database was created. An id can be in _catalogue too: the source wins.
-    private readonly Dictionary<AssetId, SourceAsset> _sources;
+    // What the sidecars declare, found when the database was created. An id can be in _catalogue too: the source wins.
+    private readonly SourceCatalogue _sources;
 
     // Null outside development mode.
     private readonly SourceImporter? _importer;
@@ -34,7 +34,7 @@ public sealed partial class AssetDatabase
     // Finds an asset in the sources and then in the mounted packs.
     private bool TryFind(AssetId id, out CatalogueEntry entry)
     {
-        if (_sources.TryGetValue(id, out SourceAsset? source))
+        if (_sources.Assets.TryGetValue(id, out SourceAsset? source))
         {
             entry = new CatalogueEntry(null, 0, source.Kind, source);
             return true;

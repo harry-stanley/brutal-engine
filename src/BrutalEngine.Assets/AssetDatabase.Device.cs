@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Runtime.ExceptionServices;
 using BrutalEngine.Assets.Internal;
+using BrutalEngine.Assets.Loaders;
 using BrutalEngine.Core;
 using BrutalEngine.Graphics;
 
@@ -19,6 +20,22 @@ public sealed partial class AssetDatabase
 
     // The failure of every asset whose object is lost with the device. It exists beforehand, so it takes no memory then.
     private readonly AssetFailure _lost = new(new EngineError(ErrorKind.Unavailable, "lost with the graphics device"));
+
+    /// <summary>
+    /// The graphics device that the database was created with (<see cref="AssetDatabaseOptions.Graphics"/>), or
+    /// <see langword="null"/>. So whoever is given a database can register a <see cref="TextureLoader"/> for the right device. It
+    /// stays the same object when the device is lost and recovered. The database doesn't own it. Allocates nothing.
+    /// </summary>
+    /// <exception cref="WrongThreadException">Read from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
+    public GraphicsDevice? Graphics
+    {
+        get
+        {
+            ThrowIfUnusable("AssetDatabase.Graphics");
+            return _graphics;
+        }
+    }
 
     /// <summary>
     /// Registers the database with a device, as the last step of <see cref="Create"/>. When this throws, the database is
