@@ -11,13 +11,20 @@ using BrutalEngine.Rendering2D.Internal.Planning;
 namespace BrutalEngine.Rendering2D;
 
 /// <summary>
-/// Many sprites that seldom change, such as a chunk of a tile map, kept together in one block of memory so that a whole
-/// batch can be drawn as one entry of a <see cref="FramePacket2D"/> (docs/design/rendering2d.md, section 8).
+/// Many sprites that seldom change, such as a chunk of a tile map, kept in a GPU buffer so that a frame draws all of
+/// them as one entry of a <see cref="FramePacket2D"/> without sending them again (docs/design/rendering2d.md, section
+/// 8).
 /// </summary>
 /// <remarks>
 /// <para>
-/// <see cref="Renderer2D.CreateRetainedBatch"/> makes one, and <see cref="FramePacket2D.AddRetained"/> gives it a place in a
-/// frame. Nothing uploads or draws a batch yet.
+/// <see cref="Renderer2D.CreateRetainedBatch"/> makes one, for that renderer only, and
+/// <see cref="FramePacket2D.AddRetained"/> gives it a place in a frame. <see cref="Renderer2D.Record"/> uploads what has
+/// changed since the last upload, once for all of its draws, and nothing for a batch that no view shows.
+/// </para>
+/// <para>
+/// Edits: a draw shows the batch as it is at <see cref="Renderer2D.Record"/>, not at <see cref="Renderer2D.Prepare"/>,
+/// which only decides by the bounds it had then whether a view shows it. When a batch is recorded, edited and recorded
+/// again in one frame of the device, both draws show the edit, because every upload of a frame comes before its draws.
 /// </para>
 /// <para>
 /// An instance is given as a <see cref="Sprite2D"/> in batch space, the space of <see cref="LocalBounds"/>, which each draw
@@ -38,6 +45,11 @@ namespace BrutalEngine.Rendering2D;
 /// <see cref="Dispose"/> throws <see cref="ObjectDisposedException"/> once the batch is disposed; argument checks come last.
 /// </para>
 /// <para>Allocation: no member allocates managed memory, except the exception when one throws.</para>
+/// <para>
+/// Device loss: a batch keeps its instances and can be edited, but one from before a
+/// <see cref="GraphicsDevice.Recover"/> has lost its buffer: <see cref="Renderer2D.Record"/> throws an
+/// <see cref="ArgumentException"/> when it has to draw one with instances. Dispose it and create another.
+/// </para>
 /// </remarks>
 public sealed unsafe class RetainedBatch2D : IDisposable
 {
@@ -140,8 +152,9 @@ public sealed unsafe class RetainedBatch2D : IDisposable
     }
 
     /// <summary>
-    /// Whether instances have changed since the batch was last uploaded. <see langword="false"/> while there is no instance: a
-    /// new batch and one set to no instances have nothing to upload.
+    /// Whether instances have changed since <see cref="Renderer2D.Record"/> last uploaded the batch. A failed upload
+    /// leaves it <see langword="true"/>. <see langword="false"/> while there is no instance: a new batch and one set to
+    /// no instances have nothing to upload.
     /// </summary>
     /// <exception cref="WrongThreadException">Called from a thread other than the creating thread.</exception>
     /// <exception cref="ObjectDisposedException">The batch is disposed.</exception>
@@ -155,8 +168,8 @@ public sealed unsafe class RetainedBatch2D : IDisposable
     }
 
     /// <summary>
-    /// The batch's entry in the list of its renderer. It is in none before it's added, once the batch is disposed, and if no
-    /// renderer made the batch.
+    /// The batch's entry in the list of its renderer. It is in none before it's added, once the batch is disposed, and
+    /// if no renderer made the batch.
     /// </summary>
     internal LinkedListNode<RetainedBatch2D> Node { get; }
 

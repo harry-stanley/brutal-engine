@@ -25,7 +25,7 @@ namespace BrutalEngine.Rendering2D;
 /// first <see cref="AddRetained"/>, doubled when it's full. The packet keeps the batches alive until <see cref="Clear"/> or
 /// <see cref="Dispose"/>, but doesn't own them. Sprites and retained draws are drawn as if they were one list, in the order
 /// they were added wherever their layer, order and the layer's sort mode leave it open. Together they number at most
-/// <see cref="FramePacket2DOptions.MaxCapacity"/>. Retained draws aren't drawn yet.
+/// <see cref="FramePacket2DOptions.MaxCapacity"/>.
 /// </para>
 /// <para>
 /// Nothing resets a packet for you, the renderer included: whoever fills it calls <see cref="Clear"/>, so a packet
@@ -246,8 +246,9 @@ public sealed unsafe class FramePacket2D : IDisposable
 
     /// <summary>Adds a draw of a whole batch after the existing entries.</summary>
     /// <param name="batch">
-    /// The batch. It is drawn as it is when the frame is, not copied, and it can be added more than once. It must not be
-    /// disposed while the packet that holds it is still drawn.
+    /// The batch, of the renderer that draws the packet. It is drawn as it is at <see cref="Renderer2D.Record"/>, not
+    /// copied, and it can be added more than once. It must not be disposed while the packet that holds it is still
+    /// drawn.
     /// </param>
     /// <param name="draw">How to draw it. It is copied, and nothing in it is checked.</param>
     /// <remarks>

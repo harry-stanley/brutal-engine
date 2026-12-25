@@ -143,6 +143,14 @@ internal sealed class RendererRig : IDisposable
         return packet;
     }
 
+    /// <summary>Makes a batch with room for two instances more than it gets. The renderer disposes it, if the row doesn't.</summary>
+    public RetainedBatch2D NewBatch(params ReadOnlySpan<Sprite2D> instances)
+    {
+        RetainedBatch2D batch = Renderer.CreateRetainedBatch(new RetainedBatch2DOptions { Capacity = instances.Length + 2 }).Value;
+        batch.SetInstances(instances);
+        return batch;
+    }
+
     /// <summary>A view of a whole target, at one pixel per unit from the origin.</summary>
     public static RenderView2D View(SwapchainHandle swapchain, FramePacket2D packet) =>
         new() { Camera = Camera2D.Default, Target = RenderTarget2D.Swapchain(swapchain), Packet = packet };
@@ -183,11 +191,14 @@ internal sealed class RendererRig : IDisposable
             _ = Device.SubmitFrame(commands);
         }
 
-        return new RecordedFrame(result, Device.IsLost ? [] : LastPasses());
+        (RecordedUpload[] uploads, RecordedPass[] passes) = Device.IsLost ? ([], []) : Last();
+        return new RecordedFrame(result, uploads, passes);
     }
 
     /// <summary>The passes of the last frame that the device ran.</summary>
-    public RecordedPass[] LastPasses() => RecordedFrame.Decode(Backend.LastDevice!.Plans[^1], Recorder);
+    public RecordedPass[] LastPasses() => Last().Passes;
+
+    private (RecordedUpload[] Uploads, RecordedPass[] Passes) Last() => RecordedFrame.Decode(Backend.LastDevice!.Plans[^1], Recorder);
 
     /// <summary>Loses the device as a driver would: opening its next frame fails.</summary>
     public void LoseDevice()

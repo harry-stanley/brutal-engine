@@ -14,10 +14,11 @@ namespace BrutalEngine.Rendering2D;
 /// <remarks>
 /// <para>
 /// Each frame takes two calls: <see cref="Prepare"/> with the frame's views, which sorts and batches their sprites without
-/// the GPU, then <see cref="Record"/> while the device's frame is open, which draws them. The renderer holds the working
-/// memory for the first and, for the second, the GPU objects that every sprite draw shares: the sprite shader, its pipelines
-/// for <see cref="TextureFormat.Rgba8UnormSrgb"/> and <see cref="TextureFormat.Bgra8UnormSrgb"/> targets, two samplers and a
-/// white texture. Sprites blend in linear light with premultiplied alpha.
+/// the GPU, then <see cref="Record"/> while the device's frame is open, which draws them. Sprites that seldom change can be
+/// kept on the GPU between frames, in batches from <see cref="CreateRetainedBatch"/>. The renderer holds the working
+/// memory for the first and, for the second, the GPU objects that every sprite draw shares: the sprite shader, its
+/// pipelines for <see cref="TextureFormat.Rgba8UnormSrgb"/> and <see cref="TextureFormat.Bgra8UnormSrgb"/> targets, two
+/// samplers and a white texture. Sprites blend in linear light with premultiplied alpha.
 /// </para>
 /// <para>
 /// Not drawn yet, and refused by <see cref="Prepare"/>: views in <see cref="CameraScaling.PixelPerfect"/>.
@@ -48,7 +49,8 @@ namespace BrutalEngine.Rendering2D;
 /// <see cref="CreateRetainedBatch"/> allocates a batch with its memory and its GPU buffer.
 /// <see cref="Record"/> allocates managed memory for the first frame in each of the device's frame slots, for a frame that
 /// draws more textures than any before it, and for instances past the device's upload ring, of
-/// <see cref="GraphicsDeviceOptions.UploadRingBytesPerFrame"/>: a drawn sprite takes 48 bytes of it.
+/// <see cref="GraphicsDeviceOptions.UploadRingBytesPerFrame"/>: a drawn sprite takes 48 bytes of it, and so does an
+/// instance of a retained batch in a frame that uploads it.
 /// </para>
 /// </remarks>
 public sealed class Renderer2D : IDisposable
@@ -134,6 +136,9 @@ public sealed class Renderer2D : IDisposable
 
     /// <summary>The views the last <see cref="Record"/> planned again because their image had another size.</summary>
     internal int ReplannedViews { get; private set; }
+
+    /// <summary>The bytes of retained batches that the last <see cref="Record"/> uploaded.</summary>
+    internal long RetainedUploadBytes => _recorder.UploadedBytes;
 
     /// <summary>Creates a renderer for a device, on the device's owner thread.</summary>
     /// <param name="options">The renderer's settings.</param>
@@ -247,12 +252,12 @@ public sealed class Renderer2D : IDisposable
     /// <param name="options">The batch's settings.</param>
     /// <returns>
     /// The batch, owned by the caller; or an error, with nothing left behind: <see cref="ErrorKind.Unavailable"/> while the
-    /// device is lost (<see cref="GraphicsDevice.Recover"/> it first), or the device's own error for the batch's buffer, for
-    /// example <see cref="ErrorKind.OutOfMemory"/>.
+    /// device is lost (<see cref="GraphicsDevice.Recover"/> it first), or the device's own error for the batch's buffer,
+    /// for example <see cref="ErrorKind.OutOfMemory"/>.
     /// </returns>
     /// <remarks>
-    /// Load-time work, which allocates managed memory. It checks the options, then the device, takes the batch's memory from
-    /// the renderer's allocator, and last makes its GPU buffer: each has 48 bytes for every instance of
+    /// Load-time work, which allocates managed memory. It checks the options, then the device, takes the batch's memory
+    /// from the renderer's allocator, and last makes its GPU buffer: each has 48 bytes for every instance of
     /// <see cref="RetainedBatch2DOptions.Capacity"/>. An exception leaves nothing behind either.
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
@@ -281,22 +286,27 @@ public sealed class Renderer2D : IDisposable
     /// </summary>
     /// <param name="views">
     /// The views, at most <see cref="Renderer2DOptions.MaxViews"/>; none is allowed. They are drawn by
-    /// <see cref="RenderView2D.Order"/>, equal ones in the order they are given in, and several can share a target or a packet.
-    /// They are copied, but their packets are read again by <see cref="Record"/> and must not change until then.
+    /// <see cref="RenderView2D.Order"/>, equal ones in the order they are given in, and several can share a target or a
+    /// packet. They are copied, but their packets are read again by <see cref="Record"/> and must not change until then.
+    /// The retained batches in them may be edited, but not disposed.
     /// </param>
     /// <remarks>
     /// <para>
     /// Works on the CPU only, so no frame needs to be open. A view takes the size its swapchain has now. After an exception
-    /// there is no plan. The targets and scaling modes of all views are checked first, then everything else; both in the order
-    /// the views are given in. A message about one view starts with its place there, as "views[2]: ", but for a stale
-    /// swapchain, a disposed packet and a packet of another thread. Those about the two limits are about all views.
+    /// there is no plan. The targets and scaling modes of all views are checked first, then everything else; both in the
+    /// order the views are given in, but for a batch of another renderer, which is looked for last. A message about one
+    /// view starts with its place there, as "views[2]: ", but for a stale swapchain, a disposed packet and a packet of
+    /// another thread. Those about the two limits are about all views.
     /// </para>
     /// <para>The renderer keeps the packets alive until <see cref="Record"/> or the next call.</para>
     /// </remarks>
     /// <exception cref="WrongThreadException">
     /// Called from a thread other than the device's owner thread, or a packet belongs to another thread.
     /// </exception>
-    /// <exception cref="ObjectDisposedException">The renderer or a view's packet is disposed.</exception>
+    /// <exception cref="ObjectDisposedException">
+    /// The renderer or a view's packet is disposed. Or the batch of a retained draw, drawn or not, has been since it was
+    /// added; the message names the packet and the draw.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
     /// A target's swapchain isn't sRGB: it must be created with <see cref="SwapchainFormat.Srgb"/>, because sprites are
     /// blended in linear light. Or there are more views than <see cref="Renderer2DOptions.MaxViews"/>, or they draw more
@@ -306,8 +316,9 @@ public sealed class Renderer2D : IDisposable
     /// A view's camera is in <see cref="CameraScaling.PixelPerfect"/>, which the renderer can't draw yet.
     /// </exception>
     /// <exception cref="ArgumentException">
-    /// A view has no packet or no target, or <see cref="Camera2D.ComputeView"/> refuses its camera or viewport; its exception
-    /// is then the inner one.
+    /// A view has no packet or no target, or <see cref="Camera2D.ComputeView"/> refuses its camera or viewport; its
+    /// exception is then the inner one. Or the batch of a retained draw, drawn or not, wasn't created by this renderer;
+    /// the message names the packet and the draw.
     /// </exception>
     /// <exception cref="StaleHandleException">
     /// A target's swapchain isn't live on the device, or an entry of a packet, drawn or not, has a material that isn't.
@@ -338,6 +349,7 @@ public sealed class Renderer2D : IDisposable
     internal void PrepareSized(ReadOnlySpan<RenderView2D> views, ReadOnlySpan<TargetSize> sizes)
     {
         _plan.Plan(views, sizes, _layerSort);
+        ThrowIfForeign(views);
         sizes.CopyTo(_sizes);
         _prepared = true;
     }
@@ -354,10 +366,11 @@ public sealed class Renderer2D : IDisposable
     /// window is minimised for example, is skipped.
     /// </param>
     /// <returns>
-    /// Success, also with views skipped. <see cref="ErrorKind.Unavailable"/> when the device is lost: the frame still has to be
-    /// submitted, and draws nothing. Otherwise the device's first error for memory or a bind group that a view's sprites
-    /// needed, for example <see cref="ErrorKind.OutOfMemory"/>: that view is cleared, but has no sprites this frame, and the
-    /// others are drawn. A clear of a part of a target can fail like that too, and the view then has no pass.
+    /// Success, also with views skipped. <see cref="ErrorKind.Unavailable"/> when the device is lost: the frame still
+    /// has to be submitted, and draws nothing. Otherwise the device's first error for a bind group, the upload of a
+    /// retained batch or the memory that a view's sprites needed, for example <see cref="ErrorKind.OutOfMemory"/>: that
+    /// view is cleared, but has neither sprites nor batches this frame, and the others are drawn. The next frame tries
+    /// the upload again. A clear of a part of a target can fail like that too, and the view then has no pass.
     /// </returns>
     /// <remarks>
     /// <para>
@@ -383,23 +396,27 @@ public sealed class Renderer2D : IDisposable
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
     /// <exception cref="ObjectDisposedException">
-    /// The renderer is disposed, or a view's packet is, since <see cref="Prepare"/>. Nothing was recorded.
+    /// The renderer is disposed; or a view's packet, or the batch of a retained draw in one, drawn or not, since
+    /// <see cref="Prepare"/>. Nothing was recorded. The views are checked in drawing order, in each the packet first.
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// There is no plan: <see cref="Prepare"/> wasn't called since the last <see cref="Record"/>, or it threw. Or a view's
-    /// packet was changed since; the message names it, and nothing was recorded. Or a view that is planned again for its image
-    /// draws more sprites, together with the others, than <see cref="Renderer2DOptions.MaxInstancesPerFrame"/>. Or
-    /// <paramref name="commands"/> is of no open frame, or has an open pass, or a sprite's texture is the target itself.
+    /// packet was changed since; the message names it, and nothing was recorded. Or a view that is planned again for its
+    /// image draws more sprites, together with the others, than <see cref="Renderer2DOptions.MaxInstancesPerFrame"/>. Or
+    /// <paramref name="commands"/> is of no open frame, or has an open pass, or the texture of a sprite or batch is the
+    /// target itself.
     /// </exception>
     /// <exception cref="StaleHandleException">
-    /// The texture of a drawn sprite isn't live on the device, or a view's label isn't. Or an image isn't live any more: its
-    /// swapchain was recreated or destroyed since, or the device recovered. An older image that is still live isn't noticed.
-    /// Or <paramref name="commands"/> is another device's open frame, in which a pass may have been recorded by then. That
-    /// isn't always noticed: a view that clears its whole target and has no sprite is recorded there without an error.
+    /// The texture of a drawn sprite or batch isn't live on the device, or a view's label isn't. Or an image isn't live
+    /// any more: its swapchain was recreated or destroyed since, or the device recovered. An older image that is still
+    /// live isn't noticed. Or <paramref name="commands"/> is another device's open frame, in which a pass may have been
+    /// recorded by then. That isn't always noticed: a view that clears its whole target and has no sprite is recorded
+    /// there without an error.
     /// </exception>
     /// <exception cref="ArgumentException">
-    /// A drawn sprite has no texture (<see cref="WhiteTexture"/> is one for sprites of one colour), or one that can't be
-    /// sampled. Or an image has no size, as <c>default(SwapchainImage)</c>, or a format that isn't one of the two sRGB ones.
+    /// A drawn sprite or batch has no texture (<see cref="WhiteTexture"/> is one for sprites of one colour), or one that
+    /// can't be sampled. Or a drawn batch with instances is from before a recovery of the device. Or an image has no
+    /// size, as <c>default(SwapchainImage)</c>, or a format that isn't one of the two sRGB ones.
     /// </exception>
     /// <exception cref="OutOfMemoryException">
     /// The device's tables, the frame's commands or, for a view that is planned again, the plan couldn't grow.
@@ -416,6 +433,7 @@ public sealed class Renderer2D : IDisposable
         // A DeviceLost handler that runs inside a call to the device below finds a renderer without a plan.
         _prepared = false;
         (RecordedViews, SkippedViews, ReplannedViews) = (0, 0, 0);
+        _recorder.UploadedBytes = 0;
         try
         {
             ThrowIfPacketsChanged();
@@ -455,9 +473,9 @@ public sealed class Renderer2D : IDisposable
     /// <remarks>
     /// <para>
     /// The retained batches that aren't disposed yet are disposed first, then a
-    /// <see cref="MaterialSet2D"/> that the renderer still has. Once the renderer is disposed too, one warning about the set
-    /// goes to the set's log category. The logger lets an <see cref="OutOfMemoryException"/> of a sink through; it then comes
-    /// out of this call, with all of them disposed.
+    /// <see cref="MaterialSet2D"/> that the renderer still has. Once the renderer is disposed too, one warning about the
+    /// set goes to the set's log category. The logger lets an <see cref="OutOfMemoryException"/> of a sink through; it
+    /// then comes out of this call, with all of them disposed.
     /// </para>
     /// <para>
     /// The device stays usable, and a frame already submitted may still use the objects: the device keeps each one until
@@ -468,8 +486,8 @@ public sealed class Renderer2D : IDisposable
     /// Called from a thread other than the device's owner thread, even when the renderer is already disposed.
     /// </exception>
     /// <exception cref="ObjectDisposedException">
-    /// The device was disposed first, while the renderer still had its GPU objects. The renderer, its batches and its material
-    /// set are disposed all the same, without the warning.
+    /// The device was disposed first, while the renderer still had its GPU objects. The renderer, its batches and its
+    /// material set are disposed all the same, without the warning.
     /// </exception>
     public void Dispose()
     {
@@ -523,7 +541,26 @@ public sealed class Renderer2D : IDisposable
         return new TargetSize(target.Width, target.Height);
     }
 
-    // Before the first pass, so that one changed packet leaves nothing recorded.
+    // Behind the plan's own checks, in the order the views are given in. A disposed batch is in no list either, but the
+    // plan has refused it by then.
+    private void ThrowIfForeign(ReadOnlySpan<RenderView2D> views)
+    {
+        for (int i = 0; i < views.Length; i++)
+        {
+            FramePacket2D packet = views[i].Packet;
+            for (int entry = 0; entry < packet.Retained.Length; entry++)
+            {
+                if (!_batches.Contains(packet.Retained[entry].Batch))
+                {
+                    _plan.Clear();
+                    throw new ArgumentException(string.Create(
+                        CultureInfo.InvariantCulture, $"views[{i}]: the batch of retained draw {entry} of packet '{packet.Name}' belongs to another renderer."));
+                }
+            }
+        }
+    }
+
+    // Before the first pass, so that one changed packet or disposed batch leaves nothing recorded.
     private void ThrowIfPacketsChanged()
     {
         for (int place = 0; place < _plan.Count; place++)
@@ -537,6 +574,15 @@ public sealed class Renderer2D : IDisposable
             {
                 throw new InvalidOperationException(
                     $"Renderer2D.Record: the packet '{packet.Name}' was changed after Prepare, which planned its old contents. Call Prepare last.");
+            }
+
+            for (int i = 0; i < packet.Retained.Length; i++)
+            {
+                if (packet.Retained[i].Batch.IsDisposed)
+                {
+                    throw new ObjectDisposedException(typeof(RetainedBatch2D).FullName, string.Create(
+                        CultureInfo.InvariantCulture, $"Renderer2D.Record: the batch of retained draw {i} of packet '{packet.Name}' was disposed after Prepare."));
+                }
             }
         }
     }
