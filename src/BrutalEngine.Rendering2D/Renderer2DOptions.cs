@@ -24,7 +24,10 @@ public sealed record Renderer2DOptions
     /// the renderer.
     /// </summary>
     /// <value>Required; must not be <see langword="null"/>.</value>
-    /// <remarks>The category is made with the renderer, but nothing is logged to it yet.</remarks>
+    /// <remarks>
+    /// The category is made with the renderer. So far one message goes to it: the warning that a
+    /// <see cref="Materials.MaterialSet2D"/> without a logger of its own was disposed with its renderer.
+    /// </remarks>
     public required Logger Logger { get; init; }
 
     /// <summary>The allocator the renderer's unmanaged memory comes from. Not owned: it must outlive the renderer.</summary>

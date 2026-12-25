@@ -6,6 +6,7 @@ using BrutalEngine.Core.Memory;
 using BrutalEngine.Graphics;
 using BrutalEngine.Rendering2D.Internal.Planning;
 using BrutalEngine.Rendering2D.Internal.Rendering;
+using BrutalEngine.Rendering2D.Materials;
 
 namespace BrutalEngine.Rendering2D;
 
@@ -23,7 +24,8 @@ namespace BrutalEngine.Rendering2D;
 /// </para>
 /// <para>
 /// Ownership: the caller of <see cref="Create"/> owns the renderer and disposes it before the device, the logger and a
-/// given allocator, none of which the renderer disposes.
+/// given allocator, none of which the renderer disposes. The caller also disposes the renderer's
+/// <see cref="MaterialSet2D"/>, if it has one, before the renderer, which otherwise does it.
 /// </para>
 /// <para>
 /// Device loss: the renderer is a resource owner of its device. <see cref="GraphicsDevice.Recover"/> makes its GPU objects
@@ -109,8 +111,13 @@ public sealed class Renderer2D : IDisposable
         }
     }
 
-    /// <summary>The category the renderer's messages go to. Nothing logs to it yet.</summary>
+    /// <summary>
+    /// The category the renderer's messages go to, and those of a <see cref="MaterialSet2D"/> that was given no logger.
+    /// </summary>
     internal LogCategory Log { get; }
+
+    /// <summary>The renderer's material set, or <see langword="null"/>. The set writes it, as it is created and disposed.</summary>
+    internal MaterialSet2D? Materials { get; set; }
 
     /// <summary>The views the last <see cref="Record"/> had an image for, those with an empty area or an error included.</summary>
     internal int RecordedViews { get; private set; }
@@ -404,14 +411,22 @@ public sealed class Renderer2D : IDisposable
     /// every other member then throws.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// A <see cref="MaterialSet2D"/> that the renderer still has is disposed first. Once both are, one warning about it goes
+    /// to the set's log category. The logger lets an <see cref="OutOfMemoryException"/> of a sink through; it then comes out
+    /// of this call, with both disposed.
+    /// </para>
+    /// <para>
     /// The device stays usable, and a frame already submitted may still use the objects: the device keeps each one until
     /// that frame has completed. Works on a lost device. Doesn't dispose the options' allocator.
+    /// </para>
     /// </remarks>
     /// <exception cref="WrongThreadException">
     /// Called from a thread other than the device's owner thread, even when the renderer is already disposed.
     /// </exception>
     /// <exception cref="ObjectDisposedException">
-    /// The device was disposed first, while the renderer still had its GPU objects.
+    /// The device was disposed first, while the renderer still had its GPU objects. The renderer and its material set are
+    /// disposed all the same, without the warning.
     /// </exception>
     public void Dispose()
     {
@@ -421,9 +436,15 @@ public sealed class Renderer2D : IDisposable
             return;
         }
 
+        // Unlinks itself.
+        MaterialSet2D? materials = Materials;
+        materials?.Dispose();
         _disposed = true;
         _plan.Dispose();
         _gpu.Dispose();
+
+        // Last, because it can throw.
+        materials?.Log.Warning($"The material set was disposed with its renderer. Dispose the set first.");
     }
 
     // The size of a view's target, or an exception for a view that can't be drawn into it. A view without a target has no
