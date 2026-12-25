@@ -134,7 +134,8 @@ public sealed class RebindOperation
     /// <para>
     /// The slots change as with <see cref="InputService.SetBinding"/>, all at once. Each slot that gets another control starts
     /// over, so the key that the player pressed does nothing there while it is still down. Each slot that this gives a control or
-    /// takes one from counts as changed by the player, and <see cref="InputService.ResetBinding"/> brings its control back.
+    /// takes one from counts as changed by the player. <see cref="InputService.ResetBinding"/> brings the map's control back
+    /// there, and not one that the player had set before.
     /// </para>
     /// <para>
     /// What counts is how the bindings are now, not at the press: which slots are conflicts, and for

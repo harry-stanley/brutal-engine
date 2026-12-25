@@ -26,7 +26,8 @@ public sealed partial class InputService
     /// </para>
     /// <para>
     /// A modifier of the slot's own binding is ignored like an excluded control, a key by its scancode and by its keycode alike.
-    /// So for a binding on Ctrl and S the player can press the new key with Ctrl or without it.
+    /// So for a binding on the left Ctrl key and S the player can press the new key with that Ctrl key or without it. The
+    /// right one is a key like any other there.
     /// </para>
     /// <para>
     /// While it listens every action reads idle, as if the context stack were empty: <see cref="Frame"/> keeps what it read
