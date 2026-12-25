@@ -10,7 +10,8 @@ namespace BrutalEngine.Audio;
 /// <remarks>
 /// <para>
 /// <see cref="IAudioEngine.Play(IAudioStreamSource, in AudioPlayOptions)"/> plays a source, once, and takes it over. One that was
-/// never played is its creator's to dispose.
+/// never played is its creator's to dispose. <see cref="IAudioEngine.OpenStream"/> makes the source of a cooked file, which only
+/// the engine that opened it can play.
 /// </para>
 /// <para>
 /// <b>Order of the calls:</b> <see cref="Start"/>, once. When that has succeeded <see cref="Format"/>, once, and then

@@ -32,6 +32,11 @@ public sealed record AudioEngineOptions
     /// <see langword="null"/> by default, meaning the engine uses a <see cref="HeapAllocator"/> of its own. A given
     /// allocator is never disposed by the engine.
     /// </value>
+    /// <remarks>
+    /// The owner thread calls it, and for a cooked stream (<see cref="IAudioEngine.OpenStream"/>) the engine's stream thread too,
+    /// maybe at the same time. So a given one has to be safe for calls from several threads once a cooked stream is played, as
+    /// <see cref="HeapAllocator"/> and <see cref="TrackingAllocator"/> are.
+    /// </remarks>
     public INativeAllocator? Allocator { get; init; }
 
     /// <summary>The clock for device polls and the silent clock.</summary>

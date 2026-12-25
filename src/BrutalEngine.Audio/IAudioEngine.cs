@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.IO;
 using System.Numerics;
 using BrutalEngine.Audio.Effects;
 using BrutalEngine.Core;
@@ -236,6 +237,44 @@ public interface IAudioEngine : IDisposable
     /// </exception>
     /// <exception cref="System.Threading.ThreadStartException">The thread couldn't be started.</exception>
     public AudioVoice Play(IAudioStreamSource source, in AudioPlayOptions options);
+
+    /// <summary>
+    /// Makes the source of a cooked stream, the form that long sounds have in a game's assets, for
+    /// <see cref="Play(IAudioStreamSource, in AudioPlayOptions)"/> (docs/design/audio.md section 5, "The cooked stream payload").
+    /// </summary>
+    /// <param name="payload">
+    /// The payload, from the stream's position to its end, for example a file. The stream is the source's when this returns, and
+    /// the source disposes it. If this throws, it is still the caller's. It needn't be able to seek, but then a damaged length
+    /// can cost up to 128 MiB of memory while the payload is read.
+    /// </param>
+    /// <returns>
+    /// The source, for one play, on this engine. One that is never played is the caller's to dispose, which disposes the stream,
+    /// on any thread and also when the engine is gone.
+    /// </returns>
+    /// <remarks>
+    /// <para>
+    /// This returns at once and reads nothing. When the source plays, the stream thread reads the whole payload into memory of the
+    /// engine's allocator, disposes the stream, and has the backend make a decoder. The memory is freed when the sound fails or
+    /// its source is disposed. While the payload is read, no other stream is.
+    /// </para>
+    /// <para>
+    /// What is wrong with a payload shows only then: the voice finishes as <see cref="AudioFinishReason.Failed"/>, and an event of
+    /// the kind <see cref="AudioEventKind.StreamFailed"/> has the error. It is <see cref="ErrorKind.InvalidData"/> for a payload
+    /// that is damaged, cut short or too long, for a start or loop frame that isn't in the sound, and for a sound that ends before
+    /// its length; <see cref="ErrorKind.Unsupported"/> for a newer version, and for a codec, a channel count or a sample rate that
+    /// can't be played; and <see cref="ErrorKind.Io"/> with the exception's message for whatever the stream throws. A decoder can
+    /// add errors of its own.
+    /// </para>
+    /// <para>
+    /// The codecs are those of <see cref="Backend.IAudioBackend.Codecs"/>, which this call reads. An engine without a backend has none, so
+    /// every cooked stream fails there; a source that a game makes itself plays.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="payload"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="payload"/> can't be read, for example because it is disposed.</exception>
+    public IAudioStreamSource OpenStream(Stream payload);
 
     /// <summary>Stops a voice as soon as possible, with the shortest fade-out: 5 ms, which avoids a click.</summary>
     /// <param name="voice">The voice.</param>

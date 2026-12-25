@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
+using BrutalEngine.Audio.Backend;
 using BrutalEngine.Audio.Effects;
 using BrutalEngine.Audio.Internal;
 using BrutalEngine.Audio.Mixing;
@@ -34,7 +35,8 @@ internal sealed class EngineRig : IDisposable
     /// <see cref="RenderInto"/> turns the output up again. A power of two changes no bit of a sample either way, unless the
     /// sample is so small that it is denormal once it's turned down. With <paramref name="effects"/>, those are what runs in
     /// the setup's slots, on master too before it is turned down. No thread reads the streams, so a test makes the passes of
-    /// the stream worker itself, unless <paramref name="startStreams"/> starts one.
+    /// the stream worker itself, unless <paramref name="startStreams"/> starts one. Without a <paramref name="backend"/> the
+    /// engine is silent.
     /// </summary>
     public EngineRig(
         int maxVoices = 64,
@@ -44,7 +46,8 @@ internal sealed class EngineRig : IDisposable
         float headroom = 65_536f,
         Func<AudioEffectSettings, BusEffect?>? effects = null,
         int maxStreams = 1,
-        Action<Thread>? startStreams = null)
+        Action<Thread>? startStreams = null,
+        IAudioBackend? backend = null)
     {
         _headroom = headroom;
         _logger = new Logger(new LoggerOptions { Sinks = [_sink], MinimumLevel = LogLevel.Trace });
@@ -61,7 +64,7 @@ internal sealed class EngineRig : IDisposable
             SampleRate = sampleRate,
             Setup = TurnDown(setup ?? new AudioMixerSetup(), headroom),
         };
-        Engine = AudioEngine.CreateCore(null, options, null, effects, startStreams ?? (static _ => { }));
+        Engine = AudioEngine.CreateCore(backend, options, null, effects, startStreams ?? (static _ => { }));
     }
 
     public AudioEngine Engine { get; }
@@ -80,6 +83,9 @@ internal sealed class EngineRig : IDisposable
 
     /// <summary>The events that <see cref="RenderStreams"/> has seen.</summary>
     public List<AudioEvent> Events { get; } = [];
+
+    /// <summary>Whether <see cref="RenderStreams"/> makes the worker's passes on another thread, as the worker's own would.</summary>
+    public bool PassesElsewhere { get; init; }
 
     /// <summary>Every log entry so far, as "Level Category: message".</summary>
     public IReadOnlyList<string> Log => _sink.Entries;
@@ -128,7 +134,7 @@ internal sealed class EngineRig : IDisposable
         for (int i = 0; i < samples.Length; i += Mixer.BlockSamples)
         {
             Engine.Update();
-            Engine.Streams.RunOnce();
+            Pass();
             RenderInto(samples.AsSpan(i, Math.Min(Mixer.BlockSamples, samples.Length - i)));
             foreach (AudioEvent e in Engine.Events)
             {
@@ -137,6 +143,20 @@ internal sealed class EngineRig : IDisposable
         }
 
         return samples;
+    }
+
+    /// <summary>Makes a pass of the stream worker.</summary>
+    public void Pass()
+    {
+        if (!PassesElsewhere)
+        {
+            Engine.Streams.RunOnce();
+            return;
+        }
+
+        Thread pass = new(Engine.Streams.RunOnce);
+        pass.Start();
+        Assert.True(pass.Join(TimeSpan.FromSeconds(30)), "The pass didn't end.");
     }
 
     /// <summary>Renders into <paramref name="samples"/>. Allocates nothing.</summary>

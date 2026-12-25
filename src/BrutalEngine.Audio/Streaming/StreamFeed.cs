@@ -127,8 +127,12 @@ internal sealed class StreamFeed
         }
     }
 
-    // Never throws, because nothing behind it would keep the exception from ending the thread, and with it the process.
-    private static string MessageOf(Exception exception)
+    /// <summary>Gets the message of an exception, cut at 1,024 characters, or its type's name when it has none.</summary>
+    /// <param name="exception">The exception, from code that isn't the engine's.</param>
+    /// <remarks>
+    /// Never throws, because nothing behind it would keep the exception from ending the thread, and with it the process.
+    /// </remarks>
+    internal static string MessageOf(Exception exception)
     {
         try
         {
