@@ -172,8 +172,10 @@ public sealed class AssetGroup : IDisposable
     /// and neither does a call after the database was disposed. Allocates nothing, unless it throws.
     /// </summary>
     /// <remarks>
-    /// When the game has released a reference of the group, this throws, but only once all the others are given back and the
-    /// group has ended. Of several exceptions, the first one reaches the caller.
+    /// When the game has released the group's reference to an asset, and no other is left but those of dependants, this throws,
+    /// but only once all the others are given back and the group has ended. Of several exceptions, the first one reaches the
+    /// caller. When someone else has a reference to that asset, the group can't tell that its own is gone: it gives theirs
+    /// back, without an exception, so the asset can be unloaded while they still use it.
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="StaleHandleException">As for <see cref="LoadedCount"/>.</exception>
