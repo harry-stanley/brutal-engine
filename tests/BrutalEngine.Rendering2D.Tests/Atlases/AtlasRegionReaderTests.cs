@@ -15,14 +15,15 @@ using Xunit.Sdk;
 
 namespace BrutalEngine.Rendering2D.Tests.Atlases;
 
-/// <summary>The regions of a cooked atlas (docs/design/rendering2d.md, section 5).</summary>
+/// <summary>The regions of a cooked atlas (docs/design/rendering2d.md, section 5), and random bytes for both its readers.</summary>
 public sealed class AtlasRegionReaderTests
 {
     private const int Regions = 300;
     private const ulong Seed = 0x5EED_1046;
 
-    // How many checks the reader makes, those between regions included, as the second reader numbers them.
+    // How many checks the readers make, those between regions included, as the second reader numbers them.
     private const int RegionChecks = 23;
+    private const int TagChecks = 8;
 
     // In ascending order; the sizes let every limit of a region be its own.
     private static readonly (string Texture, uint Width, uint Height)[] _pages =
@@ -351,13 +352,13 @@ public sealed class AtlasRegionReaderTests
         static byte[] Slices(params string[] names) => new AtlasPayloadBuilder { Regions = [.. names.Select(name => new PackedRegion(name) { Kind = 2 })] }.Build();
     }
 
-    // Damaged entries and names behind a valid header and valid pages, against a second reader from the note's text.
+    // Damaged entries, names and tags behind a valid header and valid pages, against a second reader from the note's text.
     // What is accepted makes an atlas that finds each region.
     [Fact]
     public void AnyBytes_NeverThrow()
     {
         byte[][] valid = [Mixed().Build(), Kinds().Build()];
-        int[] reached = new int[1 + RegionChecks];
+        int[] reached = new int[1 + RegionChecks + TagChecks];
         for (uint stream = 0; stream < 60_000; stream++)
         {
             PCG pcg = new(stream, Seed);
@@ -368,16 +369,22 @@ public sealed class AtlasRegionReaderTests
             }
 
             (int regionCheck, string regionText) = RegionFailure(payload);
+            (int tagCheck, string tagText) = TagFailure(payload);
             reached[regionCheck]++;
+            reached[tagCheck == 0 ? 0 : RegionChecks + tagCheck]++;
 
             Result<AtlasRegions> regions = Read(payload);
+            Result<AtlasTags> tags = AtlasTagReader.ReadAll(payload, AtlasHeader.Read(payload).Value);
 
             bool same = regionCheck == 0
                 ? regions.TryGetValue(out AtlasRegions read) && read.Regions.Index().All(region => region.Item == RegionAt(payload, region.Index))
                 : regions.TryGetError(out EngineError error) && error.Kind == ErrorKind.InvalidData && error.Message.StartsWith("atlas payload: " + regionText, StringComparison.Ordinal);
-            if (!same || (regionCheck == 0 && !FindsItsRegions(regions.Value)))
+            same &= tagCheck == 0
+                ? tags.TryGetValue(out AtlasTags readTags) && readTags.Tags.Index().All(tag => tag.Item == AtlasTagReaderTests.TagAt(payload, tag.Index))
+                : tags.TryGetError(out EngineError tagError) && tagError.Kind == ErrorKind.InvalidData && tagError.Message.StartsWith("atlas payload: " + tagText, StringComparison.Ordinal);
+            if (!same || (regionCheck + tagCheck == 0 && !FindsItsRegions(regions.Value, tags.Value)))
             {
-                throw new XunitException($"PCG stream {stream} (seed 0x{Seed:X}): expected '{regionText}', got {regions} for {Convert.ToHexStringLower(payload)}");
+                throw new XunitException($"PCG stream {stream} (seed 0x{Seed:X}): expected '{regionText}' and '{tagText}', got {regions}, {tags} for {Convert.ToHexStringLower(payload)}");
             }
         }
 
@@ -388,12 +395,12 @@ public sealed class AtlasRegionReaderTests
     }
 
     // Built and searched, because the atlas's constructor checks nothing in a Release build.
-    private static bool FindsItsRegions(in AtlasRegions regions)
+    private static bool FindsItsRegions(in AtlasRegions regions, in AtlasTags tags)
     {
         // Handles that no device gave out; the atlas only keeps them.
         TextureAsset page = new(
             Unsafe.BitCast<ulong, TextureHandle>((3ul << 32) | 1), Unsafe.BitCast<ulong, TextureViewHandle>((4ul << 32) | 1), 16, 16, TextureFormat.Rgba8UnormSrgb);
-        SpriteAtlas atlas = new([page, page, page], regions.Regions, regions.Names, [], []);
+        SpriteAtlas atlas = new([page, page, page], regions.Regions, regions.Names, tags.Tags, tags.Names);
         bool found = true;
         for (int i = 0; i < atlas.RegionCount; i++)
         {
@@ -421,7 +428,7 @@ public sealed class AtlasRegionReaderTests
         Tags = [new("liquid", 2, 3), new("é", 2, 2, 3, 2), new("walk", 0, 4, 1)],
     };
 
-    // A field gets a special or a small value, a region another one's or a tag's name, or another one's member id.
+    // A field of a region or a tag gets a special or a small value, or an entry another one's name or member id.
     private static void Damage(byte[] payload, PCG pcg)
     {
         uint[] special = [0, 1, 2, 3, 4, 5, 16, 64, 200, 300, 16_384, 16_385, 65_535, 0x7FFF_FFFF, 0x8000_0000, 0x7FC0_0000, 0xFFFF_FFFF];
@@ -431,7 +438,7 @@ public sealed class AtlasRegionReaderTests
         int other = 104 + (64 * Next(pcg, regions));
         int tag = tags + (16 * Next(pcg, I32(payload, 12)));
         int strings = tags + (16 * I32(payload, 12));
-        switch (Next(pcg, 7))
+        switch (Next(pcg, 8))
         {
             case 0:
                 payload[region + 8 + Next(pcg, 4)] = (byte)Next(pcg, 6);
@@ -454,8 +461,11 @@ public sealed class AtlasRegionReaderTests
                 byte[] name = [.. payload.Skip(strings + (I32(payload, tag) & 0xFF)).Take(payload[tag + 4])];
                 AtlasPayloadBuilder.Replace(payload, region, 4, Fnv(name));
                 break;
+            case 6:
+                AtlasPayloadBuilder.Replace(payload, tag + (2 * Next(pcg, 8)), 2, special[Next(pcg, 13)]);
+                break;
             default:
-                payload[strings + Next(pcg, payload.Length - strings)] = (byte)Next(pcg, 256);
+                payload[Next(pcg, 2) == 0 ? tag + 4 + Next(pcg, 4) : strings + Next(pcg, payload.Length - strings)] = (byte)Next(pcg, 256);
                 break;
         }
     }
@@ -528,6 +538,34 @@ public sealed class AtlasRegionReaderTests
         return (0, string.Empty);
     }
 
+    private static (int Check, string Text) TagFailure(byte[] p)
+    {
+        int tags = 104 + (64 * I32(p, 8));
+        for (int i = 0; i < I32(p, 12); i++)
+        {
+            int e = tags + (16 * i);
+            (int check, string text) = (0, string.Empty);
+            if (NameFailure(p, e, U16(p, e + 4), ref check, ref text, 0) is not null)
+            {
+                (int from, int to) = (U16(p, e + 8), U16(p, e + 10));
+                (check, text) = First(
+                    (p[e + 6] > 3, $"direction {p[e + 6]},"),
+                    (from > to, $"from {from}, expected at most {to},"),
+                    (to >= I32(p, 8), $"to {to},"),
+                    (p[e + 7] != 0, "reserved at 7 "),
+                    (U16(p, e + 14) != 0, "reserved at 14 "));
+                check = check == 0 ? 0 : check + 3;
+            }
+
+            if (check != 0)
+            {
+                return (check, $"tags[{i}].{text}");
+            }
+        }
+
+        return (0, string.Empty);
+    }
+
     private static (int Check, string Text) First(params (bool Failed, string Text)[] checks)
     {
         int first = Array.FindIndex(checks, check => check.Failed);
@@ -582,7 +620,7 @@ public sealed class AtlasRegionReaderTests
         TexelRect Rect(int offset) => new(U16(payload, offset), U16(payload, offset + 2), U16(payload, offset + 4), U16(payload, offset + 6));
     }
 
-    private static int I32(byte[] payload, int offset) => U16(payload, offset) | (U16(payload, offset + 2) << 16);
+    internal static int I32(byte[] payload, int offset) => U16(payload, offset) | (U16(payload, offset + 2) << 16);
 
     private static int U16(byte[] payload, int offset) => payload[offset] | (payload[offset + 1] << 8);
 

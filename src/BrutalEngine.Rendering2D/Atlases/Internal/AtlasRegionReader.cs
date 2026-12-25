@@ -15,8 +15,7 @@ namespace BrutalEngine.Rendering2D.Atlases.Internal;
 internal readonly record struct AtlasRegions(SpriteRegion[] Regions, string[] Names);
 
 /// <summary>
-/// Reads the regions of a cooked sprite atlas (docs/design/rendering2d.md, section 5). Nothing reads its tags yet.
-/// Stateless; any thread may use it.
+/// Reads the regions of a cooked sprite atlas (docs/design/rendering2d.md, section 5). Stateless; any thread may use it.
 /// </summary>
 internal static class AtlasRegionReader
 {
