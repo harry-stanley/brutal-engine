@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using BrutalEngine.Cook.Assets;
 using BrutalEngine.Core;
 using BrutalEngine.Platform.Vfs;
@@ -13,12 +14,13 @@ namespace BrutalEngine.Cook.Tests.Assets;
 public sealed class SourceScanTests
 {
     private const string NoAccess = "no access";
+    private const string Temporary = ".0123456789abcdef.betmp";
 
     /// <summary>A name that is one byte too long for a path.</summary>
     private static readonly string _long = new string('n', 252) + ".png";
 
     /// <summary>What a name is made of: letters around '/', an accent, U+FF5E, and U+1F600, whose first half comes before U+FF5E.</summary>
-    private static readonly string[] _parts = ["a", "b", "B", "a-b", "a b", "a.b", "\u00E9", "\uFF5E", "\U0001F600", ".0123456789abcdef.betmp"];
+    private static readonly string[] _parts = ["a", "b", "B", "a-b", "a b", "a.b", "\u00E9", "\uFF5E", "\U0001F600", Temporary];
 
     private static readonly string[] _endings = ["", "", ".png", ".png", ".PNG", ".txt", ".png.txt"];
 
@@ -31,14 +33,14 @@ public sealed class SourceScanTests
         {
             ScanRig rig = new();
             Random random = new(seed);
-            string[] added = [.. paths.Distinct().Where(rig.Folder.TryAdd)];
+            string[] added = [.. paths.Distinct().Where(p => rig.Folder.TryAdd(p))];
             rig.Folder.Listing = (_, entries) => List([.. entries.OrderBy(_ => random.Next())]);
 
             SourceScan scan = rig.Run();
 
             string[] expected = [.. added.Where(p => p.EndsWith(".png", StringComparison.OrdinalIgnoreCase))];
             Array.Sort(expected, string.CompareOrdinal);
-            Assert.Equal(expected, scan.Sources.Select(s => s.RelativePath));
+            Assert.Equal(expected, scan.Sources.Select(s => s.Path.RelativePath));
             Assert.Equal(CookFindings.None, scan.Findings);
             Assert.Empty(rig.Lines);
         });
@@ -52,11 +54,11 @@ public sealed class SourceScanTests
         ScanRig rig = new();
         rig.Folder.Add([.. sorted.Reverse()]).Listing = (_, entries) => List([.. entries.Reverse()]);
 
-        Assert.Equal(sorted, rig.Run().Sources.Select(s => s.RelativePath));
+        Assert.Equal(sorted, rig.Run().Sources.Select(s => s.Path.RelativePath));
     }
 
     [Theory]
-    [InlineData(".0123456789abcdef.betmp", false)]
+    [InlineData(Temporary, false)]
     [InlineData(".0123456789abcde.betmp", true)]
     [InlineData(".0123456789abcdef0.betmp", true)]
     [InlineData(".0123456789abcdeF.betmp", true)]
@@ -69,8 +71,86 @@ public sealed class SourceScanTests
         rig.Folder.Add(name, $"folder/{name}/x.png");
 
         string[] expected = [name, $"folder/{name}/x.png"];
-        Assert.Equal(expected[(isSource ? 0 : 1)..], rig.Run().Sources.Select(s => s.RelativePath));
+        Assert.Equal(expected[(isSource ? 0 : 1)..], rig.Run().Sources.Select(s => s.Path.RelativePath));
         Assert.Empty(rig.Lines);
+    }
+
+    /// <summary>The importer is the one that the sidecar names, also when another claims the extension or none does.</summary>
+    [Theory]
+    [InlineData("a.png")]
+    [InlineData("a.txt")]
+    public void Ready_HasItsSidecar(string path)
+    {
+        string sidecar = ScanRig.Sidecar("odd", 1, 2);
+        ScanRig rig = new();
+        rig.Folder.AddWithSidecar(path, sidecar);
+
+        SourceEntry source = Assert.Single(rig.Run(locked: true).Sources);
+
+        Assert.Equal((VfsPath.Parse($"res://{path}"), VfsPath.Parse($"res://{path}.meta"), SourceState.Ready), (source.Path, source.MetaPath, source.State));
+        Assert.Equal("odd", source.Importer.Info.Id);
+        Assert.Equal([ScanRig.Id(1), ScanRig.Id(2)], source.Meta!.Assets.Select(a => a.Id.ToString()));
+        Assert.Equal(sidecar, Encoding.UTF8.GetString(source.MetaBytes!));
+        Assert.Empty(rig.Lines);
+    }
+
+    /// <summary>The files, what every sidecar among them has, and the line.</summary>
+    public static TheoryData<string, string, string?> FindingRows() => new()
+    {
+        { "ui/a.png ui/a.png.meta", "{\n  \"version\": 0\n}", "assets/ui/a.png.meta(2,14): error BEC1002: version 0 isn't a sidecar version; the first is 1" },
+        { "a.txt a.txt.meta", "{\n  \"version\": 0\n}", "assets/a.txt.meta(2,14): error BEC1002: version 0 isn't a sidecar version; the first is 1" },
+        { "a.png a.png.meta", ScanRig.Sidecar("image", 1, 1), "assets/a.png.meta(1,166): error BEC1002: assets[1].id must be unique, but assets[0] has the same id" },
+        { "a.png a.png.meta", "{\n  \"version\": 2\n}", "assets/a.png.meta(2,14): error BEC1006: version 2 is newer than this reader" },
+        { "a.png a.png.meta", ScanRig.Sidecar("other", 1), "assets/a.png.meta: error BEC1004: the importer 'other' isn't registered; registered are 'atlas', 'image', 'odd', 'shader'" },
+        { "a.png a.png.meta/b.txt", "", "assets/a.png.meta: error BEC1015: a folder has the name of this sidecar: rename it" },
+        { "a.shd a.shd.meta/b.txt", "", "assets/a.shd.meta: error BEC1015: a folder has the name of this sidecar: rename it" },
+        { $"ui/{_long[1..]}", "", $"assets/ui/{_long[1..]}: error BEC1015: its name or path is too long for a .meta sidecar beside it" },
+        { "a.shd", "", "assets/a.shd: info BEC1014: the importer 'shader' needs settings for it: run brutal-cook meta <file> --settings <json>" },
+        { ".meta ui/.META a.txt a.txt.meta/b.txt b.meta/c.txt", "", null },
+    };
+
+    /// <summary>With and without <c>--locked</c>, and the source is in neither result.</summary>
+    [Theory]
+    [MemberData(nameof(FindingRows))]
+    public void Finding_IsReported(string files, string sidecar, string? line)
+    {
+        foreach (bool locked in (bool[])[false, true])
+        {
+            ScanRig rig = new();
+            foreach (string file in files.Split(' '))
+            {
+                Assert.True(rig.Folder.TryAdd(file, sidecar), file);
+            }
+
+            SourceScan scan = rig.Run(locked);
+
+            bool isError = line?.Contains(": error ", StringComparison.Ordinal) ?? false;
+            Assert.Equal(line is null ? [] : [line], rig.Lines);
+            Assert.Equal(isError ? CookFindings.AssetErrors : CookFindings.None, scan.Findings);
+            Assert.Equal(isError ? CookExitCode.AssetErrors : CookExitCode.Success, scan.Findings.ToExitCode());
+            Assert.Empty(scan.Sources);
+        }
+    }
+
+    [Theory]
+    [InlineData("a.png", false, "", "a.png", CookFindings.None, 0)]
+    [InlineData("a.png", true, "a.png: error BEC1001", "", CookFindings.LockedFindings, 6)]
+    [InlineData("a.shd b.png", false, "a.shd: info BEC1014", "b.png", CookFindings.None, 0)]
+    [InlineData("a.shd b.png", true, "a.shd: info BEC1014|b.png: error BEC1001", "", CookFindings.LockedFindings, 6)]
+    public void Locked(string files, bool locked, string lines, string sources, int findings, int exitCode)
+    {
+        ScanRig rig = new();
+        rig.Folder.Add(files.Split(' '));
+
+        SourceScan scan = rig.Run(locked);
+
+        Assert.Equal(lines, string.Join('|', rig.Lines.Select(l => l[7..(l.IndexOf(" BEC", StringComparison.Ordinal) + 8)])));
+        Assert.All(rig.Lines.Where(l => l.Contains("BEC1001", StringComparison.Ordinal)), l => Assert.EndsWith(": it has no .meta sidecar, and --locked creates none", l, StringComparison.Ordinal));
+        Assert.Equal((CookFindings)findings, scan.Findings);
+        Assert.Equal((CookExitCode)exitCode, scan.Findings.ToExitCode());
+        Assert.Equal(sources, string.Join(' ', scan.Sources.Select(s => s.Path.RelativePath)));
+        Assert.All(scan.Sources, s => Assert.Equal((SourceState.NeedsMeta, s.Path + ".meta", "image"), (s.State, s.MetaPath.ToString(), s.Importer.Info.Id)));
+        Assert.All(scan.Sources, s => Assert.True(s.Meta is null && s.MetaBytes is null));
     }
 
     /// <summary>Entries that the file system in memory can't have are added to its lists.</summary>
@@ -82,6 +162,9 @@ public sealed class SourceScanTests
         { "ui", "a:b.png", false, "assets/ui: error BEC1015: 'a:b.png' can't be part of a path: rename it" },
         { "ui", "con.old.PNG", false, "assets/ui: error BEC1015: 'con.old.PNG' can't be part of a path: rename it" },
         { "ui", "a.b:c.png", false, "assets/ui: error BEC1015: 'a.b:c.png' can't be part of a path: rename it" },
+        { "ui", "a:b.txt.meta", false, "assets/ui: error BEC1015: 'a:b.txt.meta' can't be part of a path: rename it" },
+        { "ui", "a:b.META", false, "assets/ui: error BEC1015: 'a:b.META' can't be part of a path: rename it" },
+        { "ui", "has a sidecar.", false, "assets/ui: error BEC1015: 'has a sidecar.' can't be part of a path: rename it" },
         { "ui", "a:b.atlas.json", false, "assets/ui: error BEC1015: 'a:b.atlas.json' can't be part of a path: rename it" },
         { "ui", _long, false, $"assets/ui: error BEC1015: '{_long}' can't be part of a path: rename it" },
         { "ui", "a/b.png", false, "assets/ui: error BEC1015: 'a/b.png' can't be part of a path: rename it" },
@@ -98,56 +181,84 @@ public sealed class SourceScanTests
     {
         ScanRig rig = new();
         VfsEntry bad = new(name, isFolder ? VfsEntryKind.Directory : VfsEntryKind.File, 0);
-        rig.Folder.Add("a.png", "ui/b.png", "z.png").Listing = (path, entries) => path == folder ? List([bad, .. entries]) : List(entries);
+        VfsEntry sidecar = new("has a sidecar..meta", VfsEntryKind.File, 0);
+        rig.Folder.Add("a.png", "ui/b.png", "z.png").Listing = (path, entries) =>
+            path != folder ? List(entries) : name.Contains("sidecar", StringComparison.Ordinal) ? List([bad, sidecar, .. entries]) : List([bad, .. entries]);
 
         SourceScan scan = rig.Run();
 
         Assert.Equal(line is null ? [] : [line], rig.Lines);
         Assert.Equal(line is null ? CookFindings.None : CookFindings.AssetErrors, scan.Findings);
-        Assert.Equal(["a.png", "ui/b.png", "z.png"], scan.Sources.Select(s => s.RelativePath));
+        Assert.Equal(["a.png", "ui/b.png", "z.png"], scan.Sources.Select(s => s.Path.RelativePath));
     }
 
     [Theory]
     [InlineData("ui", ErrorKind.Unavailable, "assets/ui: error BEC1015: the folder can't be listed: no access", 7)]
     [InlineData("ui", ErrorKind.Unsupported, "assets/ui: error BEC1015: no access", 7)]
     [InlineData("", ErrorKind.Io, "assets/: error BEC1015: the folder can't be listed: no access", 3)]
-    public void Unreadable(string folder, ErrorKind kind, string line, int exitCode)
+    [InlineData("ui/b.png.meta", ErrorKind.Unavailable, "assets/ui/b.png.meta: error BEC1015: it can't be read: no access", 7)]
+    [InlineData("ui/b.png.meta", ErrorKind.NotFound, "assets/ui/b.png.meta: error BEC1015: it can't be read: no access", 7)]
+    public void Unreadable(string path, ErrorKind kind, string line, int exitCode)
     {
         ScanRig rig = new();
-        rig.Folder.Add("a.png", "ui/b.png", "ui/sub/c.png", "z/d.png").Listing = (path, entries) => path == folder ? new EngineError(kind, NoAccess) : List(entries);
+        rig.Folder.AddWithSidecar("ui/b.png", ScanRig.Sidecar("image", 1)).AddWithSidecar("z/d.png", ScanRig.Sidecar("image", 2)).Add("a.png");
+        rig.Folder.Listing = (folder, entries) => folder == path ? new EngineError(kind, NoAccess) : List(entries);
+        rig.Folder.Opening = file => file == path ? new EngineError(kind, NoAccess) : null;
 
         SourceScan scan = rig.Run();
 
         Assert.Equal([line], rig.Lines);
         Assert.Equal((CookExitCode)exitCode, scan.Findings.ToExitCode());
-        Assert.Equal(folder.Length == 0 ? [] : ["a.png", "z/d.png"], scan.Sources.Select(s => s.RelativePath));
+        Assert.Equal(path.Length == 0 ? [] : ["a.png", "z/d.png"], scan.Sources.Select(s => s.Path.RelativePath));
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void LongSidecar(int over)
+    {
+        ScanRig rig = new();
+        rig.Folder.AddWithSidecar("a.png", ScanRig.Sidecar("image", 1).PadRight(1_048_576 + over));
+
+        SourceScan scan = rig.Run();
+
+        Assert.Equal(over == 0 ? [] : ["assets/a.png.meta: error BEC1002: the sidecar is longer than the limit of 1048576 bytes"], rig.Lines);
+        Assert.Equal(1 - over, scan.Sources.Count);
+    }
+
+    /// <summary>By the path that each line shows: a.png-b.png comes before a.png.meta, and so it does here.</summary>
     [Fact]
     public void SeveralFindings_KeepTheOrder()
     {
         ScanRig rig = new();
         VfsEntry[] bad = [new("b:", VfsEntryKind.Directory, 0), new("a:", VfsEntryKind.Directory, 0)];
-        rig.Folder.Add("a/x.png", "a-b/x.png", "a/sub/x.png").Listing = (path, entries) =>
-            path switch
-            {
-                "a" => List([.. bad, .. entries]),
-                "a-b" => new EngineError(ErrorKind.Io, "gone"),
-                "a/sub" => new EngineError(ErrorKind.Io, "broken"),
-                _ => List(entries),
-            };
+        rig.Folder.AddWithSidecar("a.png", "{}")
+            .Add("a.png-b.png", "a/x.png", "a-b/x.png", "a/sub/x.png", "zz.shd");
+        rig.Folder.Listing = (path, entries) => path switch
+        {
+            "a" => List([.. bad, .. entries]),
+            "a-b" => new EngineError(ErrorKind.Io, "gone"),
+            "a/sub" => new EngineError(ErrorKind.Io, "broken"),
+            _ => List(entries),
+        };
 
-        SourceScan scan = rig.Run();
+        SourceScan scan = rig.Run(locked: true);
 
         Assert.Equal(
             [
                 "assets/a: error BEC1015: 'a:' can't be part of a path: rename it",
                 "assets/a: error BEC1015: 'b:' can't be part of a path: rename it",
                 "assets/a-b: error BEC1015: the folder can't be listed: gone",
+                "assets/a.png-b.png: error BEC1001: it has no .meta sidecar, and --locked creates none",
+                "assets/a.png.meta(1,1): error BEC1002: version is missing",
                 "assets/a/sub: error BEC1015: the folder can't be listed: broken",
+                "assets/a/x.png: error BEC1001: it has no .meta sidecar, and --locked creates none",
+                "assets/zz.shd: info BEC1014: the importer 'shader' needs settings for it: run brutal-cook meta <file> --settings <json>",
             ],
             rig.Lines);
-        Assert.Equal(CookFindings.AssetErrors, scan.Findings);
+        Assert.Equal(CookFindings.AssetErrors | CookFindings.LockedFindings, scan.Findings);
+        Assert.Equal(CookExitCode.AssetErrors, scan.Findings.ToExitCode());
+        Assert.Empty(scan.Sources);
     }
 
     [Theory]
@@ -162,7 +273,7 @@ public sealed class SourceScanTests
 
         SourceScan scan = rig.Run();
 
-        Assert.Equal(paths, scan.Sources.Select(s => s.RelativePath));
+        Assert.Equal(paths, scan.Sources.Select(s => s.Path.RelativePath));
         Assert.Equal(depth + 1, rig.Folder.Listed.Count);
         Assert.Equal(depth + 1, rig.Folder.Listed.Distinct().Count());
     }
@@ -174,7 +285,7 @@ public sealed class SourceScanTests
     public void Cancelled(string? during)
     {
         ScanRig rig = new();
-        rig.Folder.Add("0.png", "a/1.png", "b/2.png", "b/3.png").Listing = (path, entries) =>
+        rig.Folder.AddWithSidecar("1.png", ScanRig.Sidecar("image", 1)).Add("0.png", "a/1.png", "b/2.png", "b/3.png").Listing = (path, entries) =>
         {
             if (path == during)
             {
@@ -193,8 +304,37 @@ public sealed class SourceScanTests
         Assert.Equal(during is null ? CookFindings.Cancelled : CookFindings.Cancelled | CookFindings.AssetErrors, scan.Findings);
         Assert.Equal(CookExitCode.Cancelled, scan.Findings.ToExitCode());
         Assert.Equal(during is null ? [] : ["", "b"], rig.Folder.Listed);
-        Assert.Equal(during is null ? [] : ["0.png"], scan.Sources.Select(s => s.RelativePath));
+        Assert.Empty(rig.Folder.Opened);
+        Assert.Equal(during is null ? [] : ["0.png"], scan.Sources.Select(s => s.Path.RelativePath));
         Assert.Equal(during is null ? [] : ["assets/: error BEC1015: 'c:' can't be part of a path: rename it"], rig.Lines);
+    }
+
+    /// <summary>What was read until then is there, and its problems are printed.</summary>
+    [Fact]
+    public void Cancelled_BetweenTwoSidecars()
+    {
+        ScanRig rig = new();
+        foreach (string path in (string[])["a.png", "b.png", "c.png", "d.png"])
+        {
+            rig.Folder.AddWithSidecar(path, path[0] == 'c' ? "{}" : ScanRig.Sidecar("image", path[0]));
+        }
+
+        rig.Folder.Opening = path =>
+        {
+            if (path == "c.png.meta")
+            {
+                rig.Cancellation.Cancel();
+            }
+
+            return null;
+        };
+
+        SourceScan scan = rig.Run();
+
+        Assert.Equal(CookFindings.Cancelled | CookFindings.AssetErrors, scan.Findings);
+        Assert.Equal(["a.png.meta", "b.png.meta", "c.png.meta"], rig.Folder.Opened);
+        Assert.Equal(["a.png", "b.png"], scan.Sources.Select(s => s.Path.RelativePath));
+        Assert.Equal(["assets/c.png.meta(1,1): error BEC1002: version is missing"], rig.Lines);
     }
 
     private static Result<IReadOnlyList<VfsEntry>> List(IReadOnlyList<VfsEntry> entries) => new(entries);

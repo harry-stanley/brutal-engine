@@ -107,11 +107,11 @@ public sealed class AssetsFolderTests : IDisposable
         Directory.CreateSymbolicLink(_temp.Combine("assets/chain"), "far");
         File.CreateSymbolicLink(_temp.Combine("assets/linked.png"), _temp.Combine("elsewhere/far.png"));
         Directory.CreateSymbolicLink(_temp.Combine("root"), "assets");
-        PrinterRig output = new(isJson: false);
+        ScanRig rig = new();
 
-        SourceScan scan = Scan("root", output);
+        SourceScan scan = Scan("root", rig);
 
-        Assert.Equal(["hero.png", "linked.png", "ui/button.png"], scan.Sources.Select(s => s.RelativePath));
+        Assert.Equal(["hero.png", "linked.png", "ui/button.png"], scan.Sources.Select(s => s.Path.RelativePath));
         Assert.Equal(CookFindings.AssetErrors, scan.Findings);
         Assert.Equal(
             [
@@ -119,7 +119,7 @@ public sealed class AssetsFolderTests : IDisposable
                 "assets/far: error BEC1015: it is a link to a folder, and those aren't followed",
                 "assets/ui/back: error BEC1015: it is a link to a folder, and those aren't followed",
             ],
-            output.Lines);
+            rig.Lines);
     }
 
     [Theory]
@@ -130,37 +130,44 @@ public sealed class AssetsFolderTests : IDisposable
         Assert.SkipWhen(OperatingSystem.IsWindows(), "Denies listing with POSIX permissions.");
         Assert.SkipWhen(Environment.IsPrivilegedProcess, "Running as root, which ignores POSIX permissions, so listing can't be denied.");
         string denied = _temp.Combine(folder);
-        PrinterRig output = new(isJson: false);
+        ScanRig rig = new();
         SourceScan scan;
         ArchiveScratch.SetMode(denied, UnixFileMode.UserExecute);
         try
         {
-            scan = Scan("assets", output);
+            scan = Scan("assets", rig);
         }
         finally
         {
             ArchiveScratch.SetMode(denied, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
 
-        Assert.StartsWith($"{printed}: error BEC1015: the folder can't be listed: ", Assert.Single(output.Lines), StringComparison.Ordinal);
+        Assert.StartsWith($"{printed}: error BEC1015: the folder can't be listed: ", Assert.Single(rig.Lines), StringComparison.Ordinal);
         Assert.Equal((CookExitCode)exitCode, scan.Findings.ToExitCode());
     }
 
-    [Fact]
-    public void Scan_WritesNothing()
+    /// <summary>Over a source with a sidecar, one without, a file nobody claims and a temporary one.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Scan_WritesNothing(bool locked)
     {
-        Write("assets/notes.txt");
-        Write("assets/.0123456789abcdef.betmp");
+        foreach (string path in (string[])["assets/hero.png.meta", "assets/notes.txt", "assets/.0123456789abcdef.betmp"])
+        {
+            Write(path);
+        }
+
+        File.WriteAllText(_temp.Combine("assets/hero.png.meta"), ScanRig.Sidecar("image", 1));
         Dictionary<string, string> before = Snapshot();
 
-        SourceScan scan = Scan("assets", new PrinterRig(isJson: false));
+        SourceScan scan = Scan("assets", new ScanRig(), locked);
 
-        Assert.Equal(["hero.png", "ui/button.png"], scan.Sources.Select(s => s.RelativePath));
+        Assert.Equal(locked ? ["hero.png"] : ["hero.png", "ui/button.png"], scan.Sources.Select(s => s.Path.RelativePath));
         Assert.Equal(before, Snapshot());
     }
 
-    private SourceScan Scan(string folder, PrinterRig output) =>
-        SourceScan.Run(AssetsFolder.Mount(_temp.Combine(folder), verifyCase: false).Value, ScanRig.Registry(), output.Printer, TestContext.Current.CancellationToken);
+    private SourceScan Scan(string folder, ScanRig rig, bool locked = false) =>
+        rig.Run(locked, AssetsFolder.Mount(_temp.Combine(folder), verifyCase: false).Value);
 
     /// <summary>Creates a file with one byte, and its folders.</summary>
     private void Write(string path)

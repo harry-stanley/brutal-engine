@@ -5,52 +5,81 @@ using System.Linq;
 using System.Threading;
 using BrutalEngine.Core;
 using BrutalEngine.Importers;
+using BrutalEngine.Importers.Meta;
 using BrutalEngine.Platform.Vfs;
 
 namespace BrutalEngine.Cook.Assets;
 
 /// <summary>What is in an assets folder, found before anything is imported (docs/design/asset-pipeline.md, section 4, "Steps").</summary>
-/// <param name="Sources">The files that an importer claims, in the ordinal order of their paths.</param>
+/// <param name="Sources">The sources that can be imported or need a sidecar first, in the ordinal order of their paths.</param>
 /// <param name="Findings">What went wrong. After <see cref="CookFindings.Cancelled"/> the rest isn't complete.</param>
-internal sealed record SourceScan(IReadOnlyList<VfsPath> Sources, CookFindings Findings)
+internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, CookFindings Findings)
 {
-    /// <summary>Walks the folder at <c>res://</c>. Nothing is written.</summary>
+    /// <summary>Walks the folder at <c>res://</c> and reads its sidecars. Nothing is written.</summary>
     /// <param name="files">The mounted folder. Each folder in it is listed once.</param>
-    /// <param name="registry">The importers, frozen.</param>
+    /// <param name="registry">The importers, frozen. No importer is asked anything.</param>
+    /// <param name="locked">Whether a sidecar that is missing is an error, because none may be created.</param>
     /// <param name="printer">
     /// Gets every problem at the end, in the ordinal order of the paths that the lines show, which is that of their UTF-16
     /// units. What was found before a cancellation is printed too.
     /// </param>
-    /// <param name="cancellation">Looked at before each folder and each file.</param>
+    /// <param name="cancellation">Looked at before each folder, each file in it and each sidecar that is read.</param>
     /// <returns>
-    /// The sources, whatever order the file system lists them in, and the findings. A folder that can't be listed or is a
-    /// link is a <c>BEC1015</c>, and so is a name that a <see cref="VfsPath"/> can't hold, unless it is a file's that no
-    /// importer would claim. The walk goes on after each. They are <see cref="CookFindings.AssetErrors"/>, but
-    /// <see cref="CookFindings.MissingInput"/> when it is <c>res://</c> itself that can't be listed. Files that no importer
-    /// claims, and those that <see cref="DirectoryFileSystem"/> makes while it writes, are passed over.
+    /// <para>
+    /// The sources and the findings, whatever order the file system lists files in. A source is a file that an
+    /// importer claims or that has a sidecar. Names are compared letter by letter on every system. Other files are passed
+    /// over, and so are those that <see cref="DirectoryFileSystem"/> makes while it writes and a file called just
+    /// <c>.meta</c>.
+    /// </para>
+    /// <para>
+    /// These are <see cref="CookFindings.AssetErrors"/>, and the scan goes on after each. The source isn't in the result then:
+    /// </para>
+    /// <list type="bullet">
+    /// <item><description>
+    /// <c>BEC1015</c>: a folder that can't be listed or is a link (<see cref="CookFindings.MissingInput"/> when it is
+    /// <c>res://</c> itself); a name that a <see cref="VfsPath"/> can't hold, unless it is a file's that would be passed over;
+    /// a source whose sidecar's path would be too long; a folder with the name of a source's sidecar; and a sidecar that
+    /// can't be read.
+    /// </description></item>
+    /// <item><description>
+    /// <c>BEC1002</c> and <c>BEC1006</c>: a sidecar that is malformed, or of a newer version. <c>BEC1004</c>: one whose
+    /// importer isn't registered.
+    /// </description></item>
+    /// </list>
+    /// <para>
+    /// A source without a sidecar is <c>BEC1014</c>, an info and no finding, when its importer can't choose settings by
+    /// itself. Otherwise it is <c>BEC1001</c> and <see cref="CookFindings.LockedFindings"/> with <paramref name="locked"/>, and
+    /// in the result as <see cref="SourceState.NeedsMeta"/> without.
+    /// </para>
     /// </returns>
-    /// <exception cref="InvalidOperationException"><paramref name="registry"/> isn't frozen, which shows at the first file.</exception>
-    public static SourceScan Run(VirtualFileSystem files, ImporterRegistry registry, DiagnosticPrinter printer, CancellationToken cancellation) =>
-        new Scan(files, registry, cancellation).Run(printer);
+    /// <exception cref="InvalidOperationException"><paramref name="registry"/> isn't frozen, which shows at the first file that could be a source.</exception>
+    public static SourceScan Run(VirtualFileSystem files, ImporterRegistry registry, bool locked, DiagnosticPrinter printer, CancellationToken cancellation) =>
+        new Scan(files, registry, locked, cancellation).Run(printer);
 
     /// <summary>One scan, and what it has found so far.</summary>
-    private sealed class Scan(VirtualFileSystem files, ImporterRegistry registry, CancellationToken cancellation)
+    private sealed class Scan(VirtualFileSystem files, ImporterRegistry registry, bool locked, CancellationToken cancellation)
     {
+        private const string Sidecar = ".meta";
+
         private static readonly SearchValues<char> _hexadecimal = SearchValues.Create("0123456789abcdef");
 
-        private readonly List<VfsPath> _sources = [];
+        private readonly List<SourceEntry> _sources = [];
         private readonly List<CookDiagnostic> _problems = [];
+
+        // The sources that have a sidecar, with its path.
+        private readonly List<(VfsPath Source, VfsPath Sidecar)> _unread = [];
         private CookFindings _findings;
 
         public SourceScan Run(DiagnosticPrinter printer)
         {
             Walk();
+            ReadSidecars();
             foreach (CookDiagnostic problem in InOrder(_problems, p => p.Diagnostic.File!.Value))
             {
                 printer.Print(problem);
             }
 
-            return new SourceScan([.. InOrder(_sources, s => s)], _findings);
+            return new SourceScan([.. InOrder(_sources, s => s.Path)], _findings);
         }
 
         /// <summary>Sorts by path. What has the same path keeps its order.</summary>
@@ -70,35 +99,127 @@ internal sealed record SourceScan(IReadOnlyList<VfsPath> Sources, CookFindings F
                     continue;
                 }
 
+                Dictionary<string, VfsEntryKind> siblings = new(StringComparer.Ordinal);
+                foreach (VfsEntry entry in entries)
+                {
+                    siblings[entry.Name] = entry.Kind;
+                }
+
                 // By name, so that several problems of one folder have the same order on every system.
-                foreach (VfsEntry entry in entries.OrderBy(e => e.Name, StringComparer.Ordinal))
+                foreach ((string name, VfsEntryKind kind) in siblings.OrderBy(e => e.Key, StringComparer.Ordinal))
                 {
                     if (IsCancelled())
                     {
                         return;
                     }
 
-                    bool isFolder = entry.Kind == VfsEntryKind.Directory;
-                    if (!isFolder && IsTemporary(entry.Name))
+                    if (kind == VfsEntryKind.Directory)
                     {
-                        continue;
-                    }
-
-                    if (PathIn(folder, entry.Name) is not { } path)
-                    {
-                        if (isFolder || IsClaimed(entry.Name))
+                        if (PathIn(folder, name) is { } inner)
                         {
-                            Report(folder, $"'{entry.Name}' can't be part of a path: rename it");
+                            folders.Push(inner);
+                        }
+                        else
+                        {
+                            ReportName(folder, name);
                         }
                     }
-                    else if (isFolder)
+                    else if (!IsTemporary(name) && !name.Equals(Sidecar, StringComparison.OrdinalIgnoreCase))
                     {
-                        folders.Push(path);
+                        LookAtFile(folder, name, siblings);
                     }
-                    else if (registry.TryGetForPath(path, out _))
-                    {
-                        _sources.Add(path);
-                    }
+                }
+            }
+        }
+
+        /// <summary>Decides what a file is, from its name and those beside it.</summary>
+        private void LookAtFile(VfsPath folder, string name, Dictionary<string, VfsEntryKind> siblings)
+        {
+            VfsEntryKind sidecar = siblings.GetValueOrDefault(name + Sidecar);
+            if (PathIn(folder, name) is not { } path)
+            {
+                if (IsSidecar(name) || sidecar == VfsEntryKind.File || IsClaimed(name))
+                {
+                    ReportName(folder, name);
+                }
+            }
+            else if (registry.FindForPath(path) is { } claim)
+            {
+                LookAtSource(path, sidecar, claim);
+            }
+            else if (sidecar == VfsEntryKind.File && !IsSidecar(name))
+            {
+                LookAtSource(path, sidecar, null);
+            }
+        }
+
+        /// <summary>Notes a source: one whose sidecar is to be read, one that needs a sidecar, or a problem.</summary>
+        /// <param name="path">The source.</param>
+        /// <param name="sidecar">What has the sidecar's name.</param>
+        /// <param name="claim">The importer that claims the source. Null only when there is a sidecar.</param>
+        private void LookAtSource(VfsPath path, VfsEntryKind sidecar, RegisteredImporter? claim)
+        {
+            if (!VfsPath.TryParse($"{path}{Sidecar}", out VfsPath metaPath))
+            {
+                Report(path, "BEC1015", "its name or path is too long for a .meta sidecar beside it");
+            }
+            else if (sidecar == VfsEntryKind.Directory)
+            {
+                Report(metaPath, "BEC1015", "a folder has the name of this sidecar: rename it");
+            }
+            else if (sidecar == VfsEntryKind.File || claim is null)
+            {
+                _unread.Add((path, metaPath));
+            }
+            else if (!claim.Info.CreatesMetaAutomatically)
+            {
+                string message = $"the importer '{claim.Info.Id}' needs settings for it: run brutal-cook meta <file> --settings <json>";
+                Add(new ImportDiagnostic { Severity = DiagnosticSeverity.Info, Code = "BEC1014", Message = message, File = path }, CookFindings.None);
+            }
+            else if (locked)
+            {
+                Report(path, "BEC1001", "it has no .meta sidecar, and --locked creates none", CookFindings.LockedFindings);
+            }
+            else
+            {
+                _sources.Add(new SourceEntry(path, metaPath, SourceState.NeedsMeta, claim.Importer, null, null));
+            }
+        }
+
+        /// <summary>Reads the sidecars of the sources that have one, in the order of the sources.</summary>
+        private void ReadSidecars()
+        {
+            foreach ((VfsPath source, VfsPath sidecar) in InOrder(_unread, u => u.Source))
+            {
+                if (IsCancelled())
+                {
+                    return;
+                }
+
+                // Reads no more than the limit, however long the file is.
+                ReadRecorder reads = new();
+                Result<ReadOnlyMemory<byte>> read = ImportContext.ReadWhole(files, reads, sidecar, AssetMeta.MaxBytes, nameof(AssetMeta.MaxBytes));
+                if (!read.TryGetValue(out ReadOnlyMemory<byte> bytes))
+                {
+                    // Only a file that is too long is recorded without having been read.
+                    bool isTooLong = reads.Find(sidecar) is { Kind: ImportReadKind.File };
+                    Report(
+                        sidecar,
+                        isTooLong ? "BEC1002" : "BEC1015",
+                        isTooLong ? $"the sidecar is longer than the limit of {AssetMeta.MaxBytes} bytes" : $"it can't be read: {read.Error.Message}");
+                }
+                else if (!AssetMeta.Read(bytes.Span, sidecar, out ImportDiagnostic problem).TryGetValue(out AssetMeta? meta))
+                {
+                    Add(problem, CookFindings.AssetErrors);
+                }
+                else if (registry.FindById(meta.Importer) is { } registered)
+                {
+                    _sources.Add(new SourceEntry(source, sidecar, SourceState.Ready, registered.Importer, meta, bytes.ToArray()));
+                }
+                else
+                {
+                    string known = string.Join(", ", registry.Ids.Select(id => $"'{id}'"));
+                    Report(sidecar, "BEC1004", $"the importer '{meta.Importer}' isn't registered; {(known.Length == 0 ? "no importer is" : $"registered are {known}")}");
                 }
             }
         }
@@ -116,7 +237,7 @@ internal sealed record SourceScan(IReadOnlyList<VfsPath> Sources, CookFindings F
         {
             for (int dot = name.IndexOf('.', 1); dot > 0; dot = name.IndexOf('.', dot + 1))
             {
-                if (VfsPath.TryParse($"res://x{name.AsSpan(dot)}", out VfsPath path) && registry.TryGetForPath(path, out _))
+                if (VfsPath.TryParse($"res://x{name.AsSpan(dot)}", out VfsPath path) && registry.FindForPath(path) is not null)
                 {
                     return true;
                 }
@@ -124,6 +245,9 @@ internal sealed record SourceScan(IReadOnlyList<VfsPath> Sources, CookFindings F
 
             return false;
         }
+
+        /// <summary>Whether a name has a sidecar's ending, in whatever letters.</summary>
+        private static bool IsSidecar(string name) => name.EndsWith(Sidecar, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
         /// Whether a name is one that <see cref="DirectoryFileSystem"/> gives a file until it is written: a dot, 16
@@ -148,12 +272,17 @@ internal sealed record SourceScan(IReadOnlyList<VfsPath> Sources, CookFindings F
 
         private void ReportUnlisted(VfsPath folder, EngineError error) => Report(
             folder,
+            "BEC1015",
             error.Kind == ErrorKind.Unsupported ? error.Message : $"the folder can't be listed: {error.Message}",
             folder.RelativePath.Length == 0 ? CookFindings.MissingInput : CookFindings.AssetErrors);
 
-        private void Report(VfsPath file, string message, CookFindings finding = CookFindings.AssetErrors)
+        private void ReportName(VfsPath folder, string name) => Report(folder, "BEC1015", $"'{name}' can't be part of a path: rename it");
+
+        private void Report(VfsPath file, string code, string message, CookFindings finding = CookFindings.AssetErrors) =>
+            Add(new ImportDiagnostic { Severity = DiagnosticSeverity.Error, Code = code, Message = message, File = file }, finding);
+
+        private void Add(in ImportDiagnostic diagnostic, CookFindings finding)
         {
-            ImportDiagnostic diagnostic = new() { Severity = DiagnosticSeverity.Error, Code = "BEC1015", Message = message, File = file };
             _problems.Add(new CookDiagnostic(diagnostic, null, default, null));
             _findings |= finding;
         }
