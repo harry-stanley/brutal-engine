@@ -103,20 +103,27 @@ public sealed unsafe class FontTests
         tracking.ThrowIfLeaks();
     }
 
-    // Both fonts' warnings and the error about the refused free reach the sink, which throws each time.
-    [Fact]
-    public void SystemDispose_ThrowsTheFirstOfSeveralExceptions()
+    // The fonts' warnings and the error about the refused free reach the sink, which throws each time. Without fonts, the
+    // error is the only line.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SystemDispose_ThrowsTheFirstOfSeveralExceptions(bool hasFonts)
     {
         TrackingAllocator tracking = FontLoadTests.NewAllocator();
         TextSystemTests.ScriptedAllocator allocator = new(tracking) { RefusedBlock = TableBlock };
         TextSystemTests.RecordingSink sink = new() { OnWrite = count => Throw(typeof(OutOfMemoryException), count) };
         using Logger logger = new(new LoggerOptions { Sinks = [sink] });
         TextSystem system = TextSystem.Create(new TextSystemOptions { Allocator = allocator, Logger = logger }).Value;
-        _ = LoadThree(system, allocator);
+        if (hasFonts)
+        {
+            _ = LoadThree(system, allocator);
+        }
 
         Assert.Equal("Injected sink failure 1.", Assert.Throws<OutOfMemoryException>(system.Dispose).Message);
 
-        Assert.Equal([LogLevel.Warning, LogLevel.Warning, LogLevel.Warning, LogLevel.Error], sink.Entries.Select(entry => entry.Level));
+        LogLevel[] warnings = hasFonts ? [LogLevel.Warning, LogLevel.Warning, LogLevel.Warning] : [];
+        Assert.Equal([.. warnings, LogLevel.Error], sink.Entries.Select(entry => entry.Level));
         Assert.Equal(allocator.Allocated[TableBlock].Address, Assert.Single(tracking.GetLiveAllocations()).Address);
     }
 
