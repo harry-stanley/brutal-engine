@@ -181,8 +181,11 @@ public sealed class AtlasRegionReaderTests
     [InlineData(new uint[] { 0, 8, 1, 0, 0, 0, 4, 1 }, "regions[0].nameLength 0, expected 1 to 255")]
     [InlineData(new uint[] { 0, 0, 4, 1, 0, 63, 1, 1 }, "regions[0].key 0x00000001, expected 0x0d53ff3f, the hash of its name 'r0'")]
 
-    // In two regions: the first one's last check comes before the second one's first.
+    // In two regions: the first one's last check comes before the second one's first; and every region's before a shared
+    // name, which region 1 has here with region 0.
     [InlineData(new uint[] { 298, 48, 4, 0, 298, 52, 4, 0, 298, 56, 4, 0, 298, 60, 4, 0, 299, 9, 1, 3 }, "regions[298].memberId is none, expected the member's asset id")]
+    [InlineData(new uint[] { 1, 0, 4, 0x0d53_ff3f, 1, 4, 4, 0, 1, 8, 1, 2 }, "regions[1].name 'r0' is also regions[0]'s, expected another")]
+    [InlineData(new uint[] { 1, 0, 4, 0x0d53_ff3f, 1, 4, 4, 0, 1, 8, 1, 2, 299, 63, 1, 1 }, "regions[299].memberId 00000000-0000-0000-0000-000000000001, expected none for kind 1, which isn't a member")]
     public void FirstFailure_Counts(uint[] changes, string message)
     {
         byte[] payload = Many().Build();
@@ -267,16 +270,59 @@ public sealed class AtlasRegionReaderTests
         }
     }
 
-    // A line break and 100 characters behind the name: what is shown is one line, and its first 64 characters.
+    // The names, and a member's number each, or 0 for a frame. "costarring" and "liquid" have one hash, 0x5e4daa9d.
+    [Theory]
+    [InlineData("hero,Hero", "1,2", null)]
+    [InlineData("a,b,c", "0,0,0", null)]
+    [InlineData("hero,hero", "1,2", "regions[1].name 'hero' is also regions[0]'s, expected another")]
+    [InlineData("hero,coin,hero", "1,0,2", "regions[2].name 'hero' is also regions[0]'s, expected another")]
+    [InlineData("a,b,a,a", "0,0,0,0", "regions[2].name 'a' is also regions[0]'s, expected another")]
+    [InlineData("a,b,b,a", "0,0,0,0", "regions[2].name 'b' is also regions[1]'s, expected another")]
+    [InlineData("b,a,a,b", "0,0,0,0", "regions[2].name 'a' is also regions[1]'s, expected another")]
+    [InlineData("costarring,coin,liquid", "1,2,3", "regions[2].key 0x5e4daa9d of 'liquid' is also regions[0]'s, of 'costarring', expected another")]
+    [InlineData("liquid,costarring,liquid", "1,2,3", "regions[1].key 0x5e4daa9d of 'costarring' is also regions[0]'s, of 'liquid', expected another")]
+    [InlineData("coin,costarring,liquid,coin", "0,0,0,0", "regions[2].key 0x5e4daa9d of 'liquid' is also regions[1]'s, of 'costarring', expected another")]
+    [InlineData("coin,costarring,coin,liquid", "0,0,0,0", "regions[2].name 'coin' is also regions[0]'s, expected another")]
+    [InlineData("TreasuRe_cHeSt_OpeNed,tREasuRe_chest_OpeNeD", "0,0", "regions[1].key 0xa5d175a2 of 'tREasuRe_chest_OpeNeD' is also regions[0]'s, of 'TreasuRe_cHeSt_OpeNed', expected another")]
+    [InlineData("a,b", "7,7", "regions[1].memberId 00000007-0000-4000-8000-000000000000 is also regions[0]'s, expected another")]
+    [InlineData("a,b,c,d,e", "0,7,0,8,7", "regions[4].memberId 00000007-0000-4000-8000-000000000000 is also regions[1]'s, expected another")]
+    [InlineData("a,b,c,d", "7,8,8,7", "regions[2].memberId 00000008-0000-4000-8000-000000000000 is also regions[1]'s, expected another")]
+    [InlineData("a,b,c,d", "8,7,7,8", "regions[2].memberId 00000007-0000-4000-8000-000000000000 is also regions[1]'s, expected another")]
+    [InlineData("a,b,c,a", "7,7,8,9", "regions[3].name 'a' is also regions[0]'s, expected another")]
+    [InlineData("a,costarring,b,liquid", "7,8,7,9", "regions[3].key 0x5e4daa9d of 'liquid' is also regions[1]'s, of 'costarring', expected another")]
+    public void SharedValues_AreRefused(string names, string members, string? message)
+    {
+        int[] ids = [.. members.Split(',').Select(member => member[0] - '0')];
+        Result<AtlasRegions> read = Read(new AtlasPayloadBuilder
+        {
+            Regions = [.. names.Split(',').Zip(ids, (name, id) => id == 0 ? new PackedRegion(name) { Kind = 1, DurationMs = 1 } : new PackedRegion(name) { Member = MemberId(id) })],
+        }.Build());
+
+        if (message is null)
+        {
+            Assert.Equal(names.Split(','), read.Value.Names);
+        }
+        else
+        {
+            AssertFails(message, read);
+        }
+    }
+
+    // A line break and 100 characters behind each name: what is shown is one line, and its first 64 characters.
     [Fact]
     public void CraftedNames_AreShownEscapedAndCut()
     {
         string tail = "\n" + new string('x', 100);
+        string costarring = $"'costarring\\u000A{new string('x', 53)}...'";
         string liquid = $"'liquid\\u000A{new string('x', 57)}...'";
 
-        byte[] payload = new AtlasPayloadBuilder { Regions = [new("liquid" + tail) { Kind = 2 }] }.Build();
+        AssertFails($"regions[1].name {liquid} is also regions[0]'s, expected another", Read(Slices("liquid" + tail, "liquid" + tail)));
+        AssertFails($"regions[1].key 0xad9f2bc5 of {liquid} is also regions[0]'s, of {costarring}, expected another", Read(Slices("costarring" + tail, "liquid" + tail)));
+        byte[] payload = Slices("liquid" + tail);
         Break(payload, 0, [0, 4, 0]);
         AssertFails($"regions[0].key 0x00000000, expected 0xad9f2bc5, the hash of its name {liquid}", Read(payload));
+
+        static byte[] Slices(params string[] names) => new AtlasPayloadBuilder { Regions = [.. names.Select(name => new PackedRegion(name) { Kind = 2 })] }.Build();
     }
 
     // The region as the note's table has it, read without the code under test.

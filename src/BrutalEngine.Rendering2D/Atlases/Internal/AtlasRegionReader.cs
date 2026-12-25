@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Linq;
 using System.Numerics;
 using BrutalEngine.Assets;
 using BrutalEngine.Core;
@@ -54,7 +55,9 @@ internal static class AtlasRegionReader
     /// <item>The name passes <see cref="AtlasHeader.ReadName"/>, and the key is its hash.</item>
     /// <item>The member's id is set for a member, and none for the other kinds.</item>
     /// </list>
-    /// That no two regions share a name, a key or a member's id isn't checked yet.
+    /// Then, over all regions, no two have the same key, and after that no two members the same id. The message names the
+    /// region with the lowest index that repeats an earlier one's value, and the first region with that value. For a key it
+    /// says whether the two have one name, or two names with the same hash.
     /// </returns>
     /// <remarks>
     /// <para>
@@ -79,7 +82,18 @@ internal static class AtlasRegionReader
             }
         }
 
-        return new AtlasRegions(regions, names);
+        // Equal names have equal keys, so the keys show both. Names are compared only for the first repeated key.
+        if (FindRepeat([.. regions.Select((region, i) => (region.Key.Value, i))]) is { } key)
+        {
+            string name = Shader2D.Shown(names[key.Region]);
+            return AtlasHeader.Invalid("regions", key.Region, names[key.Region] == names[key.First]
+                ? Invariant($"name '{name}' is also regions[{key.First}]'s, expected another")
+                : Invariant($"key 0x{regions[key.Region].Key.Value:x8} of '{name}' is also regions[{key.First}]'s, of '{Shader2D.Shown(names[key.First])}', expected another"));
+        }
+
+        return FindRepeat([.. regions.Index().Where(region => region.Item.Kind == SpriteRegionKind.Member).Select(region => (region.Item.Member, region.Index))]) is { } member
+            ? AtlasHeader.Invalid("regions", member.Region, Invariant($"memberId {regions[member.Region].Member} is also regions[{member.First}]'s, expected another"))
+            : new AtlasRegions(regions, names);
     }
 
     // The region, or what is wrong with it, from the field's name on.
@@ -204,6 +218,24 @@ internal static class AtlasRegionReader
         }
 
         return member.IsNone ? null : Invariant($"memberId {member}, expected none for kind {(int)kind}, which isn't a member");
+    }
+
+    // The region with the lowest index that has the value of an earlier one, and the first region with that value.
+    private static (int Region, int First)? FindRepeat<T>((T Value, int Region)[] entries)
+        where T : IEquatable<T>
+    {
+        // By value, and by index where the values are the same. So in a run of one value the first two are the answer for it.
+        Array.Sort(entries);
+        (int Region, int First)? repeat = null;
+        for (int i = 1; i < entries.Length; i++)
+        {
+            if (entries[i].Value.Equals(entries[i - 1].Value) && (repeat is null || entries[i].Region < repeat.Value.Region))
+            {
+                repeat = (entries[i].Region, entries[i - 1].Region);
+            }
+        }
+
+        return repeat;
     }
 
     private static TexelRect ReadRect(ReadOnlySpan<byte> fields) => new(U16(fields, 0), U16(fields, 2), U16(fields, 4), U16(fields, 6));
