@@ -19,6 +19,7 @@ BrutalEngine.Assets.AssetDatabase.GetId<T>(BrutalEngine.Assets.AssetHandle<T!> h
 BrutalEngine.Assets.AssetDatabase.GetReferenceCount<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> int
 BrutalEngine.Assets.AssetDatabase.GetState<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> BrutalEngine.Assets.AssetState
 BrutalEngine.Assets.AssetDatabase.Graphics.get -> BrutalEngine.Graphics.GraphicsDevice?
+BrutalEngine.Assets.AssetDatabase.HasLoader(BrutalEngine.Assets.AssetKind kind) -> bool
 BrutalEngine.Assets.AssetDatabase.IsDevelopmentMode.get -> bool
 BrutalEngine.Assets.AssetDatabase.Load<T>(BrutalEngine.Assets.AssetId id, BrutalEngine.Assets.AssetPriority priority = BrutalEngine.Assets.AssetPriority.Normal) -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetHandle<T!>>
 BrutalEngine.Assets.AssetDatabase.Load<T>(BrutalEngine.Assets.AssetRef<T!> reference, BrutalEngine.Assets.AssetPriority priority = BrutalEngine.Assets.AssetPriority.Normal) -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetHandle<T!>>
@@ -35,6 +36,7 @@ BrutalEngine.Assets.AssetDatabase.TryGetKind(BrutalEngine.Assets.AssetId id, out
 BrutalEngine.Assets.AssetDatabase.TryGetSourcePath(BrutalEngine.Assets.AssetId id, out BrutalEngine.Platform.Vfs.VfsPath path) -> bool
 BrutalEngine.Assets.AssetDatabase.TryResolve(BrutalEngine.Platform.Vfs.VfsPath path, out BrutalEngine.Assets.AssetId id) -> bool
 BrutalEngine.Assets.AssetDatabase.UnmountPack(BrutalEngine.Assets.Packs.AssetPack! pack) -> void
+BrutalEngine.Assets.AssetDatabase.UnregisterLoader(BrutalEngine.Assets.AssetKind kind) -> void
 BrutalEngine.Assets.AssetDatabaseOptions
 BrutalEngine.Assets.AssetDatabaseOptions.<Clone>$() -> BrutalEngine.Assets.AssetDatabaseOptions!
 BrutalEngine.Assets.AssetDatabaseOptions.AssetDatabaseOptions() -> void

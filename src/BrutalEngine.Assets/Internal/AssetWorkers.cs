@@ -322,7 +322,7 @@ internal sealed class AssetWorkers
         lock (_gate)
         {
             // Only now is it known how much an import gives.
-            long imported = load.Imported?.Data.Length ?? 0;
+            long imported = load.Imported?.Data.Count ?? 0;
             load.InFlightBytes += imported;
             _inFlightBytes += imported;
             _arrived.AddLast(load.Arrival!);

@@ -116,6 +116,7 @@ public sealed class AssetCatalogueTests : IDisposable
     {
         VfsPath[] paths = [SourceRig.Path("a.png"), SourceRig.Path("2.bin"), SourceRig.Path("ui/6"), SourceRig.Path("ui"), VfsPath.Parse("user://a.png")];
         AssetId[] ids = [Id(5), Id(4), Id(7), Id(1), default];
+        AssetKind[] kinds = [AssetKind.FromCode("hero"), AssetKind.FromCode("anim")];
         int resolved = 0;
         int found = 0;
         int loadable = 0;
@@ -134,7 +135,7 @@ public sealed class AssetCatalogueTests : IDisposable
                 loadable += _database.CanLoad<Hero>(id) ? 1 : 0;
             }
 
-            found += _database.CatalogueCount == 7 && _database.Graphics is null ? 1 : 0;
+            found += _database.CatalogueCount == 7 && _database.Graphics is null && _database.HasLoader(kinds[0]) && !_database.HasLoader(kinds[1]) ? 1 : 0;
         }
 
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;

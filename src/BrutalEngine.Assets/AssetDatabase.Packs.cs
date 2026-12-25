@@ -129,21 +129,9 @@ public sealed partial class AssetDatabase
             throw new InvalidOperationException($"Pack {pack.Name} isn't mounted in this asset database.");
         }
 
-        // An asset with references first: unloading the others isn't enough then.
-        AssetRecord? held = _records.Find(record => record?.Pack == pack && record.References > 0)
-            ?? _records.Find(record => record?.Pack == pack)
-            ?? _cancelled.FirstOrDefault(record => record.Pack == pack);
-        if (held is not null)
+        if (FindUser(record => record.Pack == pack) is string user)
         {
-            string state = held.State switch
-            {
-                _ when held.References == 0 && held.Load is not null => "has no references left, but a worker may still have it: call ProcessCompletions until it is unloaded.",
-                _ when held.References == 0 => "has no references left but isn't unloaded: call ProcessCompletions first.",
-                AssetState.Loading => "is still loading.",
-                AssetState.Failed => "has failed to load, but still has references.",
-                _ => "is loaded.",
-            };
-            throw new InvalidOperationException($"Pack {pack.Name} can't be unmounted, because its asset {held.Id} {state}");
+            throw new InvalidOperationException($"Pack {pack.Name} can't be unmounted, because {user}");
         }
 
         _packs.Remove(pack);
@@ -187,6 +175,30 @@ public sealed partial class AssetDatabase
         bool found = TryFind(id, out CatalogueEntry entry);
         kind = entry.Kind;
         return found;
+    }
+
+    // Why a pack or a loader can't be taken out yet, as the end of a sentence: an asset of it that has a handle, or else one
+    // whose cancelled load hasn't come back. Null when there is neither.
+    private string? FindUser(Func<AssetRecord, bool> isUser)
+    {
+        // An asset with references first: unloading the others isn't enough then.
+        AssetRecord? user = _records.Find(record => record?.References > 0 && isUser(record))
+            ?? _records.Find(record => record is not null && isUser(record))
+            ?? _cancelled.FirstOrDefault(isUser);
+        if (user is null)
+        {
+            return null;
+        }
+
+        string state = user.State switch
+        {
+            _ when user.References == 0 && user.Load is not null => "has no references left, but a worker may still have it: call ProcessCompletions until it is unloaded.",
+            _ when user.References == 0 => "has no references left but isn't unloaded: call ProcessCompletions first.",
+            AssetState.Loading => "is still loading.",
+            AssetState.Failed => "has failed to load, but still has references.",
+            _ => "is loaded.",
+        };
+        return $"its asset {user.Id} {state}";
     }
 
     // One asset of the catalogue: the mounted pack that has it and its entry there, or its source; and its kind.

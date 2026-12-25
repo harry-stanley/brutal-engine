@@ -140,8 +140,9 @@ public sealed partial class AssetDatabase
     /// <para>
     /// Nothing comes of a cancelled load. The call that takes its result logs no error for it, calls no loader but to release
     /// an object that was made all the same, with <see cref="AssetReleaseReason.Unloaded"/>, and then gives back the load's
-    /// references to the assets it depends on. Until then these stay loaded, and its pack can't be unmounted. A load of the
-    /// asset after it was cancelled is a new one, with another handle, and can run at the same time as the old one.
+    /// references to the assets it depends on. Until then these stay loaded, its pack can't be unmounted, and the loader of its
+    /// kind can't be unregistered. A load of the asset after it was cancelled is a new one, with another handle, and can run at
+    /// the same time as the old one.
     /// </para>
     /// <para>
     /// An exception that gets out of a load, from the pack's own stream or from a log call, reaches the caller of the call
@@ -225,6 +226,7 @@ public sealed partial class AssetDatabase
     // Cancels a load that a worker has. It is cancelled also when this throws, which only a log call does.
     private void Cancel(AssetRecord record, AssetLoad load)
     {
+        _importerRuns = load.IsImport;
         try
         {
             load.Cancel();
@@ -234,6 +236,10 @@ public sealed partial class AssetDatabase
             // Each by itself, because the text of one can throw, and the others would go with it.
             string texts = string.Join(Environment.NewLine, thrown.InnerExceptions.Select(ExceptionText.Full));
             _log.Error($"Asset {record.Id}: what its loader {record.Loader.LoaderType} registered with the cancellation token threw; the load is cancelled all the same: {texts}");
+        }
+        finally
+        {
+            _importerRuns = false;
         }
     }
 

@@ -423,6 +423,7 @@ public sealed class LoadNowTests : IDisposable
     [InlineData("Load by path")]
     [InlineData("LoadNow")]
     [InlineData("RegisterLoader")]
+    [InlineData("UnregisterLoader")]
     [InlineData("MountPack")]
     [InlineData("UnmountPack")]
     [InlineData("Dispose")]
@@ -463,6 +464,7 @@ public sealed class LoadNowTests : IDisposable
             _database.GetCatalogue(all);
             Assert.Equal((3, 3), (all.Count, _database.CatalogueCount));
             Assert.Null(_database.Graphics);
+            Assert.True(_database.HasLoader(AssetKind.Bytes));
             queries++;
         };
 
@@ -498,6 +500,14 @@ public sealed class LoadNowTests : IDisposable
                     break;
                 case "RegisterLoader":
                     _database.RegisterLoader(valid ? new TestLoader("boss") : null!);
+                    break;
+                case "UnregisterLoader":
+                    if (valid)
+                    {
+                        _database.RegisterLoader(new TestLoader("boss"));
+                    }
+
+                    _database.UnregisterLoader(AssetKind.FromCode("boss"));
                     break;
                 case "MountPack":
                     _database.MountPack(valid ? spare : null!).ThrowIfFailed();

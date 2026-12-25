@@ -294,7 +294,7 @@ public sealed partial class AssetDatabase
             {
                 if (Workers!.TakeBack(load))
                 {
-                    load.Read();
+                    Read(load);
                 }
 
                 TakeResult(record, load, isWanted: true);

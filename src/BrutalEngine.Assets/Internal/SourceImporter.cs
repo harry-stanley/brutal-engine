@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
@@ -9,9 +10,11 @@ using BrutalEngine.Platform.Vfs;
 namespace BrutalEngine.Assets.Internal;
 
 /// <summary>What an import made of one asset, checked. It never changes.</summary>
-/// <param name="Data">The content, as a pack's entry would hold it uncompressed. It may belong to the importer.</param>
+/// <param name="Data">
+/// The content, as a pack's entry would hold it uncompressed. The array may belong to the importer, so nobody writes to it.
+/// </param>
 /// <param name="Dependencies">What the asset depends on, each once and in ascending order.</param>
-internal sealed record ImportedContent(ReadOnlyMemory<byte> Data, AssetId[] Dependencies);
+internal sealed record ImportedContent(ArraySegment<byte> Data, AssetId[] Dependencies);
 
 /// <summary>What a load needs of an asset that comes from a source.</summary>
 /// <param name="Id">The asset's id.</param>
@@ -34,8 +37,9 @@ internal sealed class SourceImporter(IAssetImporter importer, VirtualFileSystem 
     /// <param name="token">Says that nobody wants the result any more.</param>
     /// <returns>
     /// What came of it; or the importer's error, as it was given; <see cref="ErrorKind.Unsupported"/> when the content is
-    /// longer than allowed; <see cref="ErrorKind.Unspecified"/> when the importer threw, or returned
-    /// <see langword="null"/>; <see cref="ErrorKind.Cancelled"/> when it threw because the import was cancelled.
+    /// longer than allowed; <see cref="ErrorKind.Unspecified"/> when the importer threw, or what it returned did when it was
+    /// read, or it returned <see langword="null"/>; <see cref="ErrorKind.Cancelled"/> when it threw because the import was
+    /// cancelled.
     /// </returns>
     /// <remarks>Only an exception from the log call gets out.</remarks>
     internal Result<ImportedContent> Import(AssetId id, SourceAsset source, CancellationToken token)
@@ -59,13 +63,19 @@ internal sealed class SourceImporter(IAssetImporter importer, VirtualFileSystem 
 
             if (made.Value?.Dependencies is not null)
             {
-                // The list is the importer's code too, so it's read here, and once.
-                int length = made.Value.Data.Length;
-                return length <= maxAssetBytes
-                    ? new ImportedContent(made.Value.Data, [.. made.Value.Dependencies.Distinct().Order()])
-                    : new EngineError(ErrorKind.Unsupported, string.Create(
+                ReadOnlyMemory<byte> data = made.Value.Data;
+                if (data.Length > maxAssetBytes)
+                {
+                    return new EngineError(ErrorKind.Unsupported, string.Create(
                         CultureInfo.InvariantCulture,
-                        $"asset {id}: its content is {length} bytes, but AssetDatabaseOptions.MaxAssetBytes is {maxAssetBytes}"));
+                        $"asset {id}: its content is {data.Length} bytes, but AssetDatabaseOptions.MaxAssetBytes is {maxAssetBytes}"));
+                }
+
+                // Memory that isn't an array's and the list are the importer's code too, so they are read here, and once: a pool
+                // can have such memory back already, which then throws.
+                return new ImportedContent(
+                    MemoryMarshal.TryGetArray(data, out ArraySegment<byte> bytes) ? bytes : data.ToArray(),
+                    [.. made.Value.Dependencies.Distinct().Order()]);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)

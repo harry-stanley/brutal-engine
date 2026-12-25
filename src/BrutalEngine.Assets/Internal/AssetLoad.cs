@@ -68,6 +68,11 @@ internal sealed class AssetLoad(
     /// <summary>The asset's id.</summary>
     internal AssetId Id { get; } = source?.Id ?? pack!.GetEntry(index).Id;
 
+    /// <summary>
+    /// Whether it's the first load of an asset from a source, which calls the importer, and never the loader.
+    /// </summary>
+    internal bool IsImport => source is not null && source.Imported is null;
+
     /// <summary>What the import made, once it has succeeded. Whoever takes the result keeps it for the second load.</summary>
     internal ImportedContent? Imported { get; private set; }
 

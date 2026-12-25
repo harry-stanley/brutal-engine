@@ -20,7 +20,7 @@ namespace BrutalEngine.Assets;
 /// <para>
 /// A game creates a database with <see cref="Create"/> and registers a loader for each kind of asset of its own
 /// (<see cref="RegisterLoader"/>). The engine's <see cref="BytesLoader"/>, for the kind <see cref="AssetKind.Bytes"/>, is
-/// registered from the start.
+/// registered from the start. <see cref="UnregisterLoader"/> takes a loader out again, once nothing needs it.
 /// </para>
 /// <para>
 /// <b>Catalogue.</b> <see cref="MountPack"/> adds the assets of an <see cref="AssetPack"/>, and <see cref="Contains"/> and
@@ -57,8 +57,8 @@ namespace BrutalEngine.Assets;
 /// <see cref="IAssetLoader{T}.Release"/> on its owner thread, the members that change it throw <see cref="InvalidOperationException"/>:
 /// <see cref="Load{T}(AssetId, AssetPriority)"/> and its overloads for an <see cref="AssetRef{T}"/> and for a path,
 /// <see cref="LoadNow"/>, <see cref="AddReference"/>, <see cref="Release"/>, <see cref="ProcessCompletions"/>,
-/// <see cref="RegisterLoader"/>, <see cref="MountPack"/>, <see cref="UnmountPack"/>, <see cref="CreateGroup"/> and
-/// <see cref="Dispose"/>, and a group's <see cref="AssetGroup.Load{T}(AssetId, AssetPriority)"/>,
+/// <see cref="RegisterLoader"/>, <see cref="UnregisterLoader"/>, <see cref="MountPack"/>, <see cref="UnmountPack"/>,
+/// <see cref="CreateGroup"/> and <see cref="Dispose"/>, and a group's <see cref="AssetGroup.Load{T}(AssetId, AssetPriority)"/>,
 /// <see cref="AssetGroup.Load{T}(AssetRef{T}, AssetPriority)"/> and <see cref="AssetGroup.Dispose"/>. The others work. In a
 /// <c>Release</c> that <see cref="Dispose"/> calls, no member of the database works, and its groups have ended. All this
 /// also goes for what a loader has registered with its <see cref="AssetLoadContext.CancellationToken"/>.
@@ -95,8 +95,11 @@ public sealed partial class AssetDatabase : IDisposable
     private readonly long _maxAssetBytes;
     private bool _disposed;
 
-    // While LoadNow or ProcessCompletions can be calling a loader.
+    // While LoadNow or ProcessCompletions can be calling a loader or the importer.
     private bool _loaderRuns;
+
+    // While that can only be the importer.
+    private bool _importerRuns;
 
     private AssetDatabase(AssetDatabaseOptions options, SourceCatalogue sources, Action<Thread> start)
     {
@@ -175,8 +178,9 @@ public sealed partial class AssetDatabase : IDisposable
     /// <summary>Registers the loader of one kind of asset, the only one for that kind.</summary>
     /// <typeparam name="T">The type of the objects the loader makes.</typeparam>
     /// <param name="loader">
-    /// The loader. The database holds it and never disposes it. Its <see cref="IAssetLoader{T}.Kind"/> and
-    /// <see cref="IAssetLoader{T}.Traits"/> are read once, here, and an exception from either reaches the caller.
+    /// The loader. The database holds it until it's unregistered (<see cref="UnregisterLoader"/>), and never disposes it. Its
+    /// <see cref="IAssetLoader{T}.Kind"/> and <see cref="IAssetLoader{T}.Traits"/> are read once, here, and an exception from
+    /// either reaches the caller.
     /// </param>
     /// <remarks>
     /// When this throws, the loader isn't registered, and the loaders that were stay. Allocates.
@@ -227,6 +231,58 @@ public sealed partial class AssetDatabase : IDisposable
         }
 
         _loaders.Add(kind, new LoaderSlot<T>(loader, traits));
+    }
+
+    /// <summary>
+    /// Unregisters the loader of a kind. Another one can then be registered for it (<see cref="RegisterLoader"/>), also one
+    /// that makes objects of another type. The database lets go of the loader, and doesn't dispose it. Allocates.
+    /// </summary>
+    /// <param name="kind">The kind. The engine's own <see cref="BytesLoader"/> can be unregistered like any other.</param>
+    /// <remarks>
+    /// The assets of the kind stay in the catalogue. While it has no loader, loading one of them is
+    /// <see cref="ErrorKind.Unsupported"/>, and so is loading an asset that depends on one. That one may be queued already: what
+    /// it depends on is only looked up in <see cref="ProcessCompletions"/>.
+    /// </remarks>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// No loader is registered for <paramref name="kind"/>; or an asset of the kind has a handle, whatever its state, also when
+    /// only another asset depends on it, and the message names one; or a load of one was cancelled and its result wasn't taken
+    /// yet; or a loader called this, while the database is calling it. Nothing changes then. An asset without references has its
+    /// handle until <see cref="ProcessCompletions"/> has unloaded it, and a cancelled load ends in that call too, once the
+    /// worker is done. When only such ones are left, the message says to call it.
+    /// </exception>
+    public void UnregisterLoader(AssetKind kind)
+    {
+        ThrowIfUnchangeable("AssetDatabase.UnregisterLoader");
+        if (!_loaders.TryGetValue(kind, out LoaderSlot? loader))
+        {
+            throw new InvalidOperationException($"No asset loader is registered for kind {kind} in this asset database.");
+        }
+
+        if (FindUser(record => record.Loader == loader) is string user)
+        {
+            throw new InvalidOperationException($"Asset loader {loader.LoaderType} can't be unregistered from kind {kind}, because {user}");
+        }
+
+        _loaders.Remove(kind);
+    }
+
+    /// <summary>
+    /// Whether a loader is registered for a kind. So whoever is given a database can register only the loaders that it lacks.
+    /// Allocates nothing.
+    /// </summary>
+    /// <param name="kind">The kind.</param>
+    /// <returns>
+    /// <see langword="true"/> when the kind has a loader; <see langword="false"/> for any other one, <c>default(AssetKind)</c>
+    /// included.
+    /// </returns>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
+    public bool HasLoader(AssetKind kind)
+    {
+        ThrowIfUnusable("AssetDatabase.HasLoader");
+        return _loaders.ContainsKey(kind);
     }
 
     /// <summary>
@@ -318,14 +374,15 @@ public sealed partial class AssetDatabase : IDisposable
 
     /// <summary>The check of every member that changes the database, those of its groups included.</summary>
     /// <param name="apiName">The member.</param>
-    /// <exception cref="InvalidOperationException">The database is calling a loader.</exception>
+    /// <exception cref="InvalidOperationException">The database is calling a loader, or the importer.</exception>
     internal void ThrowIfLoaderRuns(string apiName)
     {
         if (_loaderRuns)
         {
             // It could otherwise unload what is being loaded, load it again without end, or revive what is being released.
+            string caller = _importerRuns ? "the importer" : "a loader";
             throw new InvalidOperationException(
-                $"{apiName} was called by a loader, but a loader can't change the asset database that is calling it.");
+                $"{apiName} was called by {caller}, but {caller} can't change the asset database that is calling it.");
         }
     }
 
