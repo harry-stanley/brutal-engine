@@ -1,4 +1,5 @@
 using System;
+using BrutalEngine.Platform;
 
 namespace BrutalEngine.Input.Recording;
 
@@ -23,6 +24,18 @@ internal static class RecordingFormat
     /// <summary>The size of a SHA-256 hash: the map's, and the one over the whole recording at its end.</summary>
     internal const int HashSize = 32;
 
+    /// <summary>The size of a frame's header. The frame's events follow it, then its text.</summary>
+    internal const int FrameHeaderSize = 24;
+
+    /// <summary>Where the number of fixed steps is in a frame's header.</summary>
+    internal const int FixedStepsOffset = 4;
+
+    /// <summary>The size of an event.</summary>
+    internal const int EventSize = 40;
+
+    /// <summary>The most events in a frame.</summary>
+    internal const int MaxFrameEvents = 65_536;
+
     /// <summary>The first bytes of the header.</summary>
     internal static ReadOnlySpan<byte> Magic => "BEINPREC"u8;
 
@@ -30,4 +43,12 @@ internal static class RecordingFormat
     /// <param name="size">The size without the padding.</param>
     /// <returns>The next multiple of 8, or the size itself when it is one.</returns>
     internal static long Pad(long size) => (size + 7) & ~7L;
+
+    /// <summary>Whether events of a kind are recorded: those that <see cref="InputDevices"/> applies, but for text.</summary>
+    /// <param name="kind">The kind.</param>
+    /// <returns><see langword="false"/> for a kind that leaves no trace in a recording.</returns>
+    internal static bool IsRecorded(PlatformEventKind kind) =>
+        kind is (>= PlatformEventKind.WindowRestored and <= PlatformEventKind.WindowMouseLeft)
+            or PlatformEventKind.KeyDown or PlatformEventKind.KeyUp
+            or (>= PlatformEventKind.MouseMotion and <= PlatformEventKind.MouseWheel);
 }
