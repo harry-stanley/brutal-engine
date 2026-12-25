@@ -4,7 +4,6 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using BrutalEngine.Core;
 using BrutalEngine.Input.Recording;
-using BrutalEngine.Platform;
 using CsCheck;
 using Xunit;
 
@@ -43,11 +42,13 @@ public sealed partial class RecordingReadTests
         Assert.InRange(allocated, 0, 8 * 1024);
     }
 
-    // The copy of the bytes, and little more: 65,536 events don't become objects.
-    [Fact]
-    public void Reading_AllocatesTheCopy()
+    // The copy of the bytes, and little more: neither 65,536 events nor 1,000 frames with a text become objects.
+    [Theory]
+    [InlineData("most events")]
+    [InlineData("many frames")]
+    public void Reading_AllocatesTheCopy(string recording)
     {
-        byte[] bytes = RecordingWriterTests.Written("most events").ToBytes();
+        byte[] bytes = RecordingWriterTests.Written(recording).ToBytes();
         _ = InputRecording.Read(bytes);
         GC.Collect();
         long before = GC.GetAllocatedBytesForCurrentThread();
@@ -122,15 +123,7 @@ public sealed partial class RecordingReadTests
     [Fact]
     public void Walking_DoesNotAllocate()
     {
-        RecordingWriter writer = new(1024 * 1024, new() { MapHash = new byte[32], Bindings = new("m", []), TextCapacityBytes = 8192 });
-        InputBatch batch = new InputBatch().Down(Scancode.W).Text("néw");
-        for (int i = 0; i < 1000; i++)
-        {
-            Assert.True(writer.TryAddFrame(batch.Events, TimeSpan.FromTicks(i), default, batchesSkipped: true));
-            Assert.True(writer.TrySetFixedSteps(3));
-        }
-
-        InputRecording recording = writer.ToRecording();
+        InputRecording recording = RecordingWriterTests.Written("many frames");
         Assert.NotEqual(0, Walk(recording));
         GC.Collect();
         long before = GC.GetAllocatedBytesForCurrentThread();

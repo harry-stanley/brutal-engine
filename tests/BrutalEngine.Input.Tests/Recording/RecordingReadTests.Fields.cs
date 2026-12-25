@@ -86,6 +86,7 @@ public sealed partial class RecordingReadTests
     [InlineData("196:02", "window at offset 196: 2, expected at most 1")]
     [InlineData("199:01", "window at offset 196: 16777216, expected at most 1")]
     [InlineData("216:02", "key repeat at offset 216: 2, expected at most 1")]
+    [InlineData("192:14 216:02", "key repeat at offset 216: 2, expected at most 1")]
     [InlineData("217:01", "unused byte at offset 217: 1, expected 0")]
     [InlineData("231:01", "unused byte at offset 231: 1, expected 0")]
     [InlineData("256:01", "unused byte at offset 256: 1, expected 0")]
@@ -93,6 +94,7 @@ public sealed partial class RecordingReadTests
     [InlineData("305:01", "unused byte at offset 305: 1, expected 0")]
     [InlineData("330:01", "unused byte at offset 330: 1, expected 0")]
     [InlineData("331:01", "unused byte at offset 331: 1, expected 0")]
+    [InlineData("312:18 330:01", "unused byte at offset 330: 1, expected 0")]
     [InlineData("340:01", "unused byte at offset 340: 1, expected 0")]
     [InlineData("384:01", "unused byte at offset 384: 1, expected 0")]
     [InlineData("448:01", "unused byte at offset 448: 1, expected 0")]
@@ -187,6 +189,11 @@ public sealed partial class RecordingReadTests
             Assert.Equal((kind, expected), (kind, result.IsSuccess ? "" : result.Error.ToString()));
         }
     }
+
+    // The platform's buttons, so that one that it gets later can be held in a recording too.
+    [Fact]
+    public void HeldButtons_AreAllThatHaveAMember() =>
+        Assert.Equal(RecordingFormat.AllButtons, Enum.GetValues<MouseButtons>().Aggregate((all, button) => all | button));
 
     // The grammar and the range of the real map and the real options.
     [Fact]

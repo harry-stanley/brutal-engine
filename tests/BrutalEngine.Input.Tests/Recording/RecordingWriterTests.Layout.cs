@@ -87,6 +87,7 @@ public sealed partial class RecordingWriterTests
             "many bindings" => new RecordingWriter(256 * 1024, in manyBindings),
             "three frames" => ThreeFrames(),
             "most events" => MostEvents(),
+            "many frames" => ManyFrames(),
             _ => Layout(recording).Writer,
         }).ToRecording();
     }
@@ -112,6 +113,19 @@ public sealed partial class RecordingWriterTests
         Assert.True(writer.TryAddFrame(Forge(events, default, false), TimeSpan.Zero, _window, false));
         Assert.True(AddEmpty(writer));
         Assert.True(writer.TrySetFixedSteps(1));
+        return writer;
+    }
+
+    private static RecordingWriter ManyFrames()
+    {
+        RecordingWriter writer = Writer(1024 * 1024);
+        InputBatch batch = new InputBatch().Down(Scancode.W).Text("néw");
+        for (int i = 0; i < 1000; i++)
+        {
+            Assert.True(writer.TryAddFrame(batch.Events, TimeSpan.FromTicks(i), default, batchesSkipped: true));
+            Assert.True(writer.TrySetFixedSteps(3));
+        }
+
         return writer;
     }
 
