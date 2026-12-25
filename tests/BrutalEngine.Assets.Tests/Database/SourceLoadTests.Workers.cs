@@ -4,6 +4,8 @@ using System.Threading;
 using BrutalEngine.Assets.Tests.Packs;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
+using BrutalEngine.Graphics;
+using BrutalEngine.TestUtilities;
 using Xunit;
 using static BrutalEngine.Assets.Tests.Database.DependencyWalkTests;
 
@@ -27,12 +29,13 @@ public sealed partial class SourceLoadTests
     }
 
     // The bytes count from the import's return until the call that takes them, and keep another import from starting. The
-    // loader's own step, which gets them later, counts none.
+    // loader's own step, which gets them later, counts none. Asset 2 has no bytes, because that call can let its import start
+    // before it hands over the loader's step of asset 1.
     [Fact]
     public void Import_CountsItsBytesUntilTaken()
     {
         using LoadGate gate = new();
-        _rig.AddImport("1", Id(1), "hero", new byte[30]).AddImport("2", Id(2), "hero", new byte[5]);
+        _rig.AddImport("1", Id(1), "hero", new byte[30]).AddImport("2", Id(2), "hero", default);
         _heroes.OnCall = gate.Hold;
         Create(1, maxInFlightBytes: 10);
         AssetHandle<Hero>[] heroes = [Load(1), Load(2)];
@@ -43,7 +46,6 @@ public sealed partial class SourceLoadTests
         Assert.Equal([1], Imported());
         Assert.Equal((30, 0), (Database.Statistics.InFlightBytes, Database.Statistics.ResidentBytes));
 
-        // Its own load goes before the import of asset 2, whose turn is later.
         Database.ProcessCompletions();
         gate.WaitUntilHeld();
         Assert.Equal((0, 30), (Database.Statistics.InFlightBytes, Database.Statistics.ResidentBytes));
@@ -51,7 +53,7 @@ public sealed partial class SourceLoadTests
         gate.Open();
         ProcessUntilDone(heroes);
         Assert.Equal([1, 2], Imported());
-        Assert.Equal((0, 35), (Database.Statistics.InFlightBytes, Database.Statistics.ResidentBytes));
+        Assert.Equal((0, 30), (Database.Statistics.InFlightBytes, Database.Statistics.ResidentBytes));
     }
 
     // What the import does once its token is cancelled. Asset 2, which it needs, isn't looked for.
@@ -310,6 +312,167 @@ public sealed partial class SourceLoadTests
         Assert.Throws<InsufficientMemoryException>(() => ProcessUntilDone(hero));
 
         Assert.Equal((AssetState.Failed, 2), (Database.GetState(hero), Database.Statistics.Failed));
+    }
+
+    // What the import registers with its token, and what the loader does with the token of the second step.
+    [Theory]
+    [InlineData("importer")]
+    [InlineData("loader BrutalEngine.Assets.Tests.Database.TestLoader")]
+    public void CancelledSource_CallbackThrows_NamesWhoseItIs(string owner)
+    {
+        using LoadGate gate = new();
+        _rig.AddSource("1", (Id(1), "hero"));
+        _rig.Importer.Assets[Id(1)] = request =>
+        {
+            HoldAs("importer", request.CancellationToken);
+            return new ImportedAsset { Data = new byte[1] };
+        };
+        _heroes.OnLoad = (in AssetLoadContext context) =>
+        {
+            HoldAs("loader BrutalEngine.Assets.Tests.Database.TestLoader", context.CancellationToken);
+            return null;
+        };
+        Create(1);
+        AssetHandle<Hero> hero = Load(1);
+        Database.ProcessCompletions();
+        if (owner != "importer")
+        {
+            WaitForResult();
+            Database.ProcessCompletions();
+        }
+
+        gate.WaitUntilHeld();
+        Database.Release(hero);
+
+        Database.ProcessCompletions();
+
+        string line = Assert.Single(_rig.Sink.Entries, entry => entry.StartsWith("Error", StringComparison.Ordinal));
+        Assert.StartsWith($"Error Assets: Asset {Id(1)}: what its {owner} registered with the cancellation token threw; ", line, StringComparison.Ordinal);
+
+        void HoldAs(string who, CancellationToken token)
+        {
+            if (who == owner)
+            {
+                _ = token.Register(() => throw new TimeoutException("not ready"));
+                gate.Hold();
+            }
+        }
+    }
+
+    // The group holds what it was asked for, and asset 1 what its import named.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void Group_LoadsSources(int workers)
+    {
+        _rig.AddImport("1", Id(1), "hero", new byte[1], Id(2)).AddImport("2", Id(2), "hero", new byte[1]).AddSource("3", (Id(3), "hero"));
+        _rig.Importer.Assets[Id(3)] = _ => new EngineError(ErrorKind.Io, "bad disk");
+        Create(workers);
+        AssetGroup level = Database.CreateGroup("level");
+        AssetHandle<Hero> hero = level.Load<Hero>(Id(1)).Value;
+        _ = level.Load<Hero>(Id(3)).Value;
+
+        LoadGate.WaitUntil(() => level.IsComplete, Database.ProcessCompletions);
+
+        Assert.Equal((2, 1, 1), (level.Count, level.LoadedCount, level.FailedCount));
+        Assert.Equal((AssetState.Loaded, 3), (Database.GetState(hero), Database.Statistics.Live));
+        level.Dispose();
+        Database.ProcessCompletions();
+        Assert.Equal((0, 0), (Database.Statistics.Live, Database.Statistics.ResidentBytes));
+    }
+
+    // Asset 2 is lost while asset 1, which needs it, is imported, or while that one waits for the import of asset 3. The import
+    // that runs then goes on.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void DeviceLost_DuringAnImport_FailsWhatNeedsTheLost(int held)
+    {
+        using LoadGate gate = new();
+        FakeBackendScript script = new();
+        using GraphicsDevice device = GraphicsDevice.Create(new FakeGraphicsBackend(script), new GraphicsDeviceOptions { Logger = _rig.Logger }).Value;
+        _rig.AddImport("1", Id(1), "hero", new byte[1], Id(2), Id(3)).AddImport("2", Id(2), "mesh", new byte[1]).AddImport("3", Id(3), "hero", new byte[1]);
+        Func<AssetImportRequest, Result<ImportedAsset>> import = _rig.Importer.Assets[Id(held)];
+        _rig.Importer.Assets[Id(held)] = request =>
+        {
+            gate.Hold();
+            return import(request);
+        };
+        using AssetDatabase database = AssetDatabase.Create(_rig.Options with { WorkerCount = 1, Graphics = device }).Value;
+        _created = database;
+        database.RegisterLoader(_heroes);
+        database.RegisterLoader(new TestLoader("mesh") { TraitsToGive = new() { RecreateOnDeviceLoss = true } });
+        ProcessUntilDone(Load(2));
+        AssetHandle<Hero> hero = Load(1);
+        LoadGate.WaitUntil(() => Imported()[^1] == held, database.ProcessCompletions);
+        gate.WaitUntilHeld();
+
+        script.FailNext(FakeBackendOperation.CreateTexture, new EngineError(ErrorKind.Unavailable, "gone"));
+        Assert.True(device.CreateTexture(new TextureDescription { Format = TextureFormat.R8Unorm, Width = 1, Height = 1, Usage = TextureUsage.Sampled }).IsFailure);
+        device.Recover().ThrowIfFailed();
+        gate.Open();
+        ProcessUntilDone(hero);
+
+        Assert.Equal($"dependency {Id(2)} failed: lost with the graphics device", database.GetError(hero).Message);
+        Assert.Equal(held == 3 ? [2, 1, 3] : [2, 1], Imported());
+        Assert.Equal(held == 3 ? [3] : [], Loaded());
+    }
+
+    // Asset 2 is loaded when the loader of asset 3 fails. The next unloads release it.
+    [Fact]
+    public void LoadNow_LoaderFails_ReleasesWhatItLoaded()
+    {
+        _rig.AddImport("1", Id(1), "hero", new byte[1], Id(2), Id(3)).AddImport("2", Id(2), "hero", new byte[1]).AddImport("3", Id(3), "hero", new byte[1]);
+        _heroes.OnLoad = (in AssetLoadContext context) => context.Id == Id(3) ? new EngineError(ErrorKind.InvalidData, "bad") : null;
+        Create(0);
+
+        Assert.True(Database.LoadNow<Hero>(Id(1)).IsFailure);
+        Database.ProcessCompletions();
+
+        Assert.Equal([(new Hero("2"), AssetReleaseReason.Unloaded)], _heroes.Released);
+        Assert.Equal(0, Database.Statistics.Live);
+    }
+
+    // Asset 2 waits behind asset 4 already when the import of asset 1 names it, and gets the priority of that one.
+    [Fact]
+    public void ImportNamesAWaitingAsset_RaisesIt()
+    {
+        using LoadGate gate = new();
+        using LoadGate second = new();
+        _heroes.OnLoad = (in AssetLoadContext context) =>
+        {
+            if (context.Id == Id(5))
+            {
+                second.Hold();
+            }
+
+            return null;
+        };
+        AssetHandle<Hero> hero = LoadAndHold(gate, 1, [2], AssetPriority.High, Entry(2, "hero"), Entry(4, "hero"), Entry(5, "hero"));
+        AssetHandle<Hero>[] others = [Load(5, AssetPriority.High), Load(4), Load(2, AssetPriority.Low)];
+        Database.ProcessCompletions();
+        gate.Open();
+        second.WaitUntilHeld();
+
+        Database.ProcessCompletions();
+        second.Open();
+        ProcessUntilDone([hero, .. others]);
+
+        Assert.Equal([5, 2], Loaded()[..2]);
+    }
+
+    [Fact]
+    public void OwnerThreadLoader_GetsTheImportOnTheOwnerThread()
+    {
+        _heroes = new("hero") { TraitsToGive = new() { Thread = AssetLoadThread.OwnerThread } };
+        _rig.AddImport("1", Id(1), "hero", new byte[] { 1, 2 });
+        Create(1);
+
+        ProcessUntilDone(Load(1));
+
+        Assert.NotSame(Thread.CurrentThread, Assert.Single(_rig.Importer.Threads));
+        Assert.Same(Thread.CurrentThread, Assert.Single(_heroes.Threads));
+        Assert.Equal("0102", _heroes.Calls[0].Data);
     }
 
     // Nothing keeps the imported bytes once the loader has had them, or once the asset has failed before that.

@@ -178,6 +178,34 @@ public sealed class ReachabilityTests : IDisposable
         AssertCollected(count: 2);
     }
 
+    // Asset 1 comes from a source here. LoadNow takes its import back from a worker and looks it up once more, and the database is
+    // disposed; or LoadNow makes its record itself, and it is unloaded.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SourceLoadedByLoadNow_IsCollected(bool isQueued)
+    {
+        using SourceRig rig = new();
+        rig.AddImport("1", Id(1), "hero", new byte[1]);
+        using AssetDatabase database = AssetDatabase.Create(rig.Options with { WorkerCount = 1 }).Value;
+        database.RegisterLoader(_heroes);
+        if (isQueued)
+        {
+            _ = database.Load<Hero>(Id(1)).Value;
+            database.ProcessCompletions();
+            _ = database.LoadNow<Hero>(Id(1)).Value;
+            database.Dispose();
+        }
+        else
+        {
+            database.Release(database.LoadNow<Hero>(Id(1)).Value);
+            database.ProcessCompletions();
+        }
+
+        AssertCollected(count: 1);
+        GC.KeepAlive(database);
+    }
+
     // The result of 2 is taken, so 1 can run, and then the failure of 3 throws.
     [Fact]
     public void DisposedAfterACallThrew_IsCollected()
