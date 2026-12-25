@@ -1,12 +1,17 @@
 using System;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Text;
 using BrutalEngine.Assets;
+using BrutalEngine.Assets.Loaders;
 using BrutalEngine.Core;
+using BrutalEngine.Graphics;
 using BrutalEngine.Rendering2D.Atlases;
 using BrutalEngine.Rendering2D.Atlases.Internal;
+using CsCheck;
 using Xunit;
+using Xunit.Sdk;
 
 namespace BrutalEngine.Rendering2D.Tests.Atlases;
 
@@ -14,6 +19,10 @@ namespace BrutalEngine.Rendering2D.Tests.Atlases;
 public sealed class AtlasRegionReaderTests
 {
     private const int Regions = 300;
+    private const ulong Seed = 0x5EED_1046;
+
+    // How many checks the reader makes, those between regions included, as the second reader numbers them.
+    private const int RegionChecks = 23;
 
     // In ascending order; the sizes let every limit of a region be its own.
     private static readonly (string Texture, uint Width, uint Height)[] _pages =
@@ -323,6 +332,210 @@ public sealed class AtlasRegionReaderTests
         AssertFails($"regions[0].key 0x00000000, expected 0xad9f2bc5, the hash of its name {liquid}", Read(payload));
 
         static byte[] Slices(params string[] names) => new AtlasPayloadBuilder { Regions = [.. names.Select(name => new PackedRegion(name) { Kind = 2 })] }.Build();
+    }
+
+    // Damaged entries and names behind a valid header and valid pages, against a second reader from the note's text.
+    // What is accepted makes an atlas that finds each region.
+    [Fact]
+    public void AnyBytes_NeverThrow()
+    {
+        byte[][] valid = [Mixed().Build(), Kinds().Build()];
+        int[] reached = new int[1 + RegionChecks];
+        for (uint stream = 0; stream < 60_000; stream++)
+        {
+            PCG pcg = new(stream, Seed);
+            byte[] payload = [.. valid[Next(pcg, 2)]];
+            for (int i = Next(pcg, 3); i >= 0; i--)
+            {
+                Damage(payload, pcg);
+            }
+
+            (int regionCheck, string regionText) = RegionFailure(payload);
+            reached[regionCheck]++;
+
+            Result<AtlasRegions> regions = Read(payload);
+
+            bool same = regionCheck == 0
+                ? regions.TryGetValue(out AtlasRegions read) && read.Regions.Index().All(region => region.Item == RegionAt(payload, region.Index))
+                : regions.TryGetError(out EngineError error) && error.Kind == ErrorKind.InvalidData && error.Message.StartsWith("atlas payload: " + regionText, StringComparison.Ordinal);
+            if (!same || (regionCheck == 0 && !FindsItsRegions(regions.Value)))
+            {
+                throw new XunitException($"PCG stream {stream} (seed 0x{Seed:X}): expected '{regionText}', got {regions} for {Convert.ToHexStringLower(payload)}");
+            }
+        }
+
+        // What is valid and every check, each a number of times.
+        string reach = string.Join(", ", reached);
+        TestContext.Current.TestOutputHelper?.WriteLine(reach);
+        Assert.True(reached[0] >= 1_000 && reached.Min() >= 20, reach);
+    }
+
+    // Built and searched, because the atlas's constructor checks nothing in a Release build.
+    private static bool FindsItsRegions(in AtlasRegions regions)
+    {
+        // Handles that no device gave out; the atlas only keeps them.
+        TextureAsset page = new(
+            Unsafe.BitCast<ulong, TextureHandle>((3ul << 32) | 1), Unsafe.BitCast<ulong, TextureViewHandle>((4ul << 32) | 1), 16, 16, TextureFormat.Rgba8UnormSrgb);
+        SpriteAtlas atlas = new([page, page, page], regions.Regions, regions.Names, [], []);
+        bool found = true;
+        for (int i = 0; i < atlas.RegionCount; i++)
+        {
+            ref readonly SpriteRegion region = ref atlas.GetRegion(i);
+            found &= atlas.TryFindRegion(SpriteRegionKey.FromName(atlas.GetRegionName(i)), out int byKey) && byKey == i;
+            found &= atlas.TryFindMember(region.Member, out int byMember) == (region.Kind == SpriteRegionKind.Member) && (byMember == i || byMember == -1);
+            found &= float.IsFinite(atlas.CreateSprite(i, 1f, Matrix3x2.Identity).Quad.X);
+        }
+
+        return found;
+    }
+
+    // Five regions and three tags. The first tag's name has the first region's key.
+    private static AtlasPayloadBuilder Mixed() => new()
+    {
+        Pages = _pages,
+        Regions =
+        [
+            new("costarring") { Page = 1, Texels = (20, 30, 40, 50), Offset = (3, 4), Source = (60, 70), Member = MemberId(1) },
+            new("coin") { Texels = (1, 2, 3, 4), Source = (3, 4), Member = MemberId(2) },
+            new("walk") { Kind = 1, Page = 2, Texels = (100, 100, 16, 16), Source = (16, 16), Slice = (4, 4, 8, 8), DurationMs = 100 },
+            new("é") { Kind = 1, Page = 2, Texels = (116, 100, 16, 16), Source = (16, 16), DurationMs = 200 },
+            new("box") { Kind = 2, Page = 1, Source = (200, 100), Slice = (1, 1, 198, 98) },
+        ],
+        Tags = [new("liquid", 2, 3), new("é", 2, 2, 3, 2), new("walk", 0, 4, 1)],
+    };
+
+    // A field gets a special or a small value, a region another one's or a tag's name, or another one's member id.
+    private static void Damage(byte[] payload, PCG pcg)
+    {
+        uint[] special = [0, 1, 2, 3, 4, 5, 16, 64, 200, 300, 16_384, 16_385, 65_535, 0x7FFF_FFFF, 0x8000_0000, 0x7FC0_0000, 0xFFFF_FFFF];
+        int regions = I32(payload, 8);
+        int tags = 32 + (24 * 3) + (64 * regions);
+        int region = 104 + (64 * Next(pcg, regions));
+        int other = 104 + (64 * Next(pcg, regions));
+        int tag = tags + (16 * Next(pcg, I32(payload, 12)));
+        int strings = tags + (16 * I32(payload, 12));
+        switch (Next(pcg, 7))
+        {
+            case 0:
+                payload[region + 8 + Next(pcg, 4)] = (byte)Next(pcg, 6);
+                break;
+            case 1:
+                AtlasPayloadBuilder.Replace(payload, region + 12 + (2 * Next(pcg, 16)), 2, special[Next(pcg, 13)]);
+                break;
+            case 2:
+                AtlasPayloadBuilder.Replace(payload, region + (4 * Next(pcg, 16)), 4, special[Next(pcg, special.Length)]);
+                break;
+            case 3:
+                payload.AsSpan(other, 9).CopyTo(payload.AsSpan(region));
+                break;
+            case 4:
+                payload.AsSpan(other + 48, 16).CopyTo(payload.AsSpan(region + 48));
+                break;
+            case 5:
+                // A tag's name, with the key it has.
+                payload.AsSpan(tag, 5).CopyTo(payload.AsSpan(region + 4));
+                byte[] name = [.. payload.Skip(strings + (I32(payload, tag) & 0xFF)).Take(payload[tag + 4])];
+                AtlasPayloadBuilder.Replace(payload, region, 4, Fnv(name));
+                break;
+            default:
+                payload[strings + Next(pcg, payload.Length - strings)] = (byte)Next(pcg, 256);
+                break;
+        }
+    }
+
+    private static int Next(PCG pcg, int count) => Gen.Int[0, count - 1].Generate(pcg, null, out _);
+
+    // The first check that fails, from 1 on, and how its message starts; 0 for none.
+    private static (int Check, string Text) RegionFailure(byte[] p)
+    {
+        int count = I32(p, 8);
+        for (int i = 0; i < count; i++)
+        {
+            int e = 104 + (64 * i);
+            int page = U16(p, e + 10);
+            int[] f = [.. Enumerable.Range(0, 16).Select(field => U16(p, e + 12 + (2 * field)))];
+            (int check, string text) = First(
+                (p[e + 9] > 2, $"kind {p[e + 9]},"),
+                (page > 2, $"page {page},"),
+                (page <= 2 && f[0] + f[2] > I32(p, 48 + (24 * (page % 3))), $"width {f[2]} from x {f[0]} "),
+                (page <= 2 && f[1] + f[3] > I32(p, 52 + (24 * (page % 3))), $"height {f[3]} from y {f[1]} "),
+                (f[6] is < 1 or > 16_384, $"sourceWidth {f[6]},"),
+                (f[7] is < 1 or > 16_384, $"sourceHeight {f[7]},"),
+                (f[4] + f[2] > f[6], $"width {f[2]} from offsetX {f[4]} "),
+                (f[5] + f[3] > f[7], $"height {f[3]} from offsetY {f[5]} "),
+                ((f[9] & 0x7F80) == 0x7F80, "pivotX "),
+                ((f[11] & 0x7F80) == 0x7F80, "pivotY "),
+                (f[14] == 0 && (f[12] | f[13] | f[15]) != 0, "sliceWidth 0,"),
+                (f[15] == 0 && (f[12] | f[13] | f[14]) != 0, "sliceHeight 0,"),
+                (f[12] + f[14] > f[6], $"sliceWidth {f[14]} from sliceX {f[12]} "),
+                (f[13] + f[15] > f[7], $"sliceHeight {f[15]} from sliceY {f[13]} "),
+                (p[e + 9] == 1 ? I32(p, e + 44) < 1 : I32(p, e + 44) != 0, $"durationMs {(uint)I32(p, e + 44)},"));
+            if (check == 0)
+            {
+                byte[]? name = NameFailure(p, e + 4, p[e + 8], ref check, ref text, 15);
+                bool none = p[(e + 48)..(e + 64)].All(b => b == 0);
+                if (name is not null)
+                {
+                    (check, text) = First((Fnv(name) != (uint)I32(p, e), $"key 0x{I32(p, e):x8}, expected 0x{Fnv(name):x8},"), (none == (p[e + 9] == 0), "memberId "));
+                    check = check == 0 ? 0 : check + 18;
+                }
+            }
+
+            if (check != 0)
+            {
+                return (check, $"regions[{i}].{text}");
+            }
+        }
+
+        for (int i = 1; i < count; i++)
+        {
+            int earlier = Enumerable.Range(0, count).First(j => I32(p, 104 + (64 * j)) == I32(p, 104 + (64 * i)));
+            if (earlier < i)
+            {
+                return NameAt(p, earlier).SequenceEqual(NameAt(p, i))
+                    ? (21, $"regions[{i}].name '")
+                    : (22, $"regions[{i}].key 0x{I32(p, 104 + (64 * i)):x8} of ");
+            }
+        }
+
+        for (int i = 1; i < count; i++)
+        {
+            string id = Convert.ToHexString(p, 104 + (64 * i) + 48, 16);
+            int earlier = Enumerable.Range(0, count).First(j => Convert.ToHexString(p, 104 + (64 * j) + 48, 16) == id);
+            if (earlier < i && id.Any(digit => digit != '0'))
+            {
+                return (23, $"regions[{i}].memberId {RegionAt(p, i).Member} is also regions[{earlier}]'s");
+            }
+        }
+
+        return (0, string.Empty);
+    }
+
+    private static (int Check, string Text) First(params (bool Failed, string Text)[] checks)
+    {
+        int first = Array.FindIndex(checks, check => check.Failed);
+        return first < 0 ? (0, string.Empty) : (first + 1, checks[first].Text);
+    }
+
+    // The name's bytes; or null, and which of its three checks fails, counted on from the ones before them.
+    private static byte[]? NameFailure(byte[] p, int offsetAt, int length, ref int check, ref string text, int before)
+    {
+        int strings = 104 + (64 * I32(p, 8)) + (16 * I32(p, 12));
+        long offset = (uint)I32(p, offsetAt);
+        bool outside = strings + offset + length > p.Length;
+        byte[] name = outside ? [] : p[(strings + (int)offset)..(strings + (int)offset + length)];
+        (check, text) = First(
+            (length is < 1 or > 255, $"nameLength {length}, "),
+            (outside, $"nameLength {length} from nameOffset {offset} "),
+            (!Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(name)).SequenceEqual(name), $"name, {length} bytes from {offset} "));
+        check = check == 0 ? 0 : check + before;
+        return check == 0 ? name : null;
+    }
+
+    private static byte[] NameAt(byte[] p, int region)
+    {
+        int start = 104 + (64 * I32(p, 8)) + (16 * I32(p, 12)) + I32(p, 104 + (64 * region) + 4);
+        return p[start..(start + p[104 + (64 * region) + 8])];
     }
 
     // The region as the note's table has it, read without the code under test.
