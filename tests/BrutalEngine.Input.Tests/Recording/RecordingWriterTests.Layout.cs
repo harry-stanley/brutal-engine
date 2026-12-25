@@ -47,7 +47,7 @@ public sealed partial class RecordingWriterTests
     [InlineData("mmmmmmmm", 88)]
     public void StartBlock_IsPaddedToEight(string map, int size)
     {
-        RecordingWriter writer = new(1024, new() { MapHash = _mapHash, Bindings = Bindings(map) });
+        RecordingWriter writer = new(1024, new() { MapHash = _mapHash, Bindings = Bindings(map), TextCapacityBytes = TextCapacity });
         Assert.True(writer.TryAddFrame(new InputBatch().Down(Scancode.W).Events, TimeSpan.Zero, _window, false));
 
         byte[] bytes = writer.ToRecording().ToBytes();
@@ -63,8 +63,8 @@ public sealed partial class RecordingWriterTests
     {
         HeldKey[] keys = [.. Enumerable.Range(1, 511).Select(scancode => new HeldKey((Scancode)scancode, new((uint)scancode << 16)))];
 
-        byte[] bytes = new RecordingWriter(8192, new() { MapHash = _mapHash, Bindings = Bindings("m"), HeldKeys = keys })
-            .ToRecording().ToBytes();
+        RecordingStart start = new() { MapHash = _mapHash, Bindings = Bindings("m"), TextCapacityBytes = TextCapacity, HeldKeys = keys };
+        byte[] bytes = new RecordingWriter(8192, in start).ToRecording().ToBytes();
 
         // The count is the last thing before the keys: 72 bytes into the start block.
         Assert.Equal(4168u, U32(bytes, 12));
@@ -81,7 +81,8 @@ public sealed partial class RecordingWriterTests
         byte[] json = bindings.ToJson();
         Assert.True(json.Length > ushort.MaxValue);
 
-        byte[] bytes = new RecordingWriter(256 * 1024, new() { MapHash = _mapHash, Bindings = bindings }).ToRecording().ToBytes();
+        RecordingStart start = new() { MapHash = _mapHash, Bindings = bindings, TextCapacityBytes = TextCapacity };
+        byte[] bytes = new RecordingWriter(256 * 1024, in start).ToRecording().ToBytes();
 
         Assert.Equal((uint)bytes.Length - 64 - Hash, U32(bytes, 12));
         Assert.Equal((uint)json.Length, U32(bytes, 65));
@@ -103,7 +104,7 @@ public sealed partial class RecordingWriterTests
         51, 0, 0, 0, // the bindings' length
         .. "{\n  \"version\": 1,\n  \"map\": \"m\",\n  \"overrides\": []\n}"u8,
         1, 0, 0, 0, // players, the keyboard-and-mouse player, GamepadAssignment, flags
-        0, 0, 0, 0, // TextCapacityBytes
+        0x00, 0x20, 0, 0, // TextCapacityBytes, 8,192
         0, 0, 0, 0, 0, 0, 0, 0, // mouse x, y
         0, 0, // held keys
         0, 0, 0, // held buttons, gamepads, custom controls

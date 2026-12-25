@@ -21,6 +21,7 @@ public sealed partial class RecordingWriterTests
     private const int FrameHeader = 24;
     private const int EventRecord = 40;
     private const int Hash = 32;
+    private const int TextCapacity = 8192;
 
     private static readonly WindowId _window = new(7);
     private static readonly byte[] _mapHash = [.. Enumerable.Range(0xA0, 32).Select(value => (byte)value)];
@@ -284,7 +285,7 @@ public sealed partial class RecordingWriterTests
     public void Recordings_AreIndependent()
     {
         byte[] mapHash = [.. _mapHash];
-        RecordingWriter writer = new(1024, new() { MapHash = mapHash, Bindings = Bindings("m") });
+        RecordingWriter writer = new(1024, new() { MapHash = mapHash, Bindings = Bindings("m"), TextCapacityBytes = TextCapacity });
         mapHash.AsSpan().Clear();
         RecordingWriter same = Writer(2048);
         InputBatch batch = new InputBatch().In(_window).Down(Scancode.W).Text("w");
@@ -308,7 +309,7 @@ public sealed partial class RecordingWriterTests
     public void Hash_CoversEverything()
     {
         InputMap map = InputMap.Create(new() { Name = "m", Contexts = [new() { Name = "c" }] }).Value;
-        RecordingWriter writer = new(1024, new() { MapHash = map.ContentHash, Bindings = Bindings("m") });
+        RecordingWriter writer = new(1024, new() { MapHash = map.ContentHash, Bindings = Bindings("m"), TextCapacityBytes = TextCapacity });
         Assert.True(writer.TryAddFrame(new InputBatch().Text("text").Events, TimeSpan.Zero, _window, false));
 
         InputRecording recording = writer.ToRecording();
@@ -409,7 +410,8 @@ public sealed partial class RecordingWriterTests
         return added;
     }
 
-    private static RecordingWriter Writer(int capacity = 4096) => new(capacity, new() { MapHash = _mapHash, Bindings = Bindings("m") });
+    private static RecordingWriter Writer(int capacity = 4096) =>
+        new(capacity, new() { MapHash = _mapHash, Bindings = Bindings("m"), TextCapacityBytes = TextCapacity });
 
     private static bool AddEmpty(RecordingWriter writer) =>
         writer.TryAddFrame(new InputBatch(64).Events, TimeSpan.Zero, _window, false);
