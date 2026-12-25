@@ -381,10 +381,14 @@ public sealed class RetainedBatch2DTests
 
         ArgumentException all = Assert.Throws<ArgumentException>(() => batch.SetInstances([Sprite(5), Sprite(6), bad, bad]));
         ArgumentException one = Assert.Throws<ArgumentException>(() => batch.SetInstance(1, bad));
+        ArgumentException first = Assert.Throws<ArgumentException>(() => batch.SetInstances([bad, Sprite(5), Sprite(6)]));
+        ArgumentException last = Assert.Throws<ArgumentException>(() => batch.SetInstances([Sprite(5), Sprite(6), Sprite(7), bad]));
 
         Assert.Equal(("instances", "instance"), (all.ParamName, one.ParamName));
         Assert.Contains("Instance 2 ", all.Message, StringComparison.Ordinal);
         Assert.Contains("Instance 1 ", one.Message, StringComparison.Ordinal);
+        Assert.Contains("Instance 0 ", first.Message, StringComparison.Ordinal);
+        Assert.Contains("Instance 3 ", last.Message, StringComparison.Ordinal);
         Assert.False(batch.AreBoundsStale);
         Assert.Equal(bounds, batch.LocalBounds);
         AssertState(batch, sprites, (3, 1));
