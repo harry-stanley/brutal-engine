@@ -32,7 +32,8 @@ public sealed partial class InputService
     /// were made in. Then, in their order, the entries that the last <see cref="ApplyUserBindings"/> kept because the map couldn't
     /// take them, so that a player who starts an older version of the game once doesn't lose what a newer one saved. One of them
     /// goes when its slot is changed (<see cref="SetBinding"/>, <see cref="RebindOperation.Apply"/>) or reset (<see cref="ResetBinding"/>). All
-    /// of them go with <see cref="ResetBindings"/>, and with <see cref="SetMap"/> for a map of another name. Allocates.
+    /// of them go with <see cref="ResetBindings"/>, with <see cref="InputReplayer.Create"/>, and with <see cref="SetMap"/> for a
+    /// map of another name. Allocates.
     /// </remarks>
     /// <returns>The bindings, for the name of the current map. The same state always gives the same content.</returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
