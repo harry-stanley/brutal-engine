@@ -51,12 +51,15 @@ public sealed class MetaCommandTests : IDisposable
         // Missing files: all are named, and nothing is created.
         { "a.png ui/ b.png.meta", "a.png x.png ui b.png ui/y.png none/z.png a.png/", null, null, "!the file '*x.png' wasn't found|!'*ui' is a folder, not a file|!the file '*b.png' wasn't found|!the file '*ui/y.png' wasn't found|!the file '*none/z.png' wasn't found|!the file '*a.png/' wasn't found", 3, "" },
 
+        { "a.png", $"{Long(240)}/x.png {Long(240)}/y.png", null, null, $"!the file '*{Long(240)}/x.png' wasn't found|!the file '*{Long(240)}/y.png' wasn't found", 3, "" },
+
         // One bad file doesn't stop the next.
         { "a.txt b.png", "a.txt b.png", null, null, $"a.txt: error BEC1004: no importer claims its extension: name one with --importer|b.png.meta: {Created} 'image'", 7, "b.png.meta:image" },
         { "a.png", "a.png", "Image", null, $"a.png: error BEC1004: the importer 'Image' isn't registered; {Registered}", 7, "" },
         { "a.shd b.png", "a.shd b.png", null, null, $"a.shd: error BEC1014: the importer 'shader' makes no sidecar by itself: give its settings with --settings|b.png.meta: {Created} 'image'", 7, "b.png.meta:image" },
         { "a.png a.png.meta b.png", "a.png.meta b.png", "image", null, $"a.png.meta: error BEC1004: it is a sidecar itself and can't have one|b.png.meta: {Created} 'image'", 7, "b.png.meta:image" },
         { "old.META", "old.META", "image", null, "old.META: error BEC1004: it is a sidecar itself and can't have one", 7, "" },
+        { ".0123456789abcdef.betmp", ".0123456789abcdef.betmp", "image", null, ".0123456789abcdef.betmp: error BEC1004: it has the name of a temporary file and can't have a sidecar", 7, "" },
         { "a.png a.png.meta/", "a.png", null, null, "a.png.meta: error BEC1015: a folder has the name of this sidecar: rename it", 7, "" },
 
         // A sidecar in other letters, unless it is another file's. Other orphans aren't looked for.
@@ -66,7 +69,7 @@ public sealed class MetaCommandTests : IDisposable
         { "a.png a.png.META/ old.png.meta ui/a.png.META", "a.png", null, null, $"a.png.meta: {Created} 'image'", 0, "a.png.meta:image" },
 
         // Names that a path can't hold, one that leaves no room for a sidecar's, and one that does.
-        { "ui/a:b.png b.png", "ui/a:b.png b.png", null, null, $"!!'*ui/a:b.png' can't be part of a path: rename it|b.png.meta: {Created} 'image'", 7, "b.png.meta:image" },
+        { "ui/a:b.png ui/a:b.png.meta b.png", "ui/a:b.png b.png", null, null, $"!!'*ui/a:b.png' can't be part of a path: rename it|b.png.meta: {Created} 'image'", 7, "b.png.meta:image" },
         { Long(251), Long(251), null, null, $"{Long(251)}: error BEC1015: its name or path is too long for a .meta sidecar beside it", 7, "" },
         { Long(250), Long(250), null, null, $"{Long(250)}.meta: {Created} 'image'", 0, $"{Long(250)}.meta:image" },
     };
@@ -243,7 +246,7 @@ public sealed class MetaCommandTests : IDisposable
         Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no permissions of this kind.");
         Assert.SkipWhen(Environment.IsPrivilegedProcess, "Running as root, which ignores POSIX permissions.");
         const UnixFileMode Unlisted = UnixFileMode.UserWrite | UnixFileMode.UserExecute;
-        foreach (string file in (string[])["read/a.png", "hidden/b.png", "later/c.png", "later/d.png"])
+        foreach (string file in (string[])["read/a.png", "hidden/b.png", "hidden/b.png.meta", "later/c.png", "later/d.png"])
         {
             Add(file);
         }
@@ -275,7 +278,7 @@ public sealed class MetaCommandTests : IDisposable
             }
         }
 
-        Assert.Equal(["later/c.png.meta", "later/d.png.meta"], Snapshot().Keys.Where(k => k.Contains(".meta", StringComparison.Ordinal) || k.Contains(".betmp", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
+        Assert.Equal(["hidden/b.png.meta", "later/c.png.meta", "later/d.png.meta"], Snapshot().Keys.Where(k => k.Contains(".meta", StringComparison.Ordinal) || k.Contains(".betmp", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
     }
 
     /// <summary>As it is usually typed: relative, and without a folder in front of the line.</summary>

@@ -48,7 +48,8 @@ internal static class MetaCommand
     /// Other orphans aren't looked for, because the file was named.
     /// </description></item>
     /// <item><description>
-    /// <c>BEC1004</c>: it is a sidecar itself, or the importer isn't registered, or without one no importer claims the file.
+    /// <c>BEC1004</c>: it is a sidecar itself, or has the name of one of the VFS's temporary files, or the importer isn't
+    /// registered, or without one no importer claims the file.
     /// </description></item>
     /// <item><description>
     /// <c>BEC1014</c>: there are no settings, and the importer makes no sidecars by itself.
@@ -82,8 +83,7 @@ internal static class MetaCommand
             DiagnosticPrinter printer = PrinterFor(string.Empty);
             foreach (string missing in options.Sources.Where(IsMissing))
             {
-                string name = AssetsArguments.Quote(missing);
-                Report(printer, null, "BEC0005", Directory.Exists(missing) ? $"{name} is a folder, not a file" : $"the file {name} wasn't found", CookFindings.MissingInput);
+                Report(printer, null, "BEC0005", Directory.Exists(missing) ? $"'{missing}' is a folder, not a file" : $"the file '{missing}' wasn't found", CookFindings.MissingInput);
             }
 
             if (_findings == CookFindings.None)
@@ -154,9 +154,9 @@ internal static class MetaCommand
         /// <summary>Makes a file's sidecar, or reports why there can't be one.</summary>
         private AssetMeta? MakeSidecar(DiagnosticPrinter printer, VfsPath source)
         {
-            if (SidecarRules.IsSidecar(source.Name))
+            if (SidecarRules.IsSidecar(source.Name) || SidecarRules.IsTemporary(source.Name))
             {
-                Report(printer, source, "BEC1004", "it is a sidecar itself and can't have one");
+                Report(printer, source, "BEC1004", SidecarRules.IsSidecar(source.Name) ? "it is a sidecar itself and can't have one" : "it has the name of a temporary file and can't have a sidecar");
                 return null;
             }
 
