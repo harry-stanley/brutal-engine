@@ -493,6 +493,10 @@ public sealed class Renderer2D : IDisposable
     /// The device was disposed first, while the renderer still had its GPU objects. The renderer, its batches and its
     /// material set are disposed all the same, without the warning.
     /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The device had no memory to queue the destruction of a GPU object. The renderer, its batches and its material set are
+    /// disposed all the same, but objects can stay until the device is disposed, which reports them as leaks.
+    /// </exception>
     public void Dispose()
     {
         _owner.ThrowIfNotCurrentThread("Renderer2D.Dispose");

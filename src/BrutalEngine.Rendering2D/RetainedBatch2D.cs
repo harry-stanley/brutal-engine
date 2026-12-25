@@ -44,7 +44,10 @@ namespace BrutalEngine.Rendering2D;
 /// thread first in every build and throws <see cref="WrongThreadException"/> naming the member; then every member but
 /// <see cref="Dispose"/> throws <see cref="ObjectDisposedException"/> once the batch is disposed; argument checks come last.
 /// </para>
-/// <para>Allocation: no member allocates managed memory, except the exception when one throws.</para>
+/// <para>
+/// Allocation: no member allocates managed memory, except the exception when one throws, and <see cref="Dispose"/> what
+/// <see cref="GraphicsDevice.Destroy(BufferHandle)"/> does while a frame is open or writes are pending.
+/// </para>
 /// <para>
 /// Device loss: a batch keeps its instances and can be edited while the device is lost.
 /// <see cref="GraphicsDevice.Recover"/> gives it a new buffer, into which the next <see cref="Renderer2D.Record"/> that draws
@@ -281,22 +284,35 @@ public sealed unsafe class RetainedBatch2D : IDisposable
     /// Called from a thread other than the creating thread, even when the batch is already disposed.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The device was disposed first. The batch is disposed all the same.</exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The device had no memory to queue the destruction of the buffer. The batch is disposed all the same, but its buffer
+    /// stays until the device is disposed, which reports it as a leak.
+    /// </exception>
     public void Dispose()
     {
         _owner.ThrowIfNotCurrentThread("RetainedBatch2D.Dispose");
-        Node.List?.Remove(Node);
+        if (IsDisposed)
+        {
+            return;
+        }
 
-        // The allocator ignores the null pointer of an earlier call.
-        _allocator.Free(_instances);
+        // Before the two calls that can throw, so a later call frees and destroys nothing again.
+        SpriteInstance* instances = _instances;
+        BufferHandle buffer = Buffer;
         _instances = null;
         _count = 0;
-
-        // Last, because it can throw.
-        BufferHandle buffer = Buffer;
         Buffer = default;
-        if (!buffer.IsNull)
+        Node.List?.Remove(Node);
+        try
         {
-            _device!.Destroy(buffer);
+            _allocator.Free(instances);
+        }
+        finally
+        {
+            if (!buffer.IsNull)
+            {
+                _device!.Destroy(buffer);
+            }
         }
     }
 

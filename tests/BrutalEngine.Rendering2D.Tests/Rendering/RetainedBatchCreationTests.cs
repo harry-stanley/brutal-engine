@@ -1,7 +1,10 @@
 using System;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using BrutalEngine.Core;
+using BrutalEngine.Core.Memory;
 using BrutalEngine.Graphics;
+using BrutalEngine.Rendering2D.Materials;
 using BrutalEngine.Rendering2D.Tests.Planning;
 using Xunit;
 
@@ -164,8 +167,10 @@ public sealed class RetainedBatchCreationTests
         GraphicsDevice device = GraphicsDevice.Create(rig.Backend, new GraphicsDeviceOptions { Logger = rig.Options.Logger }).Value;
         Renderer2D renderer = Renderer2D.Create(rig.Options with { Device = device, Allocator = memory }).Value;
         RetainedBatch2D[] batches = [renderer.CreateRetainedBatch(new RetainedBatch2DOptions { Capacity = 8 }).Value, renderer.CreateRetainedBatch(new RetainedBatch2DOptions { Capacity = 8 }).Value];
+        _ = MaterialSet2D.Create(new MaterialSet2DOptions { Renderer = renderer }).Value;
         device.Dispose();
         int blocks = memory.LiveAllocations;
+        int lines = rig.Log.Count;
 
         if (!byRenderer)
         {
@@ -176,7 +181,10 @@ public sealed class RetainedBatchCreationTests
 
         AssertThrows(renderer.Dispose);
 
+        // The material set too, without its warning.
         Assert.All(batches, batch => Assert.True(batch.IsDisposed));
+        Assert.Null(renderer.Materials);
+        Assert.Equal(lines, rig.Log.Count);
         memory.ThrowIfLeaks();
         renderer.Dispose();
         batches[1].Dispose();
@@ -185,5 +193,79 @@ public sealed class RetainedBatchCreationTests
             Assert.Equal(typeof(GraphicsDevice).FullName, Assert.Throws<ObjectDisposedException>(dispose).ObjectName);
     }
 
+    // The allocator only has to outlive the renderer, which has disposed the batch by then.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DisposedAgain_LeavesTheAllocatorAlone(bool byRenderer)
+    {
+        using RendererRig rig = new();
+        PlanningAllocator memory = new();
+        FragileAllocator allocator = new(memory);
+        Renderer2D renderer = Renderer2D.Create(rig.Options with { Allocator = allocator }).Value;
+        RetainedBatch2D batch = renderer.CreateRetainedBatch(new RetainedBatch2DOptions { Capacity = 8 }).Value;
+        if (!byRenderer)
+        {
+            batch.Dispose();
+        }
+
+        renderer.Dispose();
+        memory.ThrowIfLeaks();
+        allocator.HasEnded = true;
+
+        batch.Dispose();
+
+        Assert.True(batch.IsDisposed);
+    }
+
+    // The allocator frees the first batch's block and then throws. A second Free of it would be an exception of its own.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FreeThatThrows_StillDestroysTheBuffer(bool byRenderer)
+    {
+        using RendererRig rig = new();
+        PlanningAllocator memory = new();
+        FragileAllocator allocator = new(memory);
+        Renderer2D renderer = Renderer2D.Create(rig.Options with { Allocator = allocator }).Value;
+        RetainedBatch2DOptions options = new() { Capacity = 8 };
+        RetainedBatch2D[] batches = [renderer.CreateRetainedBatch(options).Value, renderer.CreateRetainedBatch(options).Value];
+        TimeoutException thrown = new("Not one the contract names.");
+        allocator.AfterNextFree = thrown;
+
+        Assert.Same(thrown, Assert.Throws<TimeoutException>(byRenderer ? renderer.Dispose : batches[0].Dispose));
+
+        Assert.Equal((true, byRenderer), (batches[0].IsDisposed, batches[1].IsDisposed));
+        batches[0].Dispose();
+        renderer.Dispose();
+        memory.ThrowIfLeaks();
+        rig.Device.ThrowIfLeaks();
+    }
+
     private static (int Blocks, int Objects) Live(RendererRig rig) => (rig.RendererMemory.LiveAllocations, rig.Device.Statistics.LiveObjects);
+
+    // Throws at every call once its owner has ended it, or once right after it has freed a block.
+    private sealed unsafe class FragileAllocator(INativeAllocator inner) : INativeAllocator
+    {
+        public bool HasEnded { get; set; }
+
+        public Exception? AfterNextFree { get; set; }
+
+        public void* Allocate(nuint byteCount, nuint alignment, [CallerFilePath] string callerFile = "", [CallerLineNumber] int callerLine = 0)
+        {
+            ObjectDisposedException.ThrowIf(HasEnded, this);
+            return inner.Allocate(byteCount, alignment, callerFile, callerLine);
+        }
+
+        public void Free(void* memory)
+        {
+            ObjectDisposedException.ThrowIf(HasEnded, this);
+            inner.Free(memory);
+            if (AfterNextFree is { } exception)
+            {
+                AfterNextFree = null;
+                throw exception;
+            }
+        }
+    }
 }
