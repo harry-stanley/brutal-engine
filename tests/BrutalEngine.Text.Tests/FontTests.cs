@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Memory;
 using BrutalEngine.Text.Interop;
@@ -18,6 +19,7 @@ public sealed unsafe class FontTests
     // Every property, by the name its exceptions give.
     private static readonly Dictionary<string, Action<Font>> _properties = new()
     {
+        ["Font.Id"] = font => _ = font.Id,
         ["Font.FamilyName"] = font => _ = font.FamilyName,
         ["Font.StyleName"] = font => _ = font.StyleName,
         ["Font.Name"] = font => _ = font.Name,
@@ -77,6 +79,43 @@ public sealed unsafe class FontTests
         ], sink.Entries);
         Assert.Equal(allocator.Allocated[allocator.RefusedBlock].Address, Assert.Single(tracking.GetLiveAllocations()).Address);
     }
+
+    [Fact]
+    public void Ids_CountTheLoadsThatSucceed()
+    {
+        TextSystemTests.ScriptedAllocator allocator = new(new HeapAllocator());
+        using TextSystem system = FontLoadTests.Create(allocator);
+
+        Assert.Equal(new FontId(1), Load(system, "First").Id);
+        Assert.True(system.LoadFont([], default).IsFailure);
+        Assert.True(system.LoadFont(TestFontBuilder.Bdf(), default).IsFailure);
+        allocator.FailingCall = allocator.Calls + 5;
+        Assert.True(system.LoadFont(new TestFontBuilder().Build(), default).IsFailure);
+
+        Assert.Equal(new FontId(2), Load(system, "Second").Id);
+        using TextSystem other = FontLoadTests.Create(new HeapAllocator());
+        Assert.Equal(new FontId(1), Load(other, "First").Id);
+    }
+
+    [Fact]
+    public void LastId_IsGivenOutOnce()
+    {
+        TrackingAllocator allocator = FontLoadTests.NewAllocator();
+        using TextSystem system = FontLoadTests.Create(allocator);
+        LastFontIdOf(system) = uint.MaxValue - 1;
+
+        Assert.Equal(uint.MaxValue, Load(system, "Last").Id.Value);
+        long allocations = allocator.TotalAllocationCount;
+
+        // The options come before it, and the bytes after it.
+        _ = Assert.Throws<ArgumentException>("options", () => system.LoadFont([], new FontOptions { Name = string.Empty }));
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => system.LoadFont([], default));
+        Assert.Contains("already loaded 4,294,967,295 fonts", error.Message, StringComparison.Ordinal);
+        Assert.Equal(allocations, allocator.TotalAllocationCount);
+    }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_lastFontId")]
+    private static extern ref uint LastFontIdOf(TextSystem system);
 
     private static Font Load(TextSystem system, string name) =>
         system.LoadFont(new TestFontBuilder().Build(), new FontOptions { Name = name }).Value;

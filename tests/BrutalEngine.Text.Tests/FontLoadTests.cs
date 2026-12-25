@@ -312,7 +312,7 @@ public sealed unsafe class FontLoadTests
         using TextSystem system = Create(new HeapAllocator());
         FtFaceRec face = new() { FaceFlags = new CLong(0x1A), NumGlyphs = new CLong(7), UnitsPerEm = 1000 };
 
-        Font font = new(system, &face, null, default);
+        Font font = new(system, new FontId(9), &face, null, default);
 
         Assert.Equal((false, false, 0, 7, "face 0"), (font.IsScalable, font.HasKerning, font.UnitsPerEm, font.GlyphCount, font.Name));
     }

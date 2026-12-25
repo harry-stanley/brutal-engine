@@ -62,6 +62,7 @@ public sealed unsafe class TextSystem : IDisposable
 
     // In the order they were loaded.
     private readonly List<Font> _fonts = [];
+    private uint _lastFontId;
     private bool _disposed;
 
     private TextSystem(
@@ -248,6 +249,7 @@ public sealed unsafe class TextSystem : IDisposable
     /// <exception cref="ObjectDisposedException">The system is disposed.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><see cref="FontOptions.FaceIndex"/> is outside its range.</exception>
     /// <exception cref="ArgumentException"><see cref="FontOptions.Name"/> is empty or too long.</exception>
+    /// <exception cref="InvalidOperationException">The system has already loaded 4,294,967,295 fonts.</exception>
     /// <remarks>
     /// <para>
     /// Load-time work: it allocates managed and unmanaged memory, more than a copy of the file. What the allocator throws,
@@ -262,6 +264,11 @@ public sealed unsafe class TextSystem : IDisposable
     {
         ThrowIfUnusable("TextSystem.LoadFont");
         options.Validate();
+        if (_lastFontId == uint.MaxValue)
+        {
+            throw new InvalidOperationException("The text system has already loaded 4,294,967,295 fonts, so there is no id left for another.");
+        }
+
         if (data.IsEmpty || data.Length > _options.MaxFontBytes)
         {
             return Refused(options, new EngineError(ErrorKind.InvalidData, string.Create(
@@ -294,8 +301,9 @@ public sealed unsafe class TextSystem : IDisposable
                 return Refused(options, error);
             }
 
-            Font font = new(this, face, file, options);
+            Font font = new(this, new FontId(_lastFontId + 1), face, file, options);
             _fonts.Add(font);
+            _lastFontId++;
             isLoaded = true;
             return font;
         }

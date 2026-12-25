@@ -23,6 +23,7 @@ namespace BrutalEngine.Text;
 public sealed unsafe class Font
 {
     private readonly TextSystem _system;
+    private readonly FontId _id;
     private readonly string _familyName;
     private readonly string _styleName;
     private readonly string _name;
@@ -35,10 +36,11 @@ public sealed unsafe class Font
 
     /// <summary>Takes over a face and the file it reads from, both live, and copies the face's values.</summary>
     /// <remarks>Allocates the names. If that fails, the face and the file are still the caller's.</remarks>
-    internal Font(TextSystem system, FtFaceRec* face, byte* file, in FontOptions options)
+    internal Font(TextSystem system, FontId id, FtFaceRec* face, byte* file, in FontOptions options)
     {
         // Sound: the caller's face is live, so its fields and names are, and everything read here is copied.
         _system = system;
+        _id = id;
         _familyName = FontNames.Read(face->FamilyName);
         _styleName = FontNames.Read(face->StyleName);
         _name = options.Name ?? FontNames.Default(_familyName, _styleName, options.FaceIndex);
@@ -48,6 +50,12 @@ public sealed unsafe class Font
         _face = face;
         _file = file;
     }
+
+    /// <summary>The font's id in its system.</summary>
+    /// <value>Counts from 1; no other font of the system ever has the same one.</value>
+    /// <exception cref="WrongThreadException">Called from a thread other than the system's.</exception>
+    /// <exception cref="ObjectDisposedException">The font's system is disposed.</exception>
+    public FontId Id => Usable("Font.Id")._id;
 
     /// <summary>The family name in the file, such as <c>Noto Sans</c>.</summary>
     /// <value>
