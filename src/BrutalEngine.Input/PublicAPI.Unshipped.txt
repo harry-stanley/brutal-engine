@@ -272,6 +272,7 @@ BrutalEngine.Input.UserBindings
 BrutalEngine.Input.UserBindings.MapName.get -> string!
 BrutalEngine.Input.UserBindings.Overrides.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Input.BindingOverride>!
 BrutalEngine.Input.UserBindings.ToJson() -> byte[]!
+BrutalEngine.Input.UserBindingsFile
 BrutalEngine.Input.UserBindingsReport
 BrutalEngine.Input.UserBindingsReport.<Clone>$() -> BrutalEngine.Input.UserBindingsReport!
 BrutalEngine.Input.UserBindingsReport.Applied.get -> int
@@ -363,6 +364,9 @@ static BrutalEngine.Input.MouseSnapshot.operator ==(BrutalEngine.Input.MouseSnap
 static BrutalEngine.Input.RebindRequest.operator !=(BrutalEngine.Input.RebindRequest? left, BrutalEngine.Input.RebindRequest? right) -> bool
 static BrutalEngine.Input.RebindRequest.operator ==(BrutalEngine.Input.RebindRequest? left, BrutalEngine.Input.RebindRequest? right) -> bool
 static BrutalEngine.Input.UserBindings.FromJson(System.ReadOnlySpan<byte> utf8Json) -> BrutalEngine.Core.Result<BrutalEngine.Input.UserBindings!>
+static BrutalEngine.Input.UserBindingsFile.GetDefaultPath(BrutalEngine.Input.InputMap! map) -> BrutalEngine.Platform.Vfs.VfsPath
+static BrutalEngine.Input.UserBindingsFile.Load(BrutalEngine.Input.InputService! input, BrutalEngine.Platform.Vfs.VirtualFileSystem! files, BrutalEngine.Platform.Vfs.VfsPath path) -> BrutalEngine.Core.Result<BrutalEngine.Input.UserBindingsReport!>
+static BrutalEngine.Input.UserBindingsFile.Save(BrutalEngine.Input.InputService! input, BrutalEngine.Platform.Vfs.VirtualFileSystem! files, BrutalEngine.Platform.Vfs.VfsPath path) -> BrutalEngine.Core.Result
 static BrutalEngine.Input.UserBindingsReport.operator !=(BrutalEngine.Input.UserBindingsReport? left, BrutalEngine.Input.UserBindingsReport? right) -> bool
 static BrutalEngine.Input.UserBindingsReport.operator ==(BrutalEngine.Input.UserBindingsReport? left, BrutalEngine.Input.UserBindingsReport? right) -> bool
 ~override BrutalEngine.Input.ActionId.Equals(object obj) -> bool

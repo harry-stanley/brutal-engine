@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
+using BrutalEngine.Platform.Vfs;
 
 namespace BrutalEngine.Input;
 
@@ -11,6 +13,12 @@ public sealed partial class InputService
     // Of a control's text that this version doesn't know. At 6 characters for each when all are escaped, a listed text stays
     // within 400, with the longest name, number and part.
     private const int MaxQuotedControlChars = 40;
+
+    // Of a file's path. With 8 listed texts, a log line stays within 4,096 characters.
+    private const int MaxQuotedPathChars = 100;
+
+    // Of an error that a file system reports. The longest that UserBindings.FromJson has stays whole.
+    private const int MaxQuotedErrorChars = 1024;
 
     // What the player's bindings have and the map can't take, in their order. Each slot once, and none that has a change. Like
     // the changes, it is replaced and never written to.
@@ -35,7 +43,8 @@ public sealed partial class InputService
     }
 
     /// <summary>
-    /// Replaces all of the player's changes by those that a game has saved.
+    /// Replaces all of the player's changes by those that a game has saved. <see cref="UserBindingsFile.Load"/> does it with a
+    /// file.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -67,12 +76,14 @@ public sealed partial class InputService
         _owner.ThrowIfNotCurrentThread("InputService.ApplyUserBindings");
         ArgumentNullException.ThrowIfNull(bindings);
         return bindings.MapName == _map.Name
-            ? UseUserBindings(bindings)
+            ? UseUserBindings(bindings, file: null)
             : throw new ArgumentException(
                 $"The user bindings are those of input map '{bindings.MapName}', and the service has '{_map.Name}'.", nameof(bindings));
     }
 
-    private UserBindings CollectUserBindings()
+    /// <summary><see cref="GetUserBindings"/> without the check of the thread.</summary>
+    /// <returns>The bindings.</returns>
+    internal UserBindings CollectUserBindings()
     {
         Dictionary<(string, int, CompositePart), BindingOverride> changes =
             _overrides.ToDictionary(change => (change.Action, change.Binding, change.Part));
@@ -94,8 +105,17 @@ public sealed partial class InputService
         return new UserBindings(_map.Name, [.. entries, .. _keptEntries]);
     }
 
-    // All that can fail comes before the first change, so an exception leaves the service as it was.
-    private UserBindingsReport UseUserBindings(UserBindings bindings)
+    /// <summary>
+    /// <see cref="ApplyUserBindings"/> without its checks. All that can fail comes before the first change, the log line
+    /// included, so an exception leaves the service as it was.
+    /// </summary>
+    /// <param name="bindings">Bindings for the name of the current map.</param>
+    /// <param name="file">
+    /// The file they are from, for a <see cref="LogLevel.Warning"/> about entries that don't fit, or <see langword="null"/> to log
+    /// nothing.
+    /// </param>
+    /// <returns>The report.</returns>
+    internal UserBindingsReport UseUserBindings(UserBindings bindings, VfsPath? file)
     {
         var actions = ActionTable.ActionsOf(_map.Definition).ToDictionary(action => action.Name, StringComparer.Ordinal);
         HashSet<(string, int, CompositePart)> slots = [];
@@ -131,11 +151,25 @@ public sealed partial class InputService
 
         UserBindingsReport report = new(fitting.Count, [.. ignored]);
         UserBindingsEntry[] keptEntries = [.. kept];
+        if (file is { } path && ignored.Count > 0)
+        {
+            string more = ignored.Count > MaxNamedChanges ? $" and {ignored.Count - MaxNamedChanges} more" : "";
+            _log.Warning($"Ignored {ignored.Count} of the user bindings '{Quote(path)}': {string.Join("; ", ignored.Take(MaxNamedChanges))}{more}.");
+        }
+
         UseOverrides([.. fitting]);
         _keptEntries = keptEntries;
         _rebind?.Cancel();
         return report;
     }
+
+    /// <summary>Logs a <see cref="LogLevel.Warning"/> about a file with bindings that can't be used at all.</summary>
+    /// <param name="path">The file.</param>
+    /// <param name="error">Why.</param>
+    internal void LogUserBindingsFailure(VfsPath path, EngineError error) =>
+        _log.Warning($"Can't load the user bindings '{Quote(path)}': {InputMessageText.Quote(error.Message, MaxQuotedErrorChars)}");
+
+    private static string Quote(VfsPath path) => InputMessageText.Quote(path.ToString(), MaxQuotedPathChars);
 
     // Uses more changes. What was kept for their slots goes.
     private void Change(List<BindingOverride> changes)

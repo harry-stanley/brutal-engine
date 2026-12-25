@@ -38,8 +38,8 @@ namespace BrutalEngine.Input;
 /// A settings menu calls <see cref="StartRebind"/> to learn which control the player presses next. Until the press every action
 /// reads idle. <see cref="RebindOperation.Apply"/> then gives the control to the slot, and <see cref="SetBinding"/> gives it one
 /// without a press. <see cref="ResetBinding"/> and <see cref="ResetBindings"/> bring the map's controls back.
-/// <see cref="SetMap"/> keeps what the player changed, as far as it fits the new map. <see cref="GetUserBindings"/>
-/// takes it out for a file, and <see cref="ApplyUserBindings"/> brings it back at the next start.
+/// <see cref="SetMap"/> keeps what the player changed, as far as it fits the new map. <see cref="UserBindingsFile"/> saves it
+/// and loads it at the next start.
 /// </para>
 /// <para>
 /// Code that runs in fixed steps reads the actions through <see cref="Fixed"/> instead. Call <see cref="BeginFixedStep"/>

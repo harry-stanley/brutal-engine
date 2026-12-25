@@ -4,7 +4,8 @@ namespace BrutalEngine.Input;
 
 /// <summary>
 /// What became of a player's bindings: how many a service uses now, and which it can't use.
-/// <see cref="InputService.ApplyUserBindings"/> makes it. Immutable, and safe to use from any thread. Two reports are equal when their lists are the same object.
+/// <see cref="InputService.ApplyUserBindings"/> and <see cref="UserBindingsFile.Load"/> make it. Immutable, and safe to use from
+/// any thread. Two reports are equal when their lists are the same object.
 /// </summary>
 /// <param name="Applied">The number of entries that are in use now.</param>
 /// <param name="Ignored">

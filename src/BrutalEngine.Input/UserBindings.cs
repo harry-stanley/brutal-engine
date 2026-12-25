@@ -13,7 +13,7 @@ namespace BrutalEngine.Input;
 /// </para>
 /// <para>
 /// <see cref="InputService.GetUserBindings"/> takes them out of a service and <see cref="InputService.ApplyUserBindings"/> puts
-/// them into one.
+/// them into one. <see cref="UserBindingsFile"/> does both with a file.
 /// </para>
 /// <para>Immutable and safe to use from any thread. There is nothing to dispose.</para>
 /// </remarks>
