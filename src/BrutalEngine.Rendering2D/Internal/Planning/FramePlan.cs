@@ -14,7 +14,7 @@ namespace BrutalEngine.Rendering2D.Internal.Planning;
 /// <para>
 /// The planner's plan of one view lives in the scratch only until the next one, so each view's indices and batches are
 /// copied into storage of the frame's: room for the most sprites a frame may draw, taken with the plan, and for batches,
-/// which grows when a frame needs more.
+/// which grows when a frame needs more. A retained draw takes a batch and no room for a sprite.
 /// </para>
 /// <para>
 /// After a <see cref="Plan"/> or <see cref="PlanView"/> that failed there is no plan, as after <see cref="Clear"/>:
@@ -116,8 +116,8 @@ internal sealed unsafe class FramePlan : IDisposable
     /// <exception cref="WrongThreadException">A view's packet belongs to another thread.</exception>
     /// <exception cref="InvalidOperationException">
     /// There are more views than <see cref="Renderer2DOptions.MaxViews"/>, or together they draw more sprites than
-    /// <see cref="Renderer2DOptions.MaxInstancesPerFrame"/>; culled sprites and those of other layers don't count. The
-    /// message names the option.
+    /// <see cref="Renderer2DOptions.MaxInstancesPerFrame"/>; culled sprites, those of other layers and retained draws don't
+    /// count. The message names the option.
     /// </exception>
     /// <exception cref="ArgumentException">
     /// A view has no packet or no target, or <see cref="Camera2D.ComputeView"/> refuses its camera, viewport or size: its
@@ -327,7 +327,7 @@ internal sealed unsafe class FramePlan : IDisposable
     {
         ref readonly PlannedView view = ref _views[_places[place]];
         return SpritePlanner.Plan(
-            view.View.Packet.Sprites, view.Camera.VisibleBounds, VirtualPixelsPerUnit(view.View.Camera), _layerModes, _scratch, view.View.Layers);
+            view.View.Packet.Sprites, view.Camera.VisibleBounds, VirtualPixelsPerUnit(view.View.Camera), _layerModes, _scratch, view.View.Layers, view.View.Packet.Retained);
     }
 
     // Copies a view's plan out of the scratch, in place of what the view had, and moves the parts of the views after it.
@@ -342,8 +342,9 @@ internal sealed unsafe class FramePlan : IDisposable
                 $"The frame's views draw more sprites together than Renderer2DOptions.MaxInstancesPerFrame, which is {_maxInstances}."));
         }
 
-        // A batch has at least one sprite, so the batches number at most _maxInstances too.
-        int batches = _batchCount - view.BatchCount + plan.Batches.Length;
+        // Retained draws have no limit of their own but their packet's, and 256 views can share one: past what an int holds,
+        // this throws rather than wraps.
+        int batches = checked(_batchCount - view.BatchCount + plan.Batches.Length);
         EnsureBatchCapacity(batches);
 
         // Sound: both blocks are live, with room for _maxInstances indices and _batchCapacity batches.
@@ -377,8 +378,8 @@ internal sealed unsafe class FramePlan : IDisposable
             return;
         }
 
-        // At most 16,777,216, so the power of two fits. The new block first, so a throwing allocator leaves the old one.
-        int capacity = (int)BitOperations.RoundUpToPowerOf2((uint)batches);
+        // The next power of two, or all an int holds. The new block first, so a throwing allocator leaves the old one.
+        int capacity = (int)Math.Min(BitOperations.RoundUpToPowerOf2((uint)batches), int.MaxValue);
         SpriteBatch* larger = AllocateBatches(capacity);
 
         // Sound: both blocks are live and separate, the first _batchCount batches of the old one are written, and the new

@@ -5,9 +5,9 @@ using System.Runtime.InteropServices;
 namespace BrutalEngine.Rendering2D.Internal.Planning;
 
 /// <summary>What <see cref="SpritePlanner.Plan"/> decided for one view: which entries to draw, in which order and batches.</summary>
-/// <param name="sprites">The packet's entries, which <see cref="WriteInstances"/> reads.</param>
-/// <param name="order">The packet indices of the kept entries, in draw order.</param>
-/// <param name="batches">The batches that cover <paramref name="order"/>.</param>
+/// <param name="sprites">The packet's sprites, which <see cref="WriteInstances"/> reads.</param>
+/// <param name="order">The packet indices of the kept sprites, in draw order.</param>
+/// <param name="batches">The batches that cover <paramref name="order"/>, and the kept retained draws among them.</param>
 /// <param name="pixelsPerUnit">The virtual pixels per world unit the instances snap to, or 0 for no snapping.</param>
 /// <remarks>
 /// A view of the packet's entries and of the memory that holds the plan. <see cref="SpritePlanner.Plan"/> gives one over its
@@ -21,12 +21,16 @@ internal readonly ref struct SpritePlan(
     private readonly ReadOnlySpan<Sprite2D> _sprites = sprites;
     private readonly double _pixelsPerUnit = pixelsPerUnit;
 
-    /// <summary>The packet indices of the entries the view keeps, in draw order: one instance each.</summary>
+    /// <summary>
+    /// The packet indices of the sprites the view keeps, in draw order: one instance each. Retained draws are in
+    /// <see cref="Batches"/> only.
+    /// </summary>
     public ReadOnlySpan<uint> Order { get; } = order;
 
     /// <summary>
-    /// The batches in draw order. Each starts where the one before it ends, and together they cover <see cref="Order"/>;
-    /// neighbours differ in texture or material. Empty when the view keeps nothing.
+    /// The batches in draw order. Those of <see cref="BatchKind.Sprites"/> each start where the one before them ends, and
+    /// together they cover <see cref="Order"/>; two in a row differ in texture or material. Each kept retained draw has one of
+    /// <see cref="BatchKind.Retained"/>. Empty when the view keeps nothing.
     /// </summary>
     public ReadOnlySpan<SpriteBatch> Batches { get; } = batches;
 
