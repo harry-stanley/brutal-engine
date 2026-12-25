@@ -591,7 +591,7 @@ public sealed record InputRecorderOptions
 public sealed class InputRecorder
 {
     public bool IsRecording { get; }
-    public bool IsTruncated { get; }          // the buffer filled; frames after that weren't recorded
+    public bool IsTruncated { get; }          // it ended by itself; frames after that weren't recorded
     public long FrameCount { get; }
     public void Stop();
     public InputRecording ToRecording();       // copies; allocates
@@ -628,7 +628,7 @@ public readonly ref struct ReplayFrame
 
 - **When it can't start.** One recorder at a time, and none while a rebind operation is listening or completed, because the operation's masks aren't recorded: both are an `InvalidOperationException`. So are changed bindings that `UserBindings.FromJson` wouldn't read back (over 4,096 entries or 1 MiB), because nothing could open the recording. A start state that doesn't fit into `CapacityBytes` is an `ArgumentException` with both sizes. `Rebase` comes last, so the service is as before after each of them.
 - **When it ends by itself,** `IsTruncated` is true and the recording has the frames before the end, each whole: at a frame that doesn't fit into the buffer; at the 65,536th fixed step of a frame, which takes that frame out again, because the format has no place for the number; and at a `SetMap` with a map of another `ContentHash`, because a recording has one hash. With a map of the same content it goes on, and so it does when `SetMap` refuses the map. The game goes on in every case, and nothing is logged from the frame loop.
-- **What isn't recorded: the game's own calls.** Whoever replays makes them again at the same places: `PushContext` and `PopContext`, every change of the bindings, `StartRebind`, `Rebase`, and `SetMap` with the same content. Fixed steps between the start and the first recorded frame aren't counted, because their frame isn't in the recording.
+- **What isn't recorded: the game's own calls.** Whoever replays makes them again at the same places: `PushContext` and `PopContext`, every change of the bindings, `StartRebind`, `Rebase`, and `SetMap` with the same content. Fixed steps between the start and the first recorded frame aren't counted, because their frame isn't in the recording. When a context or a binding changes before such a step, an axis on the mouse's position can read otherwise in the replay's `Fixed` until the first step there.
 - **A `BeginFrame` that throws** leaves no frame and changes nothing. The steps after it still count to the frame before, and a skip noted before it to the next one.
 
 **The file format**, version 1, little-endian, floats as IEEE bits:

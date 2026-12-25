@@ -64,10 +64,10 @@ namespace BrutalEngine.Input;
 /// </para>
 /// <para>
 /// The constructor, <see cref="SetMap"/>, <see cref="StartRebind"/>, <see cref="RebindOperation.Apply"/>,
-/// <see cref="SetBinding"/>, <see cref="ResetBinding"/>, <see cref="ResetBindings"/>, <see cref="GetUserBindings"/> and
-/// <see cref="ApplyUserBindings"/> allocate, so they don't belong in a frame of gameplay. No other member allocates, except
-/// when it throws, and <see cref="BeginFrame"/> when a rebind completes with conflicts. The service holds no native resource,
-/// so there is nothing to dispose.
+/// <see cref="SetBinding"/>, <see cref="ResetBinding"/>, <see cref="ResetBindings"/>, <see cref="GetUserBindings"/>,
+/// <see cref="ApplyUserBindings"/> and <see cref="StartRecording"/> allocate, so they don't belong in a frame of gameplay. No
+/// other member allocates, except when it throws, and <see cref="BeginFrame"/> when a rebind completes with conflicts. The
+/// service holds no native resource, so there is nothing to dispose.
 /// </para>
 /// </remarks>
 public sealed partial class InputService
@@ -221,7 +221,7 @@ public sealed partial class InputService
     /// <param name="events">
     /// The events of one pump. Read here and not kept, so the platform can pump again after this returns.
     /// </param>
-    /// <param name="frameDelta">The time since the last frame, zero or more. Checked, and not used yet.</param>
+    /// <param name="frameDelta">The time since the last frame, zero or more. Checked, and so far only a recording keeps it.</param>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <paramref name="frameDelta"/> is negative. No event was applied, <see cref="Frame"/> and <see cref="Text"/> read as
