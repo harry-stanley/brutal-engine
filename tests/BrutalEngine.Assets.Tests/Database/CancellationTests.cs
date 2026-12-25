@@ -212,11 +212,11 @@ public sealed class CancellationTests : IDisposable
         }
     }
 
-    // Asset 2 is in a pack of its own.
+    // Each asset is in a pack of its own, and nothing holds the one of asset 3.
     [Fact]
     public void CancelledInFlight_HoldsPackAndDependencies()
     {
-        Create("1:2|2:", workers: 2);
+        Create("1:2|2:|3:", workers: 2);
         Script(1, HoldAt(_gate));
         AssetHandle<Hero> dependency = Database.LoadNow<Hero>(Id(2)).Value;
         AssetHandle<Hero> old = Load(1);
@@ -243,6 +243,7 @@ public sealed class CancellationTests : IDisposable
             $"Pack pack 0 can't be unmounted, because its asset {Id(1)} has no references left, but a worker may still have it: call ProcessCompletions until it is unloaded.",
             Assert.Throws<InvalidOperationException>(() => Database.UnmountPack(_packs[0])).Message);
         Assert.Contains($"its asset {Id(2)} is loaded.", Assert.Throws<InvalidOperationException>(() => Database.UnmountPack(_packs[1])).Message, StringComparison.Ordinal);
+        Database.UnmountPack(_packs[2]);
 
         // One call ends all of it.
         _gate.Open();
@@ -407,13 +408,14 @@ public sealed class CancellationTests : IDisposable
         Assert.Empty(_log.Entries);
     }
 
-    // The new load of asset 1 is queued behind the old one, and arrives with it.
+    // The new load of asset 1 is queued behind the old one, and arrives with it. Both depend on asset 2.
     [Theory]
     [InlineData("the stream of the pack")]
     [InlineData("the log")]
     public void ExceptionOfACancelledLoad_ReachesTheCaller(string cause)
     {
-        Create("1:", sink: _fullLog);
+        Create("1:2 2:", sink: _fullLog);
+        AssetHandle<Hero> dependency = Database.LoadNow<Hero>(Id(2)).Value;
         NotSupportedException unread = new("no reads today");
         bool isFirst = true;
         if (cause == "the log")
@@ -451,6 +453,9 @@ public sealed class CancellationTests : IDisposable
 
         Assert.Same(cause == "the log" ? Assert.Single(_fullLog.Thrown) : unread, thrown);
         Assert.Equal((AssetState.Loading, 0), (Database.GetState(hero), Database.CancelledCount));
+
+        // The game's reference and that of the new load. The old one has let go.
+        Assert.Equal(2, Database.GetReferenceCount(dependency));
         Database.ProcessCompletions();
         Assert.Equal((AssetState.Loaded, 1), (Database.GetState(hero), Database.GetReferenceCount(hero)));
         Assert.Empty(_heroes.Released);

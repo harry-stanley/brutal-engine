@@ -744,12 +744,17 @@ public sealed class WorkerTests : IDisposable
                 return failed;
             }
 
-            // Throws when the object of a dependency is released already.
             var madeFrom = new StressObject[context.Dependencies.Length];
             for (int i = 0; i < madeFrom.Length; i++)
             {
-                madeFrom[i] = objects[context.GetDependency<Hero>(context.Dependencies[i])];
-                Interlocked.Increment(ref madeFrom[i].Users);
+                if (!objects.TryGetValue(context.GetDependency<Hero>(context.Dependencies[i]), out StressObject? dependency))
+                {
+                    problems.Enqueue($"{number} is given an object of {context.Dependencies[i]} that is released");
+                    return new EngineError(ErrorKind.Unspecified, "a released dependency");
+                }
+
+                madeFrom[i] = dependency;
+                Interlocked.Increment(ref dependency.Users);
             }
 
             Hero hero = new(context.Name);
