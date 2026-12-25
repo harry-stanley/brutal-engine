@@ -108,6 +108,8 @@ BrutalEngine.Tilemaps.TileObjectShape.Polygon = 3 -> BrutalEngine.Tilemaps.TileO
 BrutalEngine.Tilemaps.TileObjectShape.Polyline = 4 -> BrutalEngine.Tilemaps.TileObjectShape
 BrutalEngine.Tilemaps.TileObjectShape.Rectangle = 0 -> BrutalEngine.Tilemaps.TileObjectShape
 BrutalEngine.Tilemaps.TileObjectShape.Tile = 5 -> BrutalEngine.Tilemaps.TileObjectShape
+BrutalEngine.Tilemaps.TileOrientation
+BrutalEngine.Tilemaps.TileOrientation.Orthogonal = 0 -> BrutalEngine.Tilemaps.TileOrientation
 BrutalEngine.Tilemaps.TileProperties
 BrutalEngine.Tilemaps.TileProperties.Count.get -> int
 BrutalEngine.Tilemaps.TileProperties.FindAll(System.ReadOnlySpan<char> name, out int first) -> int
@@ -172,6 +174,18 @@ BrutalEngine.Tilemaps.Tilemap.TileWidth.get -> int
 BrutalEngine.Tilemaps.Tilemap.Tilemap(BrutalEngine.Tilemaps.TilemapOptions! options) -> void
 BrutalEngine.Tilemaps.Tilemap.TilesetCount.get -> int
 BrutalEngine.Tilemaps.Tilemap.TryFindLayer(System.ReadOnlySpan<char> name, BrutalEngine.Tilemaps.TileLayerKind kind, out BrutalEngine.Tilemaps.TileLayer? layer) -> bool
+BrutalEngine.Tilemaps.TilemapAsset
+BrutalEngine.Tilemaps.TilemapAsset.BackgroundColor.get -> uint
+BrutalEngine.Tilemaps.TilemapAsset.ContentHash.get -> System.ReadOnlySpan<byte>
+BrutalEngine.Tilemaps.TilemapAsset.GetTileset(int index) -> BrutalEngine.Tilemaps.Tileset!
+BrutalEngine.Tilemaps.TilemapAsset.IsWorld.get -> bool
+BrutalEngine.Tilemaps.TilemapAsset.Objects.get -> System.ReadOnlySpan<BrutalEngine.Tilemaps.TileObject>
+BrutalEngine.Tilemaps.TilemapAsset.Orientation.get -> BrutalEngine.Tilemaps.TileOrientation
+BrutalEngine.Tilemaps.TilemapAsset.ParallaxOrigin.get -> System.Numerics.Vector2
+BrutalEngine.Tilemaps.TilemapAsset.Properties.get -> BrutalEngine.Tilemaps.TileProperties
+BrutalEngine.Tilemaps.TilemapAsset.TileHeight.get -> int
+BrutalEngine.Tilemaps.TilemapAsset.TileWidth.get -> int
+BrutalEngine.Tilemaps.TilemapAsset.TilesetCount.get -> int
 BrutalEngine.Tilemaps.TilemapOptions
 BrutalEngine.Tilemaps.TilemapOptions.<Clone>$() -> BrutalEngine.Tilemaps.TilemapOptions!
 BrutalEngine.Tilemaps.TilemapOptions.Equals(BrutalEngine.Tilemaps.TilemapOptions? other) -> bool
