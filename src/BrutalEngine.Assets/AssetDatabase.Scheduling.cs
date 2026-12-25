@@ -425,6 +425,7 @@ public sealed partial class AssetDatabase
 
         // Nothing from here on can throw, so the object can't be lost.
         Keep(record, load);
+        CountCompleted();
         record.Waits = [];
         LoadQueue.Remove(record);
         foreach (AssetRecord waiter in record.Waiters)
@@ -473,6 +474,8 @@ public sealed partial class AssetDatabase
     private void FailAlone(AssetRecord record, AssetFailure failure)
     {
         record.Failure = failure;
+        CountCompleted();
+        CountFailed(record);
         LoadQueue.Remove(record);
         foreach (AssetRecord waiter in record.Waiters)
         {

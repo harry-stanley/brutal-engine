@@ -202,18 +202,17 @@ public enum AssetPriority { Low = -1, Normal = 0, High = 1 }
 - **`Dispose`** first cancels the loads that are on their way, and waits for them (section 5). It releases every loaded object through its loader with `DatabaseDisposed`, the last loaded first, so a dependant goes before what it depends on. An exception from a loader's `Release` is logged at `Error`, and the other objects are still released. An object's content source ends right after its release, because the object may read from it until then. The database counts as disposed from the start of the call, because an object read during it may be released already: a `Release` that calls the database gets `ObjectDisposedException` from every member, reads included, and nothing from another `Dispose`.
 - **`ProcessCompletions`** is the per-frame call (docs/03 3.2, `docs/03-architecture.md:74`): it applies finished worker results (publishing objects, states and errors), runs main-thread loaders (section 4), applies catalogue changes and hot-reload swaps and raises their events (section 7, Editor events), then runs the unloads. With nothing completed and nothing to unload it allocates nothing.
 - **Inside event handlers** (`Reloaded`, raised by `ProcessCompletions` and by `Recover` during device recovery; `Imported` and `CatalogueChanged`, raised by `ProcessCompletions`) the read members, `Load`, `AddReference`, `Release`, `CreateGroup` and group members may be called; they work as at any other time, and an asset released to zero there unloads at the next safe point. `ProcessCompletions`, `LoadNow`, `RescanSources`, `RegisterLoader`, `UnregisterLoader`, `MountPack`, `UnmountPack` and `Dispose` throw `InvalidOperationException` there. Events are raised after every swap of the call is applied, so a handler sees the final state. An exception from a handler propagates to the caller; the call's remaining events aren't raised, and its unloads run in the next call.
-- **Statistics:**
+- **Statistics** are counts that change where an asset's state does, so reading them costs the same with 10 and 100,000 assets. An asset counts while it has a handle: the asset of a cancelled load is gone from the call that cancels it, while the bytes of that load are still in flight (section 5). `ResidentBytes` counts an asset from when it gets its handle, before it's read. `LoadsCompleted` counts an asset once each time it goes from `Loading` to `Loaded` or `Failed`, whatever the reason: a dependency that fails counts its dependants too, while a cancelled load doesn't count, and neither does a loaded asset that is lost with the device. A count of swaps, `Reloads`, comes with the first swap (sections 7 and 9).
 
 ```csharp
 public readonly record struct AssetStatistics
 {
-    public int Live { get; init; }              // assets with a handle (any state)
+    public int Live { get; init; }              // assets with a handle (any state); not the asset of a cancelled load
     public int Loading { get; init; }
     public int Failed { get; init; }
-    public long ResidentBytes { get; init; }    // section 8's sizes, all kinds
+    public long ResidentBytes { get; init; }    // section 8's sizes, all kinds: loaded and loading assets
     public long InFlightBytes { get; init; }    // section 5's bound
-    public long LoadsCompleted { get; init; }   // since Create; failures included
-    public long Reloads { get; init; }          // swaps, sections 7 and 9
+    public long LoadsCompleted { get; init; }   // since Create: assets that went from Loading to Loaded or Failed
 }
 
 public sealed class AssetReloadedEventArgs : EventArgs

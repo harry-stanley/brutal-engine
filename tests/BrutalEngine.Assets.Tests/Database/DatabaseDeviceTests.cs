@@ -122,6 +122,9 @@ public sealed class DatabaseDeviceTests
         Assert.Equal((DeviceRig.Id(1), 2), (database.GetId(texture), database.GetReferenceCount(texture)));
         Assert.Same(bytes, database.Get(blob));
 
+        // Only asset 4 still has its content, which is 1 byte. The loads had completed before, and don't count again.
+        Assert.Equal(new AssetStatistics { Live = 4, Failed = 3, ResidentBytes = 1, LoadsCompleted = 4 }, database.Statistics);
+
         // Asset 3 still holds what it depends on.
         Assert.Equal(2, database.GetReferenceCount(blob));
 
@@ -134,6 +137,7 @@ public sealed class DatabaseDeviceTests
         database.ProcessCompletions();
         Assert.Throws<StaleHandleException>(() => database.GetState(texture));
         Assert.Equal(1, database.GetReferenceCount(blob));
+        Assert.Equal(new AssetStatistics { Live = 1, ResidentBytes = 1, LoadsCompleted = 4 }, database.Statistics);
         Assert.Equal(2, meshes.Released.Count);
         Assert.Empty(rig.AssetErrors);
 
@@ -285,6 +289,10 @@ public sealed class DatabaseDeviceTests
 
         // It holds nothing any more.
         Assert.Equal(1, database.GetReferenceCount(texture));
+        Assert.Equal((2, 0), (database.Statistics.Failed, database.Statistics.Loading));
+
+        // The texture had loaded, and asset 3 has failed. Asset 2 has loaded where asset 3 waited for it.
+        Assert.Equal(stage == "waiting" ? 3 : 2, database.Statistics.LoadsCompleted);
         Assert.Empty(rig.AssetErrors);
     }
 

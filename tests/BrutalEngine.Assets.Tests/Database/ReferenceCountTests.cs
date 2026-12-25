@@ -638,9 +638,11 @@ public sealed class ReferenceCountTests : IDisposable
         Mount(Heroes(Pending + 2));
         AssetHandle<Hero>[] heroes = [.. Enumerable.Range(1, Pending + 2).Select(Load)];
         AssetHandle<Hero> kept = heroes[Pending + 1];
+        using AssetDatabase withWorkers = AssetDatabase.Create(new() { Logger = _logger }).Value;
 
         // Warms up every call of the windows: the last release and the unload of one asset, too.
         _ = Exercise(kept, 1);
+        _ = ReadStatistics(_database, 1) + ReadStatistics(withWorkers, 1);
         ReleaseAll(heroes.AsSpan(Pending, 1));
         ProcessIdle(1);
 
@@ -653,8 +655,13 @@ public sealed class ReferenceCountTests : IDisposable
         long idle = GC.GetAllocatedBytesForCurrentThread();
         ReleaseAll(heroes.AsSpan(0, Pending));
         long released = GC.GetAllocatedBytesForCurrentThread();
+        long live = ReadStatistics(_database, AllocationRounds) + ReadStatistics(withWorkers, AllocationRounds);
+        long read = GC.GetAllocatedBytesForCurrentThread();
 
-        Assert.Equal((0, 0, 0), (counted - start, idle - counted, released - idle));
+        Assert.Equal((0, 0, 0, 0), (counted - start, idle - counted, released - idle, read - released));
+
+        // The released ones have their handles until the unloads. The other database has nothing.
+        Assert.Equal(AllocationRounds * (Pending + 1L), live);
 
         // Per round, 2 references with the added one, 1 without it, and the state. And all of the last releases were noticed.
         Assert.Equal(AllocationRounds * (3L + (int)AssetState.Loaded), checksum);
@@ -674,6 +681,19 @@ public sealed class ReferenceCountTests : IDisposable
             _database.Release(handle);
             checksum += _database.GetReferenceCount(handle);
             checksum += (int)_database.GetState(handle);
+        }
+
+        return checksum;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static long ReadStatistics(AssetDatabase database, int rounds)
+    {
+        long checksum = 0;
+        for (int i = 0; i < rounds; i++)
+        {
+            AssetStatistics statistics = database.Statistics;
+            checksum += statistics.Live + statistics.InFlightBytes;
         }
 
         return checksum;

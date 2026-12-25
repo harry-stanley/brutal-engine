@@ -36,7 +36,10 @@ internal sealed class LoadGate : IDisposable
         Assert.True(_opened.Wait(_limit, _token), "The gate wasn't opened.");
     }
 
-    /// <summary>For the test: waits until this many more loaders are held.</summary>
+    /// <summary>
+    /// For the test: waits until this many more loaders are held. Each loader that comes to the gate counts for one call only: a
+    /// second wait for the same one ends with the assertion.
+    /// </summary>
     public void WaitUntilHeld(int count = 1)
     {
         for (int i = 0; i < count; i++)

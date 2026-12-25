@@ -316,7 +316,11 @@ public sealed partial class AssetDatabase
     {
         // What can run out of memory comes first. The list's doubling sets the capacity of all three.
         CatalogueEntry source = _catalogue[id];
-        AssetRecord record = new(id, source.Pack, _loaders[source.Kind]);
+        LoaderSlot loader = _loaders[source.Kind];
+        AssetRecord record = new(id, source.Pack, loader)
+        {
+            Size = loader.Traits.Content == AssetContentMode.Stream ? 0 : source.Pack.GetEntry(source.Index).Length,
+        };
         _records.EnsureCapacity(_records.Count + 1);
         _assets.EnsureCapacity(_records.Capacity);
         _handles.EnsureCapacity(_records.Capacity);
@@ -335,6 +339,7 @@ public sealed partial class AssetDatabase
 
         _assets.Add(id, record);
         _pending.AddLast(record.Pending);
+        CountLoading(record);
         return record;
     }
 
@@ -346,6 +351,7 @@ public sealed partial class AssetDatabase
         _assets.Remove(record.Id);
         _records[(int)record.Handle.Index] = null;
         _handles.Free(record.Handle);
+        CountGone(record);
     }
 
     // The checks every member that takes a handle makes.

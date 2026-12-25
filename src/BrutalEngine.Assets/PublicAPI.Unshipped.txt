@@ -20,6 +20,7 @@ BrutalEngine.Assets.AssetDatabase.MountPack(BrutalEngine.Assets.Packs.AssetPack!
 BrutalEngine.Assets.AssetDatabase.ProcessCompletions() -> void
 BrutalEngine.Assets.AssetDatabase.RegisterLoader<T>(BrutalEngine.Assets.IAssetLoader<T!>! loader) -> void
 BrutalEngine.Assets.AssetDatabase.Release<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> void
+BrutalEngine.Assets.AssetDatabase.Statistics.get -> BrutalEngine.Assets.AssetStatistics
 BrutalEngine.Assets.AssetDatabase.TryGet<T>(BrutalEngine.Assets.AssetHandle<T!> handle, out T? asset) -> bool
 BrutalEngine.Assets.AssetDatabase.TryGetKind(BrutalEngine.Assets.AssetId id, out BrutalEngine.Assets.AssetKind kind) -> bool
 BrutalEngine.Assets.AssetDatabase.UnmountPack(BrutalEngine.Assets.Packs.AssetPack! pack) -> void
@@ -115,6 +116,21 @@ BrutalEngine.Assets.AssetState
 BrutalEngine.Assets.AssetState.Failed = 3 -> BrutalEngine.Assets.AssetState
 BrutalEngine.Assets.AssetState.Loaded = 2 -> BrutalEngine.Assets.AssetState
 BrutalEngine.Assets.AssetState.Loading = 1 -> BrutalEngine.Assets.AssetState
+BrutalEngine.Assets.AssetStatistics
+BrutalEngine.Assets.AssetStatistics.AssetStatistics() -> void
+BrutalEngine.Assets.AssetStatistics.Equals(BrutalEngine.Assets.AssetStatistics other) -> bool
+BrutalEngine.Assets.AssetStatistics.Failed.get -> int
+BrutalEngine.Assets.AssetStatistics.Failed.init -> void
+BrutalEngine.Assets.AssetStatistics.InFlightBytes.get -> long
+BrutalEngine.Assets.AssetStatistics.InFlightBytes.init -> void
+BrutalEngine.Assets.AssetStatistics.Live.get -> int
+BrutalEngine.Assets.AssetStatistics.Live.init -> void
+BrutalEngine.Assets.AssetStatistics.Loading.get -> int
+BrutalEngine.Assets.AssetStatistics.Loading.init -> void
+BrutalEngine.Assets.AssetStatistics.LoadsCompleted.get -> long
+BrutalEngine.Assets.AssetStatistics.LoadsCompleted.init -> void
+BrutalEngine.Assets.AssetStatistics.ResidentBytes.get -> long
+BrutalEngine.Assets.AssetStatistics.ResidentBytes.init -> void
 BrutalEngine.Assets.IAssetImporter
 BrutalEngine.Assets.IAssetImporter.CreateMeta(BrutalEngine.Platform.Vfs.VirtualFileSystem! files, BrutalEngine.Platform.Vfs.VfsPath sourcePath) -> BrutalEngine.Core.Result<System.Collections.Generic.IReadOnlyList<BrutalEngine.Assets.AssetSource>!>
 BrutalEngine.Assets.IAssetImporter.Import(BrutalEngine.Assets.AssetImportRequest! request, out System.Collections.Generic.IReadOnlyList<BrutalEngine.Platform.Vfs.VfsPath>! readPaths) -> BrutalEngine.Core.Result<BrutalEngine.Assets.ImportedAsset!>
@@ -199,6 +215,7 @@ override BrutalEngine.Assets.AssetKind.GetHashCode() -> int
 override BrutalEngine.Assets.AssetKind.ToString() -> string!
 override BrutalEngine.Assets.AssetLoaderTraits.GetHashCode() -> int
 override BrutalEngine.Assets.AssetSource.GetHashCode() -> int
+override BrutalEngine.Assets.AssetStatistics.GetHashCode() -> int
 override BrutalEngine.Assets.ImportedAsset.Equals(object? obj) -> bool
 override BrutalEngine.Assets.ImportedAsset.GetHashCode() -> int
 override BrutalEngine.Assets.ImportedAsset.ToString() -> string!
@@ -234,6 +251,8 @@ static BrutalEngine.Assets.AssetLoaderTraits.operator !=(BrutalEngine.Assets.Ass
 static BrutalEngine.Assets.AssetLoaderTraits.operator ==(BrutalEngine.Assets.AssetLoaderTraits left, BrutalEngine.Assets.AssetLoaderTraits right) -> bool
 static BrutalEngine.Assets.AssetSource.operator !=(BrutalEngine.Assets.AssetSource left, BrutalEngine.Assets.AssetSource right) -> bool
 static BrutalEngine.Assets.AssetSource.operator ==(BrutalEngine.Assets.AssetSource left, BrutalEngine.Assets.AssetSource right) -> bool
+static BrutalEngine.Assets.AssetStatistics.operator !=(BrutalEngine.Assets.AssetStatistics left, BrutalEngine.Assets.AssetStatistics right) -> bool
+static BrutalEngine.Assets.AssetStatistics.operator ==(BrutalEngine.Assets.AssetStatistics left, BrutalEngine.Assets.AssetStatistics right) -> bool
 static BrutalEngine.Assets.ImportedAsset.operator !=(BrutalEngine.Assets.ImportedAsset? left, BrutalEngine.Assets.ImportedAsset? right) -> bool
 static BrutalEngine.Assets.ImportedAsset.operator ==(BrutalEngine.Assets.ImportedAsset? left, BrutalEngine.Assets.ImportedAsset? right) -> bool
 static BrutalEngine.Assets.Packs.AssetPack.Open(BrutalEngine.Platform.Vfs.VirtualFileSystem! files, BrutalEngine.Platform.Vfs.VfsPath path) -> BrutalEngine.Core.Result<BrutalEngine.Assets.Packs.AssetPack!>
@@ -244,5 +263,7 @@ static BrutalEngine.Assets.Packs.AssetPackEntry.operator ==(BrutalEngine.Assets.
 ~override BrutalEngine.Assets.AssetLoaderTraits.ToString() -> string
 ~override BrutalEngine.Assets.AssetSource.Equals(object obj) -> bool
 ~override BrutalEngine.Assets.AssetSource.ToString() -> string
+~override BrutalEngine.Assets.AssetStatistics.Equals(object obj) -> bool
+~override BrutalEngine.Assets.AssetStatistics.ToString() -> string
 ~override BrutalEngine.Assets.Packs.AssetPackEntry.Equals(object obj) -> bool
 ~override BrutalEngine.Assets.Packs.AssetPackEntry.ToString() -> string
