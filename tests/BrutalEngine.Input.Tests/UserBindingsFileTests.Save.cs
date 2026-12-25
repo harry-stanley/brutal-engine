@@ -72,13 +72,13 @@ public sealed partial class UserBindingsFileTests
         }
     }
 
-    // One entry whose control has the text that makes the file as large as the limit, and one byte more.
+    // One entry whose control has the text that makes the file as large as the limit, and one byte more. The é has two bytes.
     [Theory]
     [InlineData(1_048_576, true)]
     [InlineData(1_048_577, false)]
     public void Save_TakesAFileOfTheLimit(int size, bool isSaved)
     {
-        static UserBindings Of(int length) => new("map", [new(new("jump", 0, CompositePart.None, default), new('?', length))]);
+        static UserBindings Of(int length) => new("map", [new(new("jump", 0, CompositePart.None, default), "é" + new string('?', length))]);
         UserBindings bindings = Of(size - Of(0).ToJson().Length);
         Assert.Equal(size, bindings.ToJson().Length);
         ButtonRig rig = new(_map);

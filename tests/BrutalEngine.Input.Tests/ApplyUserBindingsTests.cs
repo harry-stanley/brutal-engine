@@ -115,6 +115,25 @@ public sealed partial class ApplyUserBindingsTests
         Assert.Equal("run 0 key:K; run 1 key:L", Text(rig.Service.GetUserBindings()));
     }
 
+    // The map's own bindings decide what fits, and not those in use, where another part is unbound. A slot that keeps its changed
+    // control goes on while that is held. And without an entry that fits, the changes go all the same.
+    [Theory]
+    [InlineData("set move 0 Left none", "move 0 Up key:I", 1, "move", "+I", "0 -1", "-I +A", "-1 0")]
+    [InlineData("set jump 0 key:J|+J", "jump 0 key:J; run 0 key:E", 2, "jump", "", "held", "-J", "idle -")]
+    [InlineData("set jump 0 key:J", "", 0, "jump", "+J", "idle", "+Space", "held +1")]
+    [InlineData("set jump 0 key:J", "crouch 0 key:C", 0, "jump", "+J", "idle", "+Space", "held +1")]
+    public void Apply_ToAChangedService(string calls, string entries, int applied, string action, params string[] callsAndReads)
+    {
+        ButtonRig rig = new(_map);
+        Array.ForEach(calls.Split('|'), rig.Call);
+
+        UserBindingsReport report = rig.Service.ApplyUserBindings(Bindings(entries));
+
+        Assert.Equal(applied, report.Applied);
+        rig.AssertFrames(action, callsAndReads);
+        Assert.Equal(entries, Text(rig.Service.GetUserBindings()));
+    }
+
     [Theory]
     [InlineData("listen jump", RebindState.Cancelled)]
     [InlineData("listen jump|+E", RebindState.Cancelled)]
