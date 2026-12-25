@@ -69,6 +69,7 @@ public sealed partial class AssetDatabase
                 // A lookup finds that it has failed, and doesn't take it for an asset that is on its way.
                 record.Place = 0;
                 record.Failure = _lost;
+                CountFailed(record);
             }
         }
         finally

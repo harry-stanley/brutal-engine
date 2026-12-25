@@ -666,6 +666,10 @@ public sealed class AssetDatabaseTests : IDisposable
             case "Void ProcessCompletions()":
                 database.ProcessCompletions();
                 break;
+            case "BrutalEngine.Assets.AssetStatistics get_Statistics()":
+                AssetStatistics statistics = database.Statistics;
+                Assert.Equal((2, 0, 1), (statistics.Live, statistics.Loading, statistics.Failed));
+                break;
             case "Void Dispose()":
                 database.Dispose();
                 break;
@@ -675,7 +679,7 @@ public sealed class AssetDatabaseTests : IDisposable
     }
 
     // "Dispose" of "Void Dispose()", and "LoadNow" of "BrutalEngine.Core.Result`1[...] LoadNow[T](...)".
-    private static string NameOf(string member) => member.Split('(')[0].Split(' ')[^1].Split('[')[0];
+    private static string NameOf(string member) => member.Split('(')[0].Split(' ')[^1].Split('[')[0].Replace("get_", null, StringComparison.Ordinal);
 
     private static LoaderSlot Slot(AssetDatabase database, string kind)
     {

@@ -30,6 +30,9 @@ internal sealed class AssetRecord
 
     internal LoaderSlot Loader { get; }
 
+    /// <summary>The uncompressed size of its content in bytes; 0 for a loader that takes a stream.</summary>
+    internal long Size { get; init; }
+
     /// <summary>
     /// The records of the assets it depends on, in ascending id order. It holds one reference to each, from the moment its
     /// load is looked up until it's unloaded or its load has failed. Empty before that and after a failed load, and again

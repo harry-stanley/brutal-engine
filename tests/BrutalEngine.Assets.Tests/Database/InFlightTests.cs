@@ -361,7 +361,41 @@ public sealed class InFlightTests : IDisposable
             gate.WaitUntilHeld();
         }
 
-        Assert.Equal(0, Workers.InFlightBytes);
+        Assert.Equal(new AssetStatistics { Live = 3, Loading = 3 }, Database.Statistics);
+    }
+
+    // The asset of a cancelled load is gone at once. Its bytes are there until a call takes the result.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Statistics_FollowALoad(bool isCancelled)
+    {
+        Create("1=400", max: 1, workers: 1, held: [1], compression: PackCompression.Deflate);
+        Assert.Equal(default, Database.Statistics);
+        AssetHandle<Hero> hero = Load(1);
+        AssetStatistics expected = new() { Live = 1, Loading = 1, ResidentBytes = 400 };
+        Assert.Equal(expected, Database.Statistics);
+
+        Database.ProcessCompletions();
+        _gates[1].WaitUntilHeld();
+        expected = expected with { InFlightBytes = 400 + _pack!.GetEntry(0).StoredLength };
+        Assert.Equal(expected, Database.Statistics);
+
+        if (isCancelled)
+        {
+            // Until the call, it still has its handle.
+            Database.Release(hero);
+            Assert.Equal(expected, Database.Statistics);
+            Database.ProcessCompletions();
+            expected = new() { InFlightBytes = expected.InFlightBytes };
+            Assert.Equal(expected, Database.Statistics);
+        }
+
+        _gates[1].Open();
+        LoadGate.WaitUntil(() => Workers.ArrivedCount == 1);
+        Assert.Equal(expected, Database.Statistics);
+        Database.ProcessCompletions();
+        Assert.Equal(isCancelled ? default : new AssetStatistics { Live = 1, ResidentBytes = 400 }, Database.Statistics);
     }
 
     // A stream that is on its way counts nothing, so an asset that is larger than the bound doesn't wait for it.
