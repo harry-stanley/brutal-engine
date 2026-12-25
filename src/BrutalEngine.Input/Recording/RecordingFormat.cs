@@ -36,6 +36,9 @@ internal static class RecordingFormat
     /// <summary>The most events in a frame.</summary>
     internal const int MaxFrameEvents = 65_536;
 
+    /// <summary>The most bytes of text in a frame: 1 MiB.</summary>
+    internal const int MaxFrameTextBytes = 1024 * 1024;
+
     /// <summary>The first bytes of the header.</summary>
     internal static ReadOnlySpan<byte> Magic => "BEINPREC"u8;
 
@@ -44,11 +47,10 @@ internal static class RecordingFormat
     /// <returns>The next multiple of 8, or the size itself when it is one.</returns>
     internal static long Pad(long size) => (size + 7) & ~7L;
 
-    /// <summary>Whether events of a kind are recorded: those that <see cref="InputDevices"/> applies, but for text.</summary>
+    /// <summary>Whether events of a kind are recorded: those that <see cref="InputDevices"/> applies.</summary>
     /// <param name="kind">The kind.</param>
     /// <returns><see langword="false"/> for a kind that leaves no trace in a recording.</returns>
     internal static bool IsRecorded(PlatformEventKind kind) =>
         kind is (>= PlatformEventKind.WindowRestored and <= PlatformEventKind.WindowMouseLeft)
-            or PlatformEventKind.KeyDown or PlatformEventKind.KeyUp
-            or (>= PlatformEventKind.MouseMotion and <= PlatformEventKind.MouseWheel);
+            or (>= PlatformEventKind.KeyDown and <= PlatformEventKind.MouseWheel);
 }

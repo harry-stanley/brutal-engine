@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
+using System.Text;
 using BrutalEngine.Input.Recording;
 using BrutalEngine.Platform;
 using Xunit;
@@ -28,7 +29,7 @@ public sealed partial class RecordingWriterTests
     [
         PlatformEventKind.WindowRestored, PlatformEventKind.WindowFocusGained, PlatformEventKind.WindowFocusLost,
         PlatformEventKind.WindowMouseEntered, PlatformEventKind.WindowMouseLeft, PlatformEventKind.KeyDown,
-        PlatformEventKind.KeyUp, PlatformEventKind.MouseMotion,
+        PlatformEventKind.KeyUp, PlatformEventKind.TextInput, PlatformEventKind.MouseMotion,
         PlatformEventKind.MouseButtonDown, PlatformEventKind.MouseButtonUp, PlatformEventKind.MouseWheel,
     ];
 
@@ -48,8 +49,7 @@ public sealed partial class RecordingWriterTests
     [Fact]
     public void Kinds_AreThoseInputApplies()
     {
-        // Text isn't written yet.
-        Assert.Equal(Enum.GetValues<PlatformEventKind>(), _recorded.Concat(_leftOut).Append(PlatformEventKind.TextInput).Order());
+        Assert.Equal(Enum.GetValues<PlatformEventKind>(), _recorded.Concat(_leftOut).Order());
 
         foreach (PlatformEventKind kind in Enum.GetValues<PlatformEventKind>())
         {
@@ -85,17 +85,66 @@ public sealed partial class RecordingWriterTests
         }
     }
 
-    // The frame: its key events and its size.
+    // The texts of a frame's events, where each is in the frame's text and how many bytes it has, and the frame's size. The
+    // event of a kind that is left out stands between them.
     [Theory]
-    [InlineData(0, 24)]
-    [InlineData(1, 64)]
-    [InlineData(2, 104)]
-    public void FullBuffer_ChangesNothing(int keys, int size)
+    [InlineData("a|é|€|😀", "0+1 1+2 3+3 6+4", 200)]
+    [InlineData("ab||c", "0+2 2+0 2+1", 152)]
+    [InlineData("|x", "0+0 0+1", 112)]
+    [InlineData("", "0+0", 64)]
+    [InlineData("12345678", "0+8", 72)]
+    [InlineData("1234567", "0+7", 72)]
+    [InlineData("123456789", "0+9", 80)]
+    public void Text_HasItsRanges(string texts, string ranges, int frameSize)
+    {
+        InputBatch batch = new InputBatch().In(_window);
+        foreach (string text in texts.Split('|'))
+        {
+            _ = batch.Text(text).Add(PlatformEventKind.WindowMoved);
+        }
+
+        RecordingWriter writer = Writer();
+        Assert.True(writer.TryAddFrame(batch.Events, TimeSpan.Zero, _window, false));
+        Assert.True(writer.TryAddFrame(batch.Events, TimeSpan.Zero, _window, false));
+
+        // Twice: the ranges count from their own frame's text.
+        byte[] bytes = writer.ToRecording().ToBytes();
+        Assert.Equal(FirstFrame + (2 * frameSize) + Hash, bytes.Length);
+        AssertText(bytes.AsSpan(FirstFrame, frameSize), texts, ranges);
+        AssertText(bytes.AsSpan(FirstFrame + frameSize, frameSize), texts, ranges);
+    }
+
+    [Fact]
+    public void Text_IsPackedInTheOrderOfTheEvents()
+    {
+        // The batch's text has gaps, and its events use it out of order and twice.
+        PlatformEvent[] events = [TextEvent(6, 2), TextEvent(2, 3), TextEvent(6, 2)];
+        RecordingWriter writer = Writer();
+
+        Assert.True(writer.TryAddFrame(Forge(events, "--abc-de--"u8, false), TimeSpan.Zero, _window, false));
+
+        AssertText(writer.ToRecording().ToBytes().AsSpan(FirstFrame, 152), "de|abc|de", "0+2 2+3 5+2");
+    }
+
+    // The frame: its key events, the bytes of one text event (-1: no such event), and its size.
+    [Theory]
+    [InlineData(0, -1, 24)]
+    [InlineData(1, -1, 64)]
+    [InlineData(0, 0, 64)]
+    [InlineData(0, 1, 72)]
+    [InlineData(0, 8, 72)]
+    [InlineData(1, 9, 120)]
+    public void FullBuffer_ChangesNothing(int keys, int textBytes, int size)
     {
         InputBatch batch = new InputBatch().In(_window);
         for (int i = 0; i < keys; i++)
         {
             _ = batch.Down(Scancode.W, 0x77);
+        }
+
+        if (textBytes >= 0)
+        {
+            _ = batch.Text(new string('x', textBytes));
         }
 
         // Each has an empty frame first, and one is a byte short for the second.
@@ -120,21 +169,23 @@ public sealed partial class RecordingWriterTests
         Assert.Equal(7, U16(full.ToRecording().ToBytes(), FirstFrame + 4));
     }
 
-    // A batch from an event buffer can't pass this limit, so these are made from their parts.
+    // A batch from an event buffer can't pass these limits, so these are made from their parts. 17 * 61,681 is 1 MiB and 1.
     [Theory]
-    [InlineData(65_536, 0, true)]
-    [InlineData(65_537, 0, false)]
-    [InlineData(65_536, 1, true)]
-    public void Frame_Limits(int events, int leftOut, bool fits)
+    [InlineData(65_536, 0, 0, true)]
+    [InlineData(65_537, 0, 0, false)]
+    [InlineData(65_536, 1, 0, true)]
+    [InlineData(2, 0, 524_288, true)]
+    [InlineData(17, 0, 61_681, false)]
+    public void Frame_Limits(int events, int leftOut, int textBytes, bool fits)
     {
         PlatformEvent[] items =
         [
-            .. Enumerable.Repeat(EventOf(PlatformEventKind.KeyDown), events), .. Enumerable.Repeat(EventOf(PlatformEventKind.WindowMoved), leftOut),
+            .. Enumerable.Repeat(TextEvent(0, textBytes), events), .. Enumerable.Repeat(EventOf(PlatformEventKind.WindowMoved), leftOut),
         ];
         RecordingWriter writer = Writer(4 * 1024 * 1024);
         byte[] before = writer.ToRecording().ToBytes();
 
-        Assert.Equal(fits, writer.TryAddFrame(Forge(items, default, false), TimeSpan.Zero, _window, false));
+        Assert.Equal(fits, writer.TryAddFrame(Forge(items, new byte[textBytes], false), TimeSpan.Zero, _window, false));
 
         byte[] bytes = writer.ToRecording().ToBytes();
         if (!fits)
@@ -143,27 +194,40 @@ public sealed partial class RecordingWriterTests
             return;
         }
 
-        Assert.Equal(before.Length + FrameHeader + (events * EventRecord), bytes.Length);
-        Assert.Equal((uint)events, U32(bytes, FirstFrame));
+        int last = FirstFrame + FrameHeader + ((events - 1) * EventRecord);
+        Assert.Equal(before.Length + FrameHeader + (events * (EventRecord + textBytes)), bytes.Length);
+        Assert.Equal(((uint)events, (uint)(events * textBytes)), (U32(bytes, FirstFrame), U32(bytes, FirstFrame + 8)));
+        Assert.Equal(((uint)((events - 1) * textBytes), (uint)textBytes), (U32(bytes, last + 16), U32(bytes, last + 20)));
     }
 
     // The writer relies on zeroes behind its last frame, so what a refused frame has written would show in the unused bytes
-    // of the next one.
-    [Fact]
-    public void RefusedFrame_LeavesNoTrace()
+    // of the next one. The first frame is too large, and the second has a text that isn't in its batch.
+    [Theory]
+    [InlineData(10, 3, false)]
+    [InlineData(2, 2, true)]
+    public void RefusedFrame_LeavesNoTrace(int motions, int batchText, bool throws)
     {
         var motion = PlatformEvent.CreateMouseMotion(
             new(PlatformEventKind.MouseMotion, new(8), -1), new(-1f, -1f, -1f, -1f, (MouseButtons)0xFF));
-        PlatformEvent[] events = [.. Enumerable.Repeat(motion, 10)];
+        PlatformEvent[] events = [.. Enumerable.Repeat(motion, motions), TextEvent(1, 2)];
         RecordingWriter writer = Writer(FirstFrame + 200 + Hash);
         RecordingWriter untouched = Writer(FirstFrame + 200 + Hash);
 
-        Assert.False(writer.TryAddFrame(Forge(events, default, false), TimeSpan.FromTicks(-1), _window, true));
+        if (throws)
+        {
+            _ = Assert.Throws<ArgumentException>(() => Refused());
+        }
+        else
+        {
+            Assert.False(Refused());
+        }
 
-        InputBatch small = new InputBatch().In(_window).Add(PlatformEventKind.WindowRestored);
+        InputBatch small = new InputBatch().In(_window).Add(PlatformEventKind.WindowRestored).Text("x");
         Assert.True(writer.TryAddFrame(small.Events, TimeSpan.Zero, _window, false));
         Assert.True(untouched.TryAddFrame(small.Events, TimeSpan.Zero, _window, false));
         Assert.Equal(untouched.ToRecording().ToBytes(), writer.ToRecording().ToBytes());
+
+        bool Refused() => writer.TryAddFrame(Forge(events, new byte[batchText], false), TimeSpan.FromTicks(-1), _window, true);
     }
 
     [Theory]
@@ -205,7 +269,7 @@ public sealed partial class RecordingWriterTests
         RecordingWriter writer = new(1024, new() { MapHash = mapHash, Bindings = Bindings("m") });
         mapHash.AsSpan().Clear();
         RecordingWriter same = Writer(2048);
-        InputBatch batch = new InputBatch().In(_window).Down(Scancode.W);
+        InputBatch batch = new InputBatch().In(_window).Down(Scancode.W).Text("w");
         Assert.True(writer.TryAddFrame(batch.Events, TimeSpan.FromTicks(3), _window, false));
         Assert.True(same.TryAddFrame(batch.Events, TimeSpan.FromTicks(3), _window, false));
 
@@ -227,12 +291,12 @@ public sealed partial class RecordingWriterTests
     {
         InputMap map = InputMap.Create(new() { Name = "m", Contexts = [new() { Name = "c" }] }).Value;
         RecordingWriter writer = new(1024, new() { MapHash = map.ContentHash, Bindings = Bindings("m") });
-        Assert.True(writer.TryAddFrame(new InputBatch().Down(Scancode.W).Events, TimeSpan.Zero, _window, false));
+        Assert.True(writer.TryAddFrame(new InputBatch().Text("text").Events, TimeSpan.Zero, _window, false));
 
         InputRecording recording = writer.ToRecording();
 
         byte[] bytes = recording.ToBytes();
-        Assert.Equal(FirstFrame + 64 + Hash, bytes.Length);
+        Assert.Equal(FirstFrame + 72 + Hash, bytes.Length);
         Assert.Equal(SHA256.HashData(bytes.AsSpan(..^Hash)), bytes[^Hash..]);
         Assert.Equal(map.ContentHash, recording.MapHash);
         Assert.Equal(1, recording.FrameCount);
@@ -294,7 +358,7 @@ public sealed partial class RecordingWriterTests
         InputBatch batch = new InputBatch().In(_window);
         foreach (PlatformEventKind kind in _recorded.Concat(_leftOut))
         {
-            _ = batch.Add(EventOf(kind));
+            _ = kind == PlatformEventKind.TextInput ? batch.Text("é") : batch.Add(EventOf(kind));
         }
 
         RecordingWriter writer = Writer(1024 * 1024);
@@ -338,6 +402,26 @@ public sealed partial class RecordingWriterTests
 
     private static uint U32(ReadOnlySpan<byte> bytes, int offset) => BinaryPrimitives.ReadUInt32LittleEndian(bytes[offset..]);
 
+    // The frame has only text events. After its text, it has zeroes to its end.
+    private static void AssertText(ReadOnlySpan<byte> frame, string texts, string ranges)
+    {
+        byte[] text = Encoding.UTF8.GetBytes(texts.Replace("|", "", StringComparison.Ordinal));
+        string[] expected = ranges.Split(' ');
+        Assert.Equal((uint)expected.Length, U32(frame, 0));
+        Assert.Equal((uint)text.Length, U32(frame, 8));
+        string[] written = new string[expected.Length];
+        for (int i = 0; i < written.Length; i++)
+        {
+            ReadOnlySpan<byte> record = frame.Slice(FrameHeader + (i * EventRecord), EventRecord);
+            written[i] = FormattableString.Invariant($"{U32(record, 16)}+{U32(record, 20)}");
+        }
+
+        Assert.Equal(expected, written);
+        ReadOnlySpan<byte> rest = frame[(FrameHeader + (written.Length * EventRecord))..];
+        Assert.Equal(text, rest[..text.Length]);
+        Assert.Equal(new byte[rest.Length - text.Length], rest[text.Length..]);
+    }
+
     private static PlatformEvent TextEvent(int offset, int length) =>
         PlatformEvent.CreateText(new(PlatformEventKind.TextInput, _window, 0), new(offset, length));
 
@@ -369,8 +453,8 @@ public sealed partial class RecordingWriterTests
         };
     }
 
-    // The batch's constructor, which is internal to BrutalEngine.Platform: an event buffer keeps smaller limits. Found when
-    // the test runs, so a change there fails these tests and not the build.
+    // The batch's constructor, which is internal to BrutalEngine.Platform: an event buffer keeps smaller limits, and packs
+    // its text. Found when the test runs, so a change there fails these tests and not the build.
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
     private static extern PlatformEventBatch Forge(ReadOnlySpan<PlatformEvent> events, ReadOnlySpan<byte> text, bool hasDeferredEvents);
 }

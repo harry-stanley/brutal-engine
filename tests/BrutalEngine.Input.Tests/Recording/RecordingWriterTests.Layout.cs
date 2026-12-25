@@ -261,23 +261,25 @@ public sealed partial class RecordingWriterTests
         [
             PlatformEvent.CreateKey(new(PlatformEventKind.KeyDown, _window, 1), new((Scancode)400, new(0x40000051), Modifiers, true)),
             PlatformEvent.CreateKey(new(PlatformEventKind.KeyUp, other, 2), new(Scancode.W, new(0x77), KeyModifiers.Scroll, false)),
+            PlatformEvent.CreateText(new(PlatformEventKind.TextInput, default, 3), new(0, 3)),
             PlatformEvent.CreateMouseMotion(
                 new(PlatformEventKind.MouseMotion, _window, 4), new(1.5f, -0f, nan, float.PositiveInfinity, (MouseButtons)0xA1)),
             PlatformEvent.CreateMouseButton(
                 new(PlatformEventKind.MouseButtonDown, other, 5), new((MouseButton)6, 2, 0.1f, float.NegativeInfinity)),
-            PlatformEvent.CreateMouseButton(new(PlatformEventKind.MouseButtonUp, default, 6), new(MouseButton.Left, 255, 3f, 4.25f)),
+            PlatformEvent.CreateMouseButton(new(PlatformEventKind.MouseButtonUp, _window, 6), new(MouseButton.Left, 255, 3f, 4.25f)),
             PlatformEvent.CreateMouseWheel(new(PlatformEventKind.MouseWheel, _window, 7), new(1f, -0.5f, 1024.75f, 2f)),
+            PlatformEvent.CreateText(new(PlatformEventKind.TextInput, other, 8), new(3, 1)),
         ];
         RecordingWriter writer = Writer();
-        Assert.True(writer.TryAddFrame(Forge(events, default, false), TimeSpan.Zero, _window, batchesSkipped: false));
+        Assert.True(writer.TryAddFrame(Forge(events, "néw"u8, false), TimeSpan.Zero, _window, batchesSkipped: false));
         return (writer,
         [
             .. Empty(frames: 1),
 
-            6, 0, 0, 0,
+            8, 0, 0, 0,
             0, 0,
             0, 0,
-            0, 0, 0, 0,
+            4, 0, 0, 0,
             0, 0, 0, 0,
             0, 0, 0, 0, 0, 0, 0, 0,
 
@@ -295,6 +297,11 @@ public sealed partial class RecordingWriterTests
             0,
             .. new byte[15],
 
+            21, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, // no window counts as the input window
+            0, 0, 0, 0, // offset
+            3, 0, 0, 0, // length
+            .. new byte[16],
+
             22, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0,
             0x00, 0x00, 0xC0, 0x3F, // x
             0x00, 0x00, 0x00, 0x80, // y
@@ -311,7 +318,7 @@ public sealed partial class RecordingWriterTests
             0x00, 0x00, 0x80, 0xFF, // y
             .. new byte[12],
 
-            24, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, // no window counts as the input window
+            24, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0,
             1,
             255,
             0, 0,
@@ -325,6 +332,14 @@ public sealed partial class RecordingWriterTests
             0x00, 0x18, 0x80, 0x44, // mouse x
             0x00, 0x00, 0x00, 0x40, // mouse y
             .. new byte[8],
+
+            21, 0, 0, 0, 1, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0,
+            3, 0, 0, 0,
+            1, 0, 0, 0,
+            .. new byte[16],
+
+            .. "néw"u8,
+            0, 0, 0, 0, // padding
         ]);
     }
 

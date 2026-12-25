@@ -69,22 +69,28 @@ internal sealed class RecordingWriter
     /// <param name="window">The service's input window, or default when every window is one.</param>
     /// <param name="batchesSkipped">Whether batches were skipped before this one.</param>
     /// <returns>
-    /// <see langword="false"/> when the frame doesn't fit, or has more than 65,536 such events. Nothing has changed then, and a
-    /// smaller frame may still fit.
+    /// <see langword="false"/> when the frame doesn't fit, or has more than 65,536 such events or 1 MiB of text. Nothing has
+    /// changed then, and a smaller frame may still fit.
     /// </returns>
+    /// <exception cref="ArgumentException">An event's text isn't in the batch. Nothing has changed.</exception>
     internal bool TryAddFrame(PlatformEventBatch batch, TimeSpan frameDelta, WindowId window, bool batchesSkipped)
     {
+        // Measured first, with every text that the second pass reads.
         long eventCount = 0;
+        long textBytes = 0;
         foreach (ref readonly PlatformEvent platformEvent in batch.Events)
         {
             if (RecordingFormat.IsRecorded(platformEvent.Kind))
             {
                 eventCount++;
+                textBytes += TextOf(in batch, in platformEvent).Length;
             }
         }
 
-        long size = RecordingFormat.Pad(RecordingFormat.FrameHeaderSize + (eventCount * RecordingFormat.EventSize));
-        if (eventCount > RecordingFormat.MaxFrameEvents || size > _buffer.Length - RecordingFormat.HashSize - _used)
+        long size = RecordingFormat.Pad(RecordingFormat.FrameHeaderSize + (eventCount * RecordingFormat.EventSize) + textBytes);
+        if (eventCount > RecordingFormat.MaxFrameEvents
+            || textBytes > RecordingFormat.MaxFrameTextBytes
+            || size > _buffer.Length - RecordingFormat.HashSize - _used)
         {
             return false;
         }
@@ -93,14 +99,19 @@ internal sealed class RecordingWriter
         frame.WriteUInt32((uint)eventCount);
         frame.WriteUInt16(0); // fixed steps
         frame.WriteUInt16(batchesSkipped ? (ushort)1 : (ushort)0);
-        frame.WriteUInt32(0); // text bytes
+        frame.WriteUInt32((uint)textBytes);
         frame.WriteUInt32(0); // the capture's reserved key, and 0
         frame.WriteInt64(frameDelta.Ticks);
+        ByteCursor events = new(frame.Skip((int)eventCount * RecordingFormat.EventSize));
+        uint textOffset = 0;
         foreach (ref readonly PlatformEvent platformEvent in batch.Events)
         {
             if (RecordingFormat.IsRecorded(platformEvent.Kind))
             {
-                WriteEvent(new(frame.Skip(RecordingFormat.EventSize)), in platformEvent, window);
+                ReadOnlySpan<byte> text = TextOf(in batch, in platformEvent);
+                WriteEvent(new(events.Skip(RecordingFormat.EventSize)), in platformEvent, window, textOffset, (uint)text.Length);
+                frame.WriteBytes(text);
+                textOffset += (uint)text.Length;
             }
         }
 
@@ -168,7 +179,7 @@ internal sealed class RecordingWriter
         block.WriteUInt16(0); // no gamepads and no custom controls
     }
 
-    private static void WriteEvent(ByteCursor record, in PlatformEvent platformEvent, WindowId window)
+    private static void WriteEvent(ByteCursor record, in PlatformEvent platformEvent, WindowId window, uint textOffset, uint textLength)
     {
         record.WriteUInt16((ushort)platformEvent.Kind);
         record.WriteUInt16(0);
@@ -182,6 +193,10 @@ internal sealed class RecordingWriter
                 record.WriteUInt16((ushort)key.Modifiers);
                 record.WriteUInt32(key.Keycode.Value);
                 record.WriteFlag(key.IsRepeat);
+                break;
+            case PlatformEventKind.TextInput:
+                record.WriteUInt32(textOffset);
+                record.WriteUInt32(textLength);
                 break;
             case PlatformEventKind.MouseMotion:
                 MouseMotionData motion = platformEvent.MouseMotion;
@@ -215,4 +230,7 @@ internal sealed class RecordingWriter
     // window. RecordingWriterTests compares the two.
     private static bool IsFromInputWindow(WindowId source, WindowId window) =>
         window == default || source == default || source == window;
+
+    private static ReadOnlySpan<byte> TextOf(in PlatformEventBatch batch, in PlatformEvent platformEvent) =>
+        platformEvent.Kind == PlatformEventKind.TextInput ? batch.GetText(in platformEvent) : default;
 }
