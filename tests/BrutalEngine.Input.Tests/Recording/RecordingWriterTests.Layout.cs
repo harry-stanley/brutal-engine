@@ -39,7 +39,7 @@ public sealed partial class RecordingWriterTests
     [InlineData("mmmmmmmm", 88)]
     public void StartBlock_IsPaddedToEight(string map, int size)
     {
-        RecordingWriter writer = new(1024, new() { MapHash = _mapHash, Bindings = Bindings(map), TextCapacityBytes = TextCapacity });
+        RecordingWriter writer = new(1024, new() { MapHash = _mapHash, BindingsJson = Bindings(map).ToJson(), TextCapacityBytes = TextCapacity });
         Assert.True(writer.TryAddFrame(new InputBatch().Down(Scancode.W).Events, TimeSpan.Zero, _window, false));
 
         byte[] bytes = Bytes(writer);
@@ -79,8 +79,8 @@ public sealed partial class RecordingWriterTests
     internal static InputRecording Written(string recording)
     {
         HeldKey[] keys = [.. Enumerable.Range(1, 511).Select(scancode => new HeldKey((Scancode)scancode, new((uint)scancode << 16)))];
-        RecordingStart allKeys = new() { MapHash = _mapHash, Bindings = Bindings("m"), TextCapacityBytes = TextCapacity, HeldKeys = keys };
-        RecordingStart manyBindings = new() { MapHash = _mapHash, Bindings = ManyBindings(), TextCapacityBytes = TextCapacity };
+        RecordingStart allKeys = new() { MapHash = _mapHash, BindingsJson = Bindings("m").ToJson(), TextCapacityBytes = TextCapacity, HeldKeys = keys };
+        RecordingStart manyBindings = new() { MapHash = _mapHash, BindingsJson = ManyBindings().ToJson(), TextCapacityBytes = TextCapacity };
         return (recording switch
         {
             "all keys held" => new RecordingWriter(8192, in allKeys),
@@ -175,7 +175,7 @@ public sealed partial class RecordingWriterTests
         {
             MapHash = _mapHash,
             Contexts = contexts,
-            Bindings = bindings,
+            BindingsJson = bindings.ToJson(),
             IsFocused = true,
             TextCapacityBytes = 0x01234,
             MousePosition = new(1.5f, -2.25f),
@@ -220,7 +220,7 @@ public sealed partial class RecordingWriterTests
         {
             MapHash = _mapHash,
             Contexts = contexts,
-            Bindings = Bindings("m"),
+            BindingsJson = Bindings("m").ToJson(),
             IsInWindow = true,
             TextCapacityBytes = 1_048_576,
             MousePosition = new(-0f, float.MaxValue),

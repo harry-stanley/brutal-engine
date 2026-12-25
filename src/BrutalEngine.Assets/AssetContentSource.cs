@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Core;
 
@@ -25,10 +26,9 @@ namespace BrutalEngine.Assets;
 public sealed class AssetContentSource
 {
     private readonly AssetId _id;
-    private readonly int _index;
 
-    // Null once released.
-    private volatile AssetPack? _pack;
+    // Opens a stream over the content. Null once released.
+    private volatile Func<Result<Stream>>? _open;
 
     /// <summary>Creates the source of one entry's content. It reads nothing.</summary>
     /// <param name="pack">The pack that holds the entry. The source doesn't own it.</param>
@@ -52,9 +52,23 @@ public sealed class AssetContentSource
         }
 
         _id = entry.Id;
-        _index = index;
-        _pack = pack;
+        _open = () => pack.OpenContent(index);
         Length = entry.Length;
+    }
+
+    /// <summary>Creates the source of content that is in memory.</summary>
+    /// <param name="id">The asset's id.</param>
+    /// <param name="data">The content, which nobody changes. It's copied only when it isn't an array's.</param>
+    internal AssetContentSource(AssetId id, ReadOnlyMemory<byte> data)
+    {
+        if (!MemoryMarshal.TryGetArray(data, out ArraySegment<byte> bytes))
+        {
+            bytes = new ArraySegment<byte>(data.ToArray());
+        }
+
+        _id = id;
+        _open = () => new MemoryStream(bytes.Array!, bytes.Offset, bytes.Count, writable: false);
+        Length = data.Length;
     }
 
     /// <summary>The content's size in bytes. It stays readable after the asset is unloaded.</summary>
@@ -69,7 +83,8 @@ public sealed class AssetContentSource
     /// <para>
     /// The stream is read-only and seekable, and has a position of its own. It reads as the streams of
     /// <see cref="AssetPack.OpenContent"/> do: at most 256 KiB per read, without checking the bytes against the pack's
-    /// checksum, and a read that fails throws.
+    /// checksum, and a read that fails throws. The content of a source (<see cref="AssetDatabaseOptions.Importer"/>) is in
+    /// memory: a read of it gives as much as there is, and neither fails nor ends with a pack.
     /// </para>
     /// <para>
     /// Unloading the asset doesn't end the streams that are already open. They work until the pack is disposed; their
@@ -83,12 +98,12 @@ public sealed class AssetContentSource
     public Result<Stream> OpenRead()
     {
         // Read once: another thread may release the source after the check.
-        AssetPack? pack = _pack;
-        if (pack is not null)
+        Func<Result<Stream>>? open = _open;
+        if (open is not null)
         {
             try
             {
-                return pack.OpenContent(_index);
+                return open();
             }
             catch (ObjectDisposedException)
             {
@@ -105,5 +120,5 @@ public sealed class AssetContentSource
     /// Ends the source, when its asset is unloaded or its load fails: every later <see cref="OpenRead"/> returns
     /// <see cref="ErrorKind.Unavailable"/>, and the streams that are open keep working. Calling it again does nothing.
     /// </summary>
-    internal void Release() => _pack = null;
+    internal void Release() => _open = null;
 }

@@ -29,7 +29,9 @@ public readonly record struct AssetStatistics
     /// <summary>
     /// The uncompressed size of the content of all loaded and loading assets, in bytes. An asset counts from when it gets its
     /// handle, so also before it's read, until it's unloaded or fails. One whose loader takes a stream
-    /// (<see cref="AssetContentMode.Stream"/>) counts 0, because its content stays in the pack.
+    /// (<see cref="AssetContentMode.Stream"/>) counts 0, because its content stays in the pack. One that comes from a source
+    /// (<see cref="AssetDatabaseOptions.Importer"/>) counts what was imported from the call that takes the import, for a stream
+    /// too, because that stays in memory.
     /// </summary>
     /// <remarks>What the loaders made of the content isn't measured: that can take less memory, or more.</remarks>
     public long ResidentBytes { get; init; }
@@ -49,7 +51,9 @@ public readonly record struct AssetStatistics
     /// </summary>
     /// <remarks>
     /// So an <see cref="AssetDatabase.LoadNow"/> that fails counts the assets it had begun to load, and those that were loading
-    /// before and fail with it. It has begun none when a dependency isn't in the catalogue.
+    /// before and fail with it. It has begun none when a dependency isn't in the catalogue. An import
+    /// (<see cref="AssetDatabaseOptions.Importer"/>) counts only when it fails, because after any other one the asset is still
+    /// to be loaded.
     /// </remarks>
     public long LoadsCompleted { get; init; }
 }

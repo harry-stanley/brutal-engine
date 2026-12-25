@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Linq;
 using BrutalEngine.Assets.Internal;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Core;
@@ -18,9 +19,13 @@ public sealed partial class AssetDatabase
     private readonly HandleAllocator _handles = new();
     private long _loadNumber;
 
+    // The assets that LoadNow has given a record and not loaded in the same step: it has failed to, or only imported them.
+    private readonly List<AssetRecord> _added = [];
+
     /// <summary>
     /// Loads an asset on the calling thread, after everything it depends on, and returns when it's loaded: reads its
-    /// content from its pack, checks it, and gives it to the loader of its kind. An asset that is loaded already isn't read
+    /// content from its pack, checks it, and gives it to the loader of its kind. In development mode it imports the asset's source
+    /// instead, and then those of everything it depends on, before it loads the first. An asset that is loaded already isn't read
     /// again, and one that is queued (<see cref="Load{T}(AssetId, AssetPriority)"/>) doesn't wait for its turn. What a
     /// worker thread has started isn't loaded twice: this waits for it, unless that load was cancelled
     /// (<see cref="ProcessCompletions"/>). It never waits for <see cref="AssetDatabaseOptions.MaxInFlightBytes"/>.
@@ -49,7 +54,8 @@ public sealed partial class AssetDatabase
     /// <item>
     /// The error of the first dependency that can't be loaded, with the message <c>dependency &lt;id&gt; failed: ...</c>.
     /// Nothing is loaded yet when a dependency isn't in the catalogue, when its kind has no loader, when it's on a cycle, or
-    /// when it has failed already.
+    /// when it has failed already. Nor is it when the import of a source fails, whose error is that of its asset
+    /// (<see cref="AssetDatabaseOptions.Importer"/>).
     /// </item>
     /// <item><see cref="ErrorKind.Unavailable"/>: its pack is disposed.</item>
     /// <item>
@@ -67,8 +73,8 @@ public sealed partial class AssetDatabase
     /// disposed. A loader that this calls runs on the calling thread, whatever its <see cref="AssetLoaderTraits.Thread"/>.
     /// This is for start-up and loading screens: it blocks while it reads or waits, and allocates. Results that this asset
     /// doesn't need are left for <see cref="ProcessCompletions"/>. An exception that <see cref="AssetPack.ReadContent"/>
-    /// throws, from the pack's own stream, reaches the caller. So does one from the log call for a loader's exception, as
-    /// when a log sink runs out of memory.
+    /// throws, from the pack's own stream, reaches the caller. So does one from the log call for an exception of a loader or
+    /// the importer, as when a log sink runs out of memory.
     /// </para>
     /// <para>
     /// Nothing is kept of an asset that fails or throws here, so the next call tries again. Only one that has a handle
@@ -102,7 +108,14 @@ public sealed partial class AssetDatabase
             _loaderRuns = true;
             try
             {
-                AssetFailure? failed = RunNow(id);
+                // What a source depends on shows only when it's imported, so each round goes further than the one before.
+                AssetFailure? failed;
+                do
+                {
+                    failed = RunNow(id);
+                }
+                while (failed is null && !(TryGetRecord(id, out record) && record.State != AssetState.Loading));
+
                 if (Workers is not null)
                 {
                     // What waited for an asset that is loaded now.
@@ -116,6 +129,7 @@ public sealed partial class AssetDatabase
             }
             finally
             {
+                _added.Clear();
                 _loaderRuns = false;
             }
 
@@ -226,7 +240,8 @@ public sealed partial class AssetDatabase
         _assets.TryGetValue(id, out record);
 
     // Loads an asset that is neither loaded nor failed, after everything it depends on that isn't loaded, without the queue.
-    // When it fails, or this throws, only assets that had a record before keep their failure.
+    // When it fails, or this throws, only assets that had a record before keep their failure. When there are sources among all
+    // that which aren't imported, only these are, and nothing is loaded yet.
     private AssetFailure? RunNow(AssetId id)
     {
         AssetId current = id;
@@ -246,7 +261,8 @@ public sealed partial class AssetDatabase
                 return FailNow(id, plan.Problem);
             }
 
-            foreach (AssetId next in plan.Assets)
+            AssetId[] imports = [.. plan.Assets.Where(NeedsImport)];
+            foreach (AssetId next in imports.Length > 0 ? imports : plan.Assets)
             {
                 current = next;
                 if (LoadOneNow(next) is AssetFailure failure)
@@ -266,7 +282,8 @@ public sealed partial class AssetDatabase
         }
     }
 
-    // Loads an asset whose dependencies are loaded, or takes its load back from the workers.
+    // Loads an asset whose dependencies are loaded, or takes its load back from the workers. A source that isn't imported yet
+    // is only imported.
     private AssetFailure? LoadOneNow(AssetId id)
     {
         bool isNew = !TryGetRecord(id, out AssetRecord? record);
@@ -284,7 +301,7 @@ public sealed partial class AssetDatabase
                 return record.Failure;
             }
 
-            if (!record.IsLookedUp)
+            if (!record.IsLookedUp && !NeedsImport(id))
             {
                 Wait(record);
             }
@@ -296,14 +313,22 @@ public sealed partial class AssetDatabase
         {
             if (isNew && record.State != AssetState.Loaded)
             {
-                Forget(record);
+                _added.Add(record);
             }
         }
     }
 
-    // Fails an asset, when it has a record.
+    // Fails an asset, when it had a record before LoadNow. What got one since and isn't loaded is forgotten first, unless a source
+    // that the game has queued turned out to depend on it.
     private AssetFailure FailNow(AssetId id, AssetFailure failure)
     {
+        foreach (AssetRecord added in _added.Where(added => added.State != AssetState.Loaded && added.References == 0))
+        {
+            Forget(added);
+            LetGoOfDependencies(added);
+        }
+
+        _added.Clear();
         if (TryGetRecord(id, out AssetRecord? record))
         {
             Fail(record, failure);
@@ -317,7 +342,7 @@ public sealed partial class AssetDatabase
     {
         if (source.Source is SourceAsset asset)
         {
-            return ErrorOf(id, asset);
+            return asset.Clash is string clash ? new EngineError(ErrorKind.InvalidData, $"asset {id}: it {clash}") : Result.Success;
         }
 
         AssetPackEntry entry = source.Pack!.GetEntry(source.Index);
@@ -409,11 +434,13 @@ public sealed partial class AssetDatabase
     }
 
     // What the walk over dependencies asks about assets. A lookup doesn't go into an asset that was looked up before: what
-    // that one needs was found then.
-    private sealed class Catalogue(AssetDatabase database, bool isLookup) : DependencyWalk.ICatalogue
+    // that one needs was found then. Only after an import does it go into those that wait: one of them can wait for the asset
+    // that was imported, which would then depend on itself.
+    private sealed class Catalogue(AssetDatabase database, bool isLookup, bool isImported) : DependencyWalk.ICatalogue
     {
         public bool IsLoaded(AssetId id) =>
-            database.TryGetRecord(id, out AssetRecord? record) && (record.State == AssetState.Loaded || (isLookup && record.IsLookedUp));
+            database.TryGetRecord(id, out AssetRecord? record)
+            && (record.State == AssetState.Loaded || (isLookup && record.IsLookedUp && !(isImported && record.WaitsFor > 0)));
 
         public bool TryGetFailure(AssetId id, [NotNullWhen(true)] out AssetFailure? failure)
         {
@@ -430,6 +457,6 @@ public sealed partial class AssetDatabase
 
         public bool HasLoader(AssetKind kind) => database._loaders.ContainsKey(kind);
 
-        public ReadOnlySpan<AssetId> GetDependencies(AssetId id) => database.Find(id).Dependencies;
+        public ReadOnlySpan<AssetId> GetDependencies(AssetId id) => database.DependenciesOf(id);
     }
 }

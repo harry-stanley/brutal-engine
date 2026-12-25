@@ -30,8 +30,17 @@ internal sealed class AssetRecord
 
     internal LoaderSlot Loader { get; }
 
-    /// <summary>The uncompressed size of its content in bytes; 0 for a loader that takes a stream.</summary>
-    internal long Size { get; init; }
+    /// <summary>
+    /// The uncompressed size of its content in bytes; 0 for a loader that takes a stream from a pack. For a source, that of
+    /// what was imported, and 0 before that.
+    /// </summary>
+    internal long Size { get; set; }
+
+    /// <summary>
+    /// What was imported of its source, from when the import's result is taken until the asset is loaded or has failed. Until
+    /// there is one, nobody knows what the asset depends on.
+    /// </summary>
+    internal ImportedContent? Import { get; set; }
 
     /// <summary>
     /// The records of the assets it depends on, in ascending id order. It holds one reference to each, from the moment its

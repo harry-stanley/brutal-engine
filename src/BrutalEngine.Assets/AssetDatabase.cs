@@ -99,9 +99,9 @@ public sealed partial class AssetDatabase : IDisposable
     private AssetDatabase(AssetDatabaseOptions options, Dictionary<AssetId, SourceAsset> sources, Action<Thread> start)
     {
         _sources = sources;
-        _isDevelopmentMode = options.Importer is not null;
         _log = options.Logger.CreateCategory("Assets");
         _maxAssetBytes = options.MaxAssetBytes;
+        _importer = options.Importer is null ? null : new SourceImporter(options.Importer, options.Files!, options.MaxAssetBytes, _log);
         _graphics = options.Graphics;
         RegisterLoader(new BytesLoader());
 
@@ -239,10 +239,10 @@ public sealed partial class AssetDatabase : IDisposable
     /// loads, and of those that were cancelled before, are released too, before the ones they depend on; an error or an
     /// exception that came of one is dropped.
     /// <para/>
-    /// An exception from a loader's <see cref="IAssetLoader{T}.Release"/>, or from what a loader has registered with its token,
-    /// is logged as an error, and the other loads are still cancelled and the other objects released. They are too when the
-    /// log call throws, as it does when a log sink runs out of memory; the first such exception reaches the caller once every
-    /// object is released. The database counts as disposed from the start of this
+    /// An exception from a loader's <see cref="IAssetLoader{T}.Release"/>, or from what a loader or the importer has registered
+    /// with its token, is logged as an error, and the other loads are still cancelled and the other objects released. They are
+    /// too when the log call throws, as it does when a log sink runs out of memory; the first such exception reaches the caller
+    /// once every object is released. The database counts as disposed from the start of this
     /// call, so a <c>Release</c> that uses it gets the <see cref="ObjectDisposedException"/>, or nothing from a call to
     /// <see cref="Dispose"/>. Its groups (<see cref="CreateGroup"/>) have ended by then too. The content source of an object
     /// (<see cref="AssetLoadContext.Content"/>) ends right after its release, so a <c>Release</c> can still read it.

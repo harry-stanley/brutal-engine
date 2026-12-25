@@ -1,4 +1,6 @@
+using System;
 using System.Numerics;
+using BrutalEngine.Input.Recording;
 using BrutalEngine.Platform;
 
 namespace BrutalEngine.Input;
@@ -122,6 +124,29 @@ internal sealed class InputDevices
         {
             ApplyEvent(in events, in platformEvent, ref listener);
         }
+    }
+
+    /// <summary>
+    /// Takes the state that a recording starts with, in place of everything there is: a noted skip and the frame's amounts go
+    /// too. Tells no listener. Allocates nothing.
+    /// </summary>
+    /// <param name="start">The state. Its keys have to be from 1 to 511.</param>
+    public void Restore(in RecordingStart start)
+    {
+        Array.Clear(_keysDown);
+        Array.Clear(_keycodes);
+        foreach (HeldKey key in start.HeldKeys)
+        {
+            _keysDown[(int)key.Scancode / BitsPerWord] |= BitOf((int)key.Scancode);
+            _keycodes[(int)key.Scancode] = key.Keycode;
+        }
+
+        _buttons = start.HeldButtons;
+        _position = start.MousePosition;
+        _isInWindow = start.IsInWindow;
+        _isFocused = start.IsFocused;
+        _isSkipPending = false;
+        ClearAmounts();
     }
 
     private static bool IsTracked(Scancode scancode) => scancode != Scancode.Unknown && (int)scancode < ScancodeCount;
