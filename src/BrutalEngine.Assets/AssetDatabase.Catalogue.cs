@@ -76,7 +76,8 @@ public sealed partial class AssetDatabase
 
     /// <summary>
     /// Whether <see cref="Load{T}(AssetId, AssetPriority)"/> would take an asset as a <typeparamref name="T"/>. Reads nothing of
-    /// it, so its content can still turn out to be broken. Allocates nothing.
+    /// it, so its content can still turn out to be broken. Allocates nothing, apart from the comparers that the runtime makes for
+    /// the first lookups of a process.
     /// </summary>
     /// <typeparam name="T">The type of the asset's object, as for <see cref="LoadNow"/>.</typeparam>
     /// <param name="id">The asset's id.</param>
