@@ -12,8 +12,8 @@ namespace BrutalEngine.Rendering2D.Materials;
 /// </summary>
 /// <remarks>
 /// <para>
-/// This type checks nothing and stores every value as given. What the properties say a value must be is a rule for the
-/// code that makes a material from it; nothing makes materials yet.
+/// This type checks nothing and stores every value as given. What the properties say a value must be is checked when a
+/// material is made from it.
 /// </para>
 /// <para>
 /// <c>default(MaterialParameter2D)</c> is a <see cref="MaterialParameterType.Float"/> of 0 in the range 0 to 0, with an

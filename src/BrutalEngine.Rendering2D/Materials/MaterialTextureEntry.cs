@@ -11,8 +11,8 @@ namespace BrutalEngine.Rendering2D.Materials;
 /// <remarks>
 /// <para>
 /// This type checks nothing and stores every value as given. An entry names its texture by <see cref="Id"/> or by
-/// <see cref="View"/>, not both; with neither, the material uses a white texture. That is a rule for the code that makes
-/// a material from it; nothing makes materials yet.
+/// <see cref="View"/>, not both; with neither, the material uses a white texture. That is checked when a material is made
+/// from it, which can't use an <see cref="Id"/> yet.
 /// </para>
 /// <para>
 /// <c>default(MaterialTextureEntry)</c> has empty texts, no asset and no view.

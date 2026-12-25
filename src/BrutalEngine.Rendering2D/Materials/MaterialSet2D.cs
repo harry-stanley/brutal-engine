@@ -1,7 +1,9 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Graphics;
+using BrutalEngine.Rendering2D.Materials.Internal;
 
 namespace BrutalEngine.Rendering2D.Materials;
 
@@ -10,14 +12,15 @@ namespace BrutalEngine.Rendering2D.Materials;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The set will make the materials and shaders that the renderer draws with. Nothing makes one yet, so
-/// <see cref="Renderer2D.Prepare"/> still refuses every <see cref="MaterialHandle"/> but <see langword="default"/>, with a set
-/// as without one.
+/// The set makes the materials that sprites name by their <see cref="MaterialHandle"/>, and finds them by it. Nothing public
+/// makes one yet, and nothing draws with one: <see cref="Renderer2D.Prepare"/> still refuses every handle but
+/// <see langword="default"/>, with a set as without one. The set will make the shaders too.
 /// </para>
 /// <para>
 /// Ownership: the caller of <see cref="Create"/> owns the set and disposes it before the renderer. A renderer that is
 /// disposed first disposes its set, and logs a warning. A renderer has one set at a time: another can be created once the
-/// first is disposed.
+/// first is disposed. Whoever has a material made disposes it, and the set disposes those that are left with itself, the
+/// newest first.
 /// </para>
 /// <para>
 /// Threading: the set belongs to the renderer's thread. Every instance member checks that first, <see cref="Dispose"/>
@@ -35,11 +38,12 @@ public sealed class MaterialSet2D : IDisposable
     private bool _disposed;
 
     // On the renderer's thread, which Create has checked.
-    private MaterialSet2D(Renderer2D renderer, LogCategory log)
+    private MaterialSet2D(Renderer2D renderer, LogCategory log, int maxMaterials)
     {
         _owner = ThreadAffinity.CurrentThread();
         _renderer = renderer;
         Log = log;
+        Table = new MaterialTable<Material>(maxMaterials);
     }
 
     /// <summary>The renderer the set was created for.</summary>
@@ -50,14 +54,21 @@ public sealed class MaterialSet2D : IDisposable
     {
         get
         {
-            _owner.ThrowIfNotCurrentThread("MaterialSet2D.Renderer");
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            ThrowIfUnusable("MaterialSet2D.Renderer");
             return _renderer;
         }
     }
 
     /// <summary>The category the set's messages go to.</summary>
     internal LogCategory Log { get; }
+
+    /// <summary>The live materials by their handles.</summary>
+    internal MaterialTable<Material> Table { get; }
+
+    /// <summary>
+    /// The live material made last, or <see langword="null"/>. <see cref="Material.Older"/> leads from it to the others.
+    /// </summary>
+    internal Material? Newest { get; private set; }
 
     /// <summary>Creates the material set of a renderer, on the renderer's thread.</summary>
     /// <param name="options">The set's settings.</param>
@@ -104,14 +115,68 @@ public sealed class MaterialSet2D : IDisposable
         }
 
         // The link comes last: the logger can throw.
-        MaterialSet2D set = new(renderer, options.Logger?.CreateCategory("Rendering2D.Materials") ?? renderer.Log);
+        MaterialSet2D set = new(renderer, options.Logger?.CreateCategory("Rendering2D.Materials") ?? renderer.Log, options.MaxMaterials);
         renderer.Materials = set;
         return set;
     }
 
+    /// <summary>Finds a material by its handle.</summary>
+    /// <param name="handle">The handle.</param>
+    /// <param name="material">The material, or <see langword="null"/> when this returns <see langword="false"/>.</param>
+    /// <returns>
+    /// <see langword="false"/> for <see langword="default"/>, the built-in sprite material, which isn't in the set, and for a
+    /// handle whose material is disposed, also once another material has its place.
+    /// </returns>
+    /// <remarks>
+    /// Allocates nothing. A handle doesn't say which set it is from, and those of two sets can be equal: for a handle of another
+    /// set this finds the material that has the same handle here, if there is one.
+    /// </remarks>
+    /// <exception cref="WrongThreadException">Called from a thread other than the renderer's.</exception>
+    /// <exception cref="ObjectDisposedException">The set is disposed, by its caller or by its renderer.</exception>
+    public bool TryGet(MaterialHandle handle, [NotNullWhen(true)] out Material? material)
+    {
+        ThrowIfUnusable("MaterialSet2D.TryGet");
+        return Table.TryGet(handle, out material);
+    }
+
+    /// <summary>Makes a material that the caller owns.</summary>
+    /// <param name="options">The material's options. Its lists are copied.</param>
+    /// <returns>The material, with its handle.</returns>
+    /// <remarks>After an exception the set has the materials it had before.</remarks>
+    /// <exception cref="WrongThreadException">
+    /// Called from a thread other than the renderer's, or the options' shader belongs to another one.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The set is disposed, or the options' shader is.</exception>
+    /// <exception cref="ArgumentException">
+    /// The options have a mistake, as <see cref="MaterialOptionsCheck.Check"/> says; the message names the first one.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// <see cref="MaterialSet2DOptions.MaxMaterials"/> materials are live, or the handles are used up; the message says which.
+    /// </exception>
+    internal Material Add(MaterialOptions2D options)
+    {
+        ThrowIfUnusable("MaterialSet2D.Add");
+        (MaterialParameter2D[] parameters, MaterialTextureEntry[] textures) = MaterialOptionsCheck.Check(options, this);
+
+        // Reading the lists runs the caller's code, which can dispose the set.
+        ThrowIfUnusable("MaterialSet2D.Add");
+        Material material = new(this, options, parameters, textures);
+        material.Attach(Table.Add(material), Newest);
+        Newest = material;
+        return material;
+    }
+
+    /// <summary>Lets go of a material that is being disposed.</summary>
+    /// <param name="material">The material, which this set made.</param>
+    internal void Release(Material material)
+    {
+        _ = Table.Remove(material.Handle);
+        Newest = material.Detach(Newest);
+    }
+
     /// <summary>
-    /// Disposes the set and takes it from its renderer, which can then have another. Later calls do nothing; every other
-    /// member then throws.
+    /// Disposes the set with the materials that are left in it, and takes it from its renderer, which can then have another.
+    /// Later calls do nothing; every other member then throws.
     /// </summary>
     /// <exception cref="WrongThreadException">
     /// Called from a thread other than the renderer's, even when the set is already disposed.
@@ -125,6 +190,19 @@ public sealed class MaterialSet2D : IDisposable
         }
 
         _disposed = true;
+        Material? next;
+        for (Material? material = Newest; material is not null; material = next)
+        {
+            next = material.Older;
+            material.Dispose();
+        }
+
         _renderer.Materials = null;
+    }
+
+    private void ThrowIfUnusable(string apiName)
+    {
+        _owner.ThrowIfNotCurrentThread(apiName);
+        ObjectDisposedException.ThrowIf(_disposed, this);
     }
 }
