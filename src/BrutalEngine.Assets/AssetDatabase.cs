@@ -270,7 +270,7 @@ public sealed partial class AssetDatabase : IDisposable
 
     /// <summary>
     /// Whether a loader is registered for a kind. So whoever is given a database can register only the loaders that it lacks.
-    /// Allocates nothing.
+    /// Allocates nothing, apart from the comparer that the runtime makes for the first lookup of a process.
     /// </summary>
     /// <param name="kind">The kind.</param>
     /// <returns>
