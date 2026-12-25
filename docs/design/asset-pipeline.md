@@ -495,7 +495,7 @@ public sealed record SlangShaderImporterOptions    // immutable; any thread
 
 ```text
 Usage: brutal-cook assets [options] <assets-dir>
-       brutal-cook meta [--importer <id>] [--settings <json>] <source-file>...
+       brutal-cook meta [--importer <id>] [--settings <json>] [--importers <assembly>]... <source-file>...
 
 assets   Import every source under <assets-dir> and write one pack.
   -o, --output <file>          The pack to write (required). Replaced atomically; untouched when the cook fails.
@@ -517,6 +517,7 @@ meta     Create the sidecar of each <source-file> that has none, with default se
       --importer <id>          The importer. Default: the one claiming the file's extension.
       --settings <json>        The settings object, checked against the importer's schema.
       --importers <assembly>   As for assets. Repeatable.
+      --help                   Print this text and exit 0.
 
 Exit codes (the cook tool's, plus the assets verbs' from 7 up):
    0 success          3 <assets-dir>, a source file, an --importers assembly or a --reference-pack file is missing

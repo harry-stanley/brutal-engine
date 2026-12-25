@@ -14,13 +14,14 @@ internal static class MetaCommandLine
 {
     /// <summary>The verb's usage text, for <c>--help</c> and after a usage error.</summary>
     public const string Usage = $"""
-        Usage: brutal-cook meta [--importer <id>] [--settings <json>] <source-file>...
+        Usage: brutal-cook meta [--importer <id>] [--settings <json>] [--importers <assembly>]... <source-file>...
 
         meta     Create the sidecar of each <source-file> that has none, with default settings or the given ones
                  (shaders, whose importer creates none automatically, need --settings with their entry points).
               --importer <id>          The importer. Default: the one claiming the file's extension.
               --settings <json>        The settings object, checked against the importer's schema.
               --importers <assembly>   As for assets. Repeatable.
+              --help                   Print this text and exit 0.
 
         {AssetsArguments.ExitCodes}
         """;
@@ -33,7 +34,7 @@ internal static class MetaCommandLine
     /// <summary>Parses the arguments after <c>meta</c>. No path is resolved or looked at.</summary>
     /// <param name="args">
     /// The source files and the options of <see cref="Usage"/>, in any order. An option's value is the next argument,
-    /// whatever that looks like.
+    /// whatever that looks like. <c>--help</c> isn't one of them here: ask <see cref="AsksForHelp"/> first.
     /// </param>
     /// <param name="options">The parsed command line on success; otherwise null.</param>
     /// <param name="error">
@@ -41,10 +42,10 @@ internal static class MetaCommandLine
     /// argument.
     /// </param>
     /// <returns>
-    /// False for an unknown option (<c>--name=value</c> is one); an option without a value; an empty source file or value;
-    /// <c>--importer</c> or <c>--settings</c> given twice; a <c>--settings</c> that isn't one JSON object, or has a comment,
-    /// a trailing comma or more than 64 levels; and, once every argument is read, no source file. Whether a sidecar can
-    /// hold the settings and the importer knows them is for later steps to say.
+    /// False for an unknown option (<c>--name=value</c> is one, and so is <c>--help</c>); an option without a value; an empty
+    /// source file or value; <c>--importer</c> or <c>--settings</c> given twice; a <c>--settings</c> that isn't one JSON
+    /// object, or has a comment, a trailing comma or more than 64 levels; and, once every argument is read, no source file.
+    /// Whether a sidecar can hold the settings and the importer knows them is for later steps to say.
     /// </returns>
     public static bool TryParse(
         ReadOnlySpan<string> args,
