@@ -119,6 +119,7 @@ BrutalEngine.Rendering2D.CameraView2D.WorldToPixels.get -> System.Numerics.Matri
 BrutalEngine.Rendering2D.CameraView2D.WorldToPixels.init -> void
 BrutalEngine.Rendering2D.FramePacket2D
 BrutalEngine.Rendering2D.FramePacket2D.Add(in BrutalEngine.Rendering2D.Sprite2D sprite) -> void
+BrutalEngine.Rendering2D.FramePacket2D.AddRetained(BrutalEngine.Rendering2D.RetainedBatch2D! batch, in BrutalEngine.Rendering2D.RetainedDraw2D draw) -> void
 BrutalEngine.Rendering2D.FramePacket2D.Append(int count) -> System.Span<BrutalEngine.Rendering2D.Sprite2D>
 BrutalEngine.Rendering2D.FramePacket2D.Capacity.get -> int
 BrutalEngine.Rendering2D.FramePacket2D.Clear() -> void
@@ -126,6 +127,7 @@ BrutalEngine.Rendering2D.FramePacket2D.Count.get -> int
 BrutalEngine.Rendering2D.FramePacket2D.Dispose() -> void
 BrutalEngine.Rendering2D.FramePacket2D.FramePacket2D(BrutalEngine.Rendering2D.FramePacket2DOptions! options) -> void
 BrutalEngine.Rendering2D.FramePacket2D.Name.get -> string!
+BrutalEngine.Rendering2D.FramePacket2D.RetainedCount.get -> int
 BrutalEngine.Rendering2D.FramePacket2D.Sprites.get -> System.ReadOnlySpan<BrutalEngine.Rendering2D.Sprite2D>
 BrutalEngine.Rendering2D.FramePacket2DOptions
 BrutalEngine.Rendering2D.FramePacket2DOptions.<Clone>$() -> BrutalEngine.Rendering2D.FramePacket2DOptions!
@@ -325,6 +327,23 @@ BrutalEngine.Rendering2D.RetainedBatch2DOptions.DebugName.get -> string?
 BrutalEngine.Rendering2D.RetainedBatch2DOptions.DebugName.init -> void
 BrutalEngine.Rendering2D.RetainedBatch2DOptions.Equals(BrutalEngine.Rendering2D.RetainedBatch2DOptions? other) -> bool
 BrutalEngine.Rendering2D.RetainedBatch2DOptions.RetainedBatch2DOptions() -> void
+BrutalEngine.Rendering2D.RetainedDraw2D
+BrutalEngine.Rendering2D.RetainedDraw2D.Color.get -> uint
+BrutalEngine.Rendering2D.RetainedDraw2D.Color.init -> void
+BrutalEngine.Rendering2D.RetainedDraw2D.Equals(BrutalEngine.Rendering2D.RetainedDraw2D other) -> bool
+BrutalEngine.Rendering2D.RetainedDraw2D.Layer.get -> BrutalEngine.Rendering2D.RenderLayer
+BrutalEngine.Rendering2D.RetainedDraw2D.Layer.init -> void
+BrutalEngine.Rendering2D.RetainedDraw2D.Material.get -> BrutalEngine.Rendering2D.MaterialHandle
+BrutalEngine.Rendering2D.RetainedDraw2D.Material.init -> void
+BrutalEngine.Rendering2D.RetainedDraw2D.Order.get -> short
+BrutalEngine.Rendering2D.RetainedDraw2D.Order.init -> void
+BrutalEngine.Rendering2D.RetainedDraw2D.PickId.get -> ulong
+BrutalEngine.Rendering2D.RetainedDraw2D.PickId.init -> void
+BrutalEngine.Rendering2D.RetainedDraw2D.RetainedDraw2D() -> void
+BrutalEngine.Rendering2D.RetainedDraw2D.Texture.get -> BrutalEngine.Graphics.TextureViewHandle
+BrutalEngine.Rendering2D.RetainedDraw2D.Texture.init -> void
+BrutalEngine.Rendering2D.RetainedDraw2D.Transform.get -> System.Numerics.Matrix3x2
+BrutalEngine.Rendering2D.RetainedDraw2D.Transform.init -> void
 BrutalEngine.Rendering2D.Sprite2D
 BrutalEngine.Rendering2D.Sprite2D.Color -> uint
 BrutalEngine.Rendering2D.Sprite2D.Flags -> BrutalEngine.Rendering2D.SpriteFlags
@@ -399,6 +418,7 @@ override BrutalEngine.Rendering2D.Renderer2DOptions.ToString() -> string!
 override BrutalEngine.Rendering2D.RetainedBatch2DOptions.Equals(object? obj) -> bool
 override BrutalEngine.Rendering2D.RetainedBatch2DOptions.GetHashCode() -> int
 override BrutalEngine.Rendering2D.RetainedBatch2DOptions.ToString() -> string!
+override BrutalEngine.Rendering2D.RetainedDraw2D.GetHashCode() -> int
 override BrutalEngine.Rendering2D.SwapchainFrame2D.GetHashCode() -> int
 override BrutalEngine.Rendering2D.TexelRect.GetHashCode() -> int
 static BrutalEngine.Rendering2D.Atlases.SpriteRegion.operator !=(BrutalEngine.Rendering2D.Atlases.SpriteRegion left, BrutalEngine.Rendering2D.Atlases.SpriteRegion right) -> bool
@@ -444,6 +464,8 @@ static BrutalEngine.Rendering2D.Renderer2DOptions.operator !=(BrutalEngine.Rende
 static BrutalEngine.Rendering2D.Renderer2DOptions.operator ==(BrutalEngine.Rendering2D.Renderer2DOptions? left, BrutalEngine.Rendering2D.Renderer2DOptions? right) -> bool
 static BrutalEngine.Rendering2D.RetainedBatch2DOptions.operator !=(BrutalEngine.Rendering2D.RetainedBatch2DOptions? left, BrutalEngine.Rendering2D.RetainedBatch2DOptions? right) -> bool
 static BrutalEngine.Rendering2D.RetainedBatch2DOptions.operator ==(BrutalEngine.Rendering2D.RetainedBatch2DOptions? left, BrutalEngine.Rendering2D.RetainedBatch2DOptions? right) -> bool
+static BrutalEngine.Rendering2D.RetainedDraw2D.operator !=(BrutalEngine.Rendering2D.RetainedDraw2D left, BrutalEngine.Rendering2D.RetainedDraw2D right) -> bool
+static BrutalEngine.Rendering2D.RetainedDraw2D.operator ==(BrutalEngine.Rendering2D.RetainedDraw2D left, BrutalEngine.Rendering2D.RetainedDraw2D right) -> bool
 static BrutalEngine.Rendering2D.SwapchainFrame2D.operator !=(BrutalEngine.Rendering2D.SwapchainFrame2D left, BrutalEngine.Rendering2D.SwapchainFrame2D right) -> bool
 static BrutalEngine.Rendering2D.SwapchainFrame2D.operator ==(BrutalEngine.Rendering2D.SwapchainFrame2D left, BrutalEngine.Rendering2D.SwapchainFrame2D right) -> bool
 static BrutalEngine.Rendering2D.TexelRect.operator !=(BrutalEngine.Rendering2D.TexelRect left, BrutalEngine.Rendering2D.TexelRect right) -> bool
@@ -468,6 +490,8 @@ static BrutalEngine.Rendering2D.TexelRect.operator ==(BrutalEngine.Rendering2D.T
 ~override BrutalEngine.Rendering2D.Rect2D.ToString() -> string
 ~override BrutalEngine.Rendering2D.RenderView2D.Equals(object obj) -> bool
 ~override BrutalEngine.Rendering2D.RenderView2D.ToString() -> string
+~override BrutalEngine.Rendering2D.RetainedDraw2D.Equals(object obj) -> bool
+~override BrutalEngine.Rendering2D.RetainedDraw2D.ToString() -> string
 ~override BrutalEngine.Rendering2D.SwapchainFrame2D.Equals(object obj) -> bool
 ~override BrutalEngine.Rendering2D.SwapchainFrame2D.ToString() -> string
 ~override BrutalEngine.Rendering2D.TexelRect.Equals(object obj) -> bool

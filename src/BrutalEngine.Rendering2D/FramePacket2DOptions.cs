@@ -24,11 +24,14 @@ public sealed record FramePacket2DOptions
     /// <value><see langword="null"/> by default, meaning the packet is to use a <see cref="HeapAllocator"/>.</value>
     public INativeAllocator? Allocator { get; init; }
 
-    /// <summary>The number of entries the packet has room for when it's created.</summary>
+    /// <summary>
+    /// The number of sprites the packet has room for when it's created. Retained draws have no room of their own yet: it is
+    /// made for the first one.
+    /// </summary>
     /// <value>1,024 by default; from 1 to <see cref="MaxCapacity"/>.</value>
     public int InitialCapacity { get; init; } = 1024;
 
-    /// <summary>The number of entries the packet may grow to.</summary>
+    /// <summary>The number of entries the packet may hold, sprites and retained draws together.</summary>
     /// <value>1,048,576 by default; from 1 to 16,777,216.</value>
     public int MaxCapacity { get; init; } = 1 << 20;
 

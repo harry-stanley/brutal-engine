@@ -1,4 +1,5 @@
 using System;
+using BrutalEngine.Core.Memory;
 using Xunit;
 
 namespace BrutalEngine.Rendering2D.Tests.Planning;
@@ -20,21 +21,27 @@ public sealed class FramePacketVersionTests
         Changes(() => packet.Append(3));
         Assert.Equal(6, packet.Capacity);
         Changes(packet.Clear);
+        using RetainedBatch2D batch = new(new RetainedBatch2DOptions { Capacity = 1 }, new HeapAllocator());
+        Changes(() => packet.AddRetained(batch, default));
+        Changes(packet.Clear);
 
         // The rule is by call: these change nothing and count too.
         Changes(packet.Clear);
         Changes(() => packet.Append(0));
 
-        // Reads, and writes through the span Append gave.
+        // Reads, and writes through the span Append gave and to a batch the packet draws.
         Span<Sprite2D> added = packet.Append(2);
+        packet.AddRetained(batch, default);
         version = packet.Version;
         added[1].Order = 5;
-        Assert.Equal((5, 2, 6, "Packet"), (packet.Sprites[1].Order, packet.Count, packet.Capacity, packet.Name));
+        batch.SetInstances(new Sprite2D[1]);
+        Assert.Equal((5, 2, 1, 6, "Packet"), (packet.Sprites[1].Order, packet.Count, packet.RetainedCount, packet.Capacity, packet.Name));
         Assert.Equal(version, packet.Version);
 
         // A call that throws leaves the packet as it was: past its maximum, a bad argument, and no memory to grow.
         Assert.Throws<InvalidOperationException>(() => packet.Append(5));
         Assert.Throws<ArgumentOutOfRangeException>(() => packet.Append(-1));
+        Assert.Throws<ArgumentNullException>(() => packet.AddRetained(null!, default));
         Assert.Equal(version, packet.Version);
         using FramePacket2D full = new(new FramePacket2DOptions { Allocator = allocator, InitialCapacity = 1, MaxCapacity = 2 });
         full.Add(default);
