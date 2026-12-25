@@ -286,7 +286,7 @@ public sealed class SourceScanTests
         Assert.Equal(["a.png", "ui/b.png", "z.png"], scan.Sources.Select(s => s.Path.RelativePath));
     }
 
-    /// <summary>A path has at most 1,024 bytes, <c>res://</c> included, and so has its sidecar's.</summary>
+    /// <summary>A path has at most 1,024 bytes, <c>res://</c> included, and so has its sidecar's. This one has fewer characters.</summary>
     [Theory]
     [InlineData(1019, null)]
     [InlineData(1020, "/*: error BEC1015: its name or path is too long for a .meta sidecar beside it")]
@@ -295,7 +295,7 @@ public sealed class SourceScanTests
     public void LongPaths(int length, string? line)
     {
         ScanRig rig = new();
-        string folder = string.Concat(Enumerable.Repeat("/d", 500))[1..];
+        string folder = string.Concat(Enumerable.Repeat("/\u00E9", 332))[1..] + "/d/d";
         string name = new string('n', length - 1010) + ".png";
         rig.Folder.Add($"{folder}/{name}");
 
