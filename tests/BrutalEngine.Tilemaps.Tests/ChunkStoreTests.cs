@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using BrutalEngine.Core.Memory;
 using BrutalEngine.Tilemaps.Internal;
+using CsCheck;
 using Xunit;
 
 namespace BrutalEngine.Tilemaps.Tests;
@@ -211,6 +213,48 @@ public sealed class ChunkStoreTests : IDisposable
         store.Set(new TileCoord(7, 7), 8);
         Assert.Equal(8u, store.Get(new TileCoord(7, 7)));
         AssertFilled(store, 8, 262_144);
+    }
+
+    [Fact]
+    public void RandomWrites_MatchModel()
+    {
+        // Writes to the corner cells of 49 x 49 chunks, a quarter of them empty, so that cells and chunks come up again.
+        Gen<(int Column, int Row, int Corner, uint Value)[]> writes =
+            Gen.Select(Gen.Int[-24, 24], Gen.Int[-24, 24], Gen.Int[0, 3], Gen.UInt[0, 3]).Array[4_000];
+        Gen.Select(Gen.Int[3, 6], writes).Sample(
+            (shift, all) =>
+            {
+                int size = 1 << shift;
+                Dictionary<TileCoord, uint> cells = [];
+                List<TileCoord> chunks = [];
+                HashSet<TileCoord> stored = [];
+                using ChunkStore store = Make(size);
+                foreach ((int column, int row, int corner, uint value) in all)
+                {
+                    TileCoord cell = Corner(column, row, corner, size);
+                    Assert.Equal(cells.GetValueOrDefault(cell), store.Get(cell));
+                    store.Set(cell, value);
+                    cells[cell] = value;
+                    if (value != 0 && stored.Add(new TileCoord(column, row)))
+                    {
+                        chunks.Add(new TileCoord(column, row));
+                    }
+                }
+
+                // The table has grown from room for 16 chunks to room for 1,024 or more, six times.
+                Assert.InRange(chunks.Count, 513, 49 * 49);
+                Assert.Equal(chunks, Chunks(store));
+                for (int i = 0; i < 49 * 49 * 4; i++)
+                {
+                    TileCoord cell = Corner((i / 4 % 49) - 24, (i / 4 / 49) - 24, i % 4, size);
+                    Assert.Equal(cells.GetValueOrDefault(cell), store.Get(cell));
+                }
+            },
+            iter: 20,
+            threads: 1);
+
+        static TileCoord Corner(int column, int row, int corner, int size) =>
+            new((column * size) + ((corner & 1) * (size - 1)), (row * size) + ((corner >> 1) * (size - 1)));
     }
 
     [Theory]
