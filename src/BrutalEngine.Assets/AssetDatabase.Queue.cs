@@ -168,7 +168,7 @@ public sealed partial class AssetDatabase
     private Result CheckRequest<T>(AssetId id)
         where T : class
     {
-        if (!_catalogue.TryGetValue(id, out CatalogueEntry source))
+        if (!TryFind(id, out CatalogueEntry source))
         {
             return DependencyWalk.NotFound(id);
         }

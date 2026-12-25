@@ -669,6 +669,9 @@ public sealed class AssetDatabaseTests : IDisposable
             case "Void UnmountPack(BrutalEngine.Assets.Packs.AssetPack)":
                 database.UnmountPack(valid ? _mounted : null!);
                 break;
+            case "Boolean get_IsDevelopmentMode()":
+                Assert.False(database.IsDevelopmentMode);
+                break;
             case "Boolean Contains(BrutalEngine.Assets.AssetId)":
                 Assert.True(database.Contains(AssetId.Parse(TestPacks.FirstId)));
                 break;

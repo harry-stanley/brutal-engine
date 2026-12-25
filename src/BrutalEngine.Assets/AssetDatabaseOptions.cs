@@ -2,6 +2,7 @@ using System;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Graphics;
+using BrutalEngine.Platform.Vfs;
 
 namespace BrutalEngine.Assets;
 
@@ -95,6 +96,38 @@ public sealed record AssetDatabaseOptions
     public GraphicsDevice? Graphics { get; init; }
 
     /// <summary>
+    /// The files that <see cref="Importer"/> reads, with the game's assets folder at <c>res://</c>. Nothing else reads them.
+    /// </summary>
+    /// <value>Needed with an <see cref="Importer"/>; <see langword="null"/> by default.</value>
+    public VirtualFileSystem? Files { get; init; }
+
+    /// <summary>
+    /// Makes assets from source files. Setting it is what turns development mode on (<see cref="AssetDatabase.IsDevelopmentMode"/>):
+    /// the database then knows the assets that the <c>.meta</c> sidecars at <c>res://</c> declare, besides those of the mounted
+    /// packs. The database never disposes the importer.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <see cref="AssetDatabase.Create"/> finds the sidecars and has the importer read them; none of them is looked for or read
+    /// later. A sidecar is a file whose name ends in <c>.meta</c> in lower case, beside the file it names, and names are
+    /// compared letter by letter on every system. A folder behind a link is one like any other.
+    /// </para>
+    /// <para>
+    /// What is wrong with a file stops neither <see cref="AssetDatabase.Create"/> nor the assets of the others. The log has an
+    /// error for each folder that can't be listed, each name that can't be part of a <see cref="VfsPath"/>, each sidecar that
+    /// has no file or a wrong ending, and each one that the importer can't read, also because it throws. The assets of these
+    /// aren't known. Files without a sidecar aren't assets, and one line tells how many there are.
+    /// </para>
+    /// <para>
+    /// An id that is declared more than once is logged too, and loading it fails with <see cref="ErrorKind.InvalidData"/>. An
+    /// id that a mounted pack has as well is loaded from its source.
+    /// </para>
+    /// <para>Loading an asset from its source isn't supported yet: it fails with <see cref="ErrorKind.Unsupported"/>.</para>
+    /// </remarks>
+    /// <value><see langword="null"/> by default: a database that knows only the assets of the mounted packs.</value>
+    public IAssetImporter? Importer { get; init; }
+
+    /// <summary>
     /// Throws if an option is missing or out of range; returns normally otherwise. Safe to call from any thread.
     /// </summary>
     /// <exception cref="ArgumentNullException"><see cref="Logger"/> is <see langword="null"/>. The message names it.</exception>
@@ -102,6 +135,7 @@ public sealed record AssetDatabaseOptions
     /// <see cref="MaxAssetBytes"/>, <see cref="WorkerCount"/> or <see cref="MaxInFlightBytes"/> is out of range. The message
     /// names it.
     /// </exception>
+    /// <exception cref="ArgumentException">There is an <see cref="Importer"/> and no <see cref="Files"/>.</exception>
     internal void Validate()
     {
         const string Parameter = "options";
@@ -124,6 +158,11 @@ public sealed record AssetDatabaseOptions
         if (MaxInFlightBytes < 1)
         {
             throw new ArgumentOutOfRangeException(Parameter, MaxInFlightBytes, "AssetDatabaseOptions.MaxInFlightBytes must be at least 1.");
+        }
+
+        if (Importer is not null && Files is null)
+        {
+            throw new ArgumentException("AssetDatabaseOptions.Files must not be null when there is an Importer.", Parameter);
         }
     }
 }
