@@ -422,6 +422,30 @@ public sealed class CookedStreamTests
         Assert.Equal((0, 0), (payload.Calls.Count, payload.Disposals));
     }
 
+    // Before the options are looked at, and before anything changes.
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(9f)]
+    public void SourceOfAnotherEngine_IsRefused(float pitch)
+    {
+        using PayloadStream payload = Stream(_payload, "");
+        using EngineRig rig = new(backend: new DecodingBackend());
+        using EngineRig other = new(backend: new DecodingBackend());
+        IAudioStreamSource source = rig.Engine.OpenStream(payload);
+        int allocations = other.Allocator.Allocations;
+
+        ArgumentException thrown = Assert.Throws<ArgumentException>(() => other.Engine.Play(source, new AudioPlayOptions { Pitch = pitch }));
+
+        Assert.Equal("source", thrown.ParamName);
+        Assert.Equal((0, 0, 0), (other.Engine.LiveVoices, other.Engine.VoicesRejected, other.Allocator.Allocations - allocations));
+        Assert.Empty(payload.Calls);
+
+        // It's still good for its own engine.
+        AudioVoice voice = rig.Engine.Play(source, new AudioPlayOptions());
+        _ = rig.RenderStreams(1_280);
+        Assert.Equal([Finished(voice, AudioFinishReason.Ended, 1_000)], rig.Events);
+    }
+
     // A stream that knows only arrays rents one as large as what it is asked for.
     [Theory]
     [InlineData("")]

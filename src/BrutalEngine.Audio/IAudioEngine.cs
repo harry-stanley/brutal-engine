@@ -223,7 +223,8 @@ public interface IAudioEngine : IDisposable
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="source"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">
-    /// This engine already plays <paramref name="source"/>, or its voice is over and it isn't disposed yet.
+    /// This engine already plays <paramref name="source"/>, or its voice is over and it isn't disposed yet. Or
+    /// <see cref="OpenStream"/> of another engine made it: only that one can play it.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// An option is outside the range its docs give, or is NaN; the message names it. Only the source can check the two frames

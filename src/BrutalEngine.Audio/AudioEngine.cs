@@ -331,6 +331,11 @@ public sealed class AudioEngine : IAudioEngine
             throw new ArgumentException("The engine already plays this source, or hasn't disposed it yet.", nameof(source));
         }
 
+        if (source is CookedStream cooked && cooked.Engine != this)
+        {
+            throw new ArgumentException("Another engine opened this source, and only that one can play it.", nameof(source));
+        }
+
         options.Validate();
         int bus = _buses.SlotForStream(options.Bus);
         if (_sources.FindStreamSlot() < 0)
