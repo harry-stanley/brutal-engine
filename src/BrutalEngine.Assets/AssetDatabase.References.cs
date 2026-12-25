@@ -140,8 +140,9 @@ public sealed partial class AssetDatabase
     /// <para>
     /// Nothing comes of a cancelled load. The call that takes its result logs no error for it, calls no loader but to release
     /// an object that was made all the same, with <see cref="AssetReleaseReason.Unloaded"/>, and then gives back the load's
-    /// references to the assets it depends on. Until then these stay loaded, and its pack can't be unmounted. A load of the
-    /// asset after it was cancelled is a new one, with another handle, and can run at the same time as the old one.
+    /// references to the assets it depends on. Until then these stay loaded, its pack can't be unmounted, and the loader of its
+    /// kind can't be unregistered. A load of the asset after it was cancelled is a new one, with another handle, and can run at
+    /// the same time as the old one.
     /// </para>
     /// <para>
     /// An exception that gets out of a load, from the pack's own stream or from a log call, reaches the caller of the call

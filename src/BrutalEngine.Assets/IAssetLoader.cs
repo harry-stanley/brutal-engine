@@ -28,8 +28,10 @@ namespace BrutalEngine.Assets;
 /// make that state safe for this.
 /// </para>
 /// <para>
-/// <b>Ownership.</b> The database holds a registered loader and never disposes it. It owns every object
-/// <see cref="Load"/> returns and passes each one to <see cref="Release"/> once; nothing else disposes them.
+/// <b>Ownership.</b> The database holds a registered loader until it's unregistered
+/// (<see cref="AssetDatabase.UnregisterLoader"/>), and never disposes it. It owns every object <see cref="Load"/> returns and
+/// passes each one to <see cref="Release"/> once; nothing else disposes them. A loader can
+/// only be unregistered once all its objects are released.
 /// </para>
 /// <para><b>Allocation.</b> Both methods may allocate: they run when assets load and unload, not every frame.</para>
 /// </remarks>
@@ -37,7 +39,7 @@ public interface IAssetLoader<T>
     where T : class
 {
     /// <summary>
-    /// The kind of asset this loader loads, the same on every read. A database takes one loader per kind; a kind a game
+    /// The kind of asset this loader loads, the same on every read. A database has one loader per kind at a time; a kind a game
     /// defines has a lower-case letter in its code (<see cref="AssetKind"/>).
     /// </summary>
     public AssetKind Kind { get; }

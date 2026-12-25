@@ -612,9 +612,9 @@ public sealed class AssetDatabaseTests : IDisposable
         Assert.True(valid ? own is null : own is ArgumentException, own?.ToString());
     }
 
-    // MountPack is given the pack that is mounted, and UnmountPack the one that isn't: what the database holds refuses
-    // both, but only after the thread and disposal. The exact type matters, because all three exceptions are
-    // InvalidOperationExceptions.
+    // MountPack is given the pack that is mounted, UnmountPack the one that isn't, and UnregisterLoader a kind without a loader:
+    // what the database holds refuses them, but only after the thread and disposal. The exact type matters, because all three
+    // exceptions are InvalidOperationExceptions.
     [Theory]
     [InlineData(nameof(AssetDatabase.MountPack), true, false)]
     [InlineData(nameof(AssetDatabase.MountPack), false, true)]
@@ -622,6 +622,9 @@ public sealed class AssetDatabaseTests : IDisposable
     [InlineData(nameof(AssetDatabase.UnmountPack), true, false)]
     [InlineData(nameof(AssetDatabase.UnmountPack), false, true)]
     [InlineData(nameof(AssetDatabase.UnmountPack), true, true)]
+    [InlineData(nameof(AssetDatabase.UnregisterLoader), true, false)]
+    [InlineData(nameof(AssetDatabase.UnregisterLoader), false, true)]
+    [InlineData(nameof(AssetDatabase.UnregisterLoader), true, true)]
     public void PackMembers_CheckThreadAndDisposalBeforeThePacks(string member, bool otherThread, bool disposed)
     {
         using AssetDatabase database = CreateWithPack();
@@ -650,6 +653,10 @@ public sealed class AssetDatabaseTests : IDisposable
             {
                 database.MountPack(_mounted).ThrowIfFailed();
             }
+            else if (member == nameof(AssetDatabase.UnregisterLoader))
+            {
+                database.UnregisterLoader(AssetKind.FromCode("hero"));
+            }
             else
             {
                 database.UnmountPack(_unmounted);
@@ -664,6 +671,12 @@ public sealed class AssetDatabaseTests : IDisposable
         {
             case "Void RegisterLoader[T](BrutalEngine.Assets.IAssetLoader`1[T])":
                 database.RegisterLoader(valid ? new TestLoader("hero") : null!);
+                break;
+            case "Void UnregisterLoader(BrutalEngine.Assets.AssetKind)":
+                database.UnregisterLoader(AssetKind.FromCode("lmap"));
+                break;
+            case "Boolean HasLoader(BrutalEngine.Assets.AssetKind)":
+                Assert.True(database.HasLoader(AssetKind.Bytes));
                 break;
             case "BrutalEngine.Core.Result MountPack(BrutalEngine.Assets.Packs.AssetPack)":
                 database.MountPack(valid ? _unmounted : null!).ThrowIfFailed();
@@ -786,6 +799,7 @@ public sealed class AssetDatabaseTests : IDisposable
     private AssetDatabase CreateWithPack()
     {
         AssetDatabase database = Create();
+        database.RegisterLoader(new MapLoader());
         database.MountPack(_mounted).ThrowIfFailed();
         database.MountPack(_inUse).ThrowIfFailed();
 
