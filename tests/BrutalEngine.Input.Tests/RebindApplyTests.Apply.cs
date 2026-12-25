@@ -93,9 +93,15 @@ public sealed partial class RebindApplyTests
     [InlineData("game: turn mouse-wheel:Y or key:T; run key:W; walk key:W", "turn 0 mouse-wheel:Y, turn 1 key:W, run 0 none, walk 0 none", "set turn 1 mouse-delta:X", "listen turn 1", "+W", "apply swap")]
     [InlineData("game: turn mouse-wheel:Y or key:T; tilt mouse-wheel:X or key:W", "turn 0 mouse-wheel:Y, turn 1 key:W, tilt 0 mouse-wheel:X, tilt 1 mouse-delta:X", "set turn 1 mouse-delta:X", "listen turn 1", "+W", "apply swap")]
 
+    // It takes the control although the player has left another part of it without one: the map's own binding decides.
+    [InlineData("game: jump key:Space; move axis2d=key:W,key:S,key:A,key:D", "jump 0 key:W, move 0 Up key:Space, move 0 Down key:S, move 0 Left none, move 0 Right key:D", "set move 0 Left none", "listen jump", "+W", "apply swap")]
+
     // The slot had the same control: the first conflict keeps it, and isn't a change of the player's, unlike the others.
     [InlineData("game: jump key:W; run key:W; walk key:W", "jump 0 key:W, run 0 key:W, walk 0 none", "listen jump", "+W", "apply swap")]
     [InlineData("game: jump key:W; run key:W; walk key:W", "jump 0 key:W, run 0 key:B, walk 0 none", "listen jump", "+W", "apply swap", "map game: jump key:A; run key:B; walk key:C")]
+
+    // Unbinding takes it from the first one all the same.
+    [InlineData("game: jump key:W; run key:W", "jump 0 key:W, run 0 none", "listen jump", "+W", "apply unbind")]
 
     // Between two parts of one composite.
     [InlineData("game: move axis2d=key:W,key:S,key:A,key:D", "move 0 Up key:S, move 0 Down key:W, move 0 Left key:A, move 0 Right key:D", "listen move 0 Up", "+S", "apply swap")]
