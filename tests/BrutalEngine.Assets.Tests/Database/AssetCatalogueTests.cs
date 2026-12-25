@@ -51,6 +51,13 @@ public sealed class AssetCatalogueTests : IDisposable
         _database.GetCatalogue(list);
         Assert.Equal([first, .. all, .. all], list);
 
+        // A refused unmount changes nothing.
+        AssetHandle<BytesAsset> used = _database.LoadNow<BytesAsset>(Id(3)).Value;
+        Assert.Throws<InvalidOperationException>(() => _database.UnmountPack(_pack));
+        Assert.Equal(7, _database.CatalogueCount);
+        _database.Release(used);
+        _database.ProcessCompletions();
+
         _database.UnmountPack(_pack);
         list.Clear();
         _database.GetCatalogue(list);

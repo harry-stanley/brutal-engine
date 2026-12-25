@@ -151,6 +151,30 @@ public sealed class AssetPathTests : IDisposable
         Assert.Equal([Id(3), Id(2), Id(1)], heroes.Calls.Select(call => call.Id));
     }
 
+    // Asset 1 has a source and asset 2 is in a pack. No warm-up: the first calls count too.
+    [Fact]
+    public void Load_OfALoadedAsset_DoesNotAllocate()
+    {
+        _rig.AddImport("a.png", Id(1), "BLOB", new byte[1]);
+        Create();
+        Mount("game.bepack", At(2, "b.bin"));
+        VfsPath[] paths = [SourceRig.Path("a.png"), SourceRig.Path("b.bin")];
+        AssetHandle<BytesAsset>[] loaded = [Database.LoadNow<BytesAsset>(Id(1)).Value, Database.LoadNow<BytesAsset>(Id(2)).Value];
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 1_000; i++)
+        {
+            foreach (VfsPath path in paths)
+            {
+                _ = Database.Load<BytesAsset>(path).Value;
+            }
+        }
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal((0, 1_001, 1_001), (allocated, Database.GetReferenceCount(loaded[0]), Database.GetReferenceCount(loaded[1])));
+    }
+
     // Asset 5 of the refused pack has the path of asset 8. With sources, neither of the two packs' entries is what the path leads to,
     // and asset 7 of the refused pack would be hidden.
     [Theory]
@@ -168,6 +192,7 @@ public sealed class AssetPathTests : IDisposable
         AssetPack mounted = Mount("mounted.bepack", At(8, "ui/b.png"));
         Mount("later.bepack", At(12, "later.png"));
         int count = Database.CatalogueCount;
+        int logged = _rig.Sink.Entries.Count;
         AssetPack refused = Open("refused.bepack", At(1, "new.png"), At(2, null), At(5, "ui/b.png"), At(6, "ui/z.png"), At(7, null));
 
         // The first in the order of the ids is named. An id that is there already comes before any path.
@@ -175,7 +200,12 @@ public sealed class AssetPathTests : IDisposable
         AssertRefused(
             Open("both.bepack", At(3, "ui/b.png"), At(12, "both.png")),
             $"both.bepack: the pack can't be mounted, because asset {Id(12)} is also in later.bepack, which is mounted");
-        Assert.Equal(count, Database.CatalogueCount);
+
+        // With sources, the only asset of this one would be hidden itself.
+        AssertRefused(
+            Open("hidden.bepack", At(7, "ui/z.png")),
+            "hidden.bepack: the pack can't be mounted, because path res://ui/z.png is also in other.bepack, which is mounted");
+        Assert.Equal((count, logged), (Database.CatalogueCount, _rig.Sink.Entries.Count));
         Assert.False(Database.Contains(Id(1)) || Database.TryResolve(SourceRig.Path("new.png"), out _));
         Assert.Throws<InvalidOperationException>(() => Database.UnmountPack(refused));
 

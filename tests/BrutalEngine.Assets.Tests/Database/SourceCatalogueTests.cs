@@ -286,6 +286,7 @@ public sealed partial class SourceCatalogueTests : IDisposable
         {
             Assert.Throws<InsufficientMemoryException>(() => unlogged.MountPack(pack));
             Assert.Equal(["BLOB", null], Kinds(unlogged, 1, 2));
+            Assert.Equal(1, unlogged.CatalogueCount);
         }
     }
 
