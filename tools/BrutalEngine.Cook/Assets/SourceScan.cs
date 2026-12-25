@@ -16,8 +16,15 @@ namespace BrutalEngine.Cook.Assets;
 /// <param name="Sources">The sources that can be imported or need a sidecar first, in the ordinal order of their paths.</param>
 /// <param name="Orphans">The sidecars that have no file, in that order. They weren't read.</param>
 /// <param name="Findings">What went wrong. After <see cref="CookFindings.Cancelled"/> the rest isn't complete.</param>
-internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyList<VfsPath> Orphans, CookFindings Findings)
+/// <param name="IsComplete">
+/// Whether every sidecar was seen. Not after a cancellation, a folder that couldn't be listed, is a link or has a name that a
+/// path can't hold, or a sidecar with such a name. There can be orphans then that aren't in the list.
+/// </param>
+internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyList<VfsPath> Orphans, CookFindings Findings, bool IsComplete)
 {
+    /// <summary>Says that a source isn't a file, or not any more.</summary>
+    internal const string NotFound = "it can't be found: it was deleted, or is a link whose target is missing or can't be reached";
+
     /// <summary>Walks the folder at <c>res://</c> and reads its sidecars. Nothing is written.</summary>
     /// <param name="files">The mounted folder. Each folder in it is listed once.</param>
     /// <param name="registry">The importers, frozen. No importer is asked anything.</param>
@@ -89,6 +96,7 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
         private readonly List<(VfsPath Source, VfsPath Sidecar)> _unread = [];
         private readonly List<(VfsPath Sidecar, AssetMeta Meta)> _parsed = [];
         private CookFindings _findings;
+        private bool _isComplete = true;
 
         public SourceScan Run(DiagnosticPrinter printer)
         {
@@ -100,7 +108,7 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
                 printer.Print(problem);
             }
 
-            return new SourceScan([.. InOrder(_sources, s => s.Path)], [.. InOrder(_orphans, o => o)], _findings);
+            return new SourceScan([.. InOrder(_sources, s => s.Path)], [.. InOrder(_orphans, o => o)], _findings, _isComplete);
         }
 
         /// <summary>Sorts by path. What has the same path keeps its order.</summary>
@@ -142,6 +150,7 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
                         }
                         else
                         {
+                            _isComplete = false;
                             ReportName(folder, name);
                         }
                     }
@@ -159,6 +168,7 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
             VfsEntryKind sidecar = siblings.GetValueOrDefault(name + Sidecar);
             if (PathIn(folder, name) is not { } path)
             {
+                _isComplete &= !IsSidecar(name);
                 if (IsSidecar(name) || sidecar == VfsEntryKind.File || IsClaimed(name))
                 {
                     ReportName(folder, name);
@@ -202,7 +212,7 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
             // First, so that no sidecar is made for a link that an editor uses as a lock and soon deletes.
             if (files.GetEntryKind(path).TryGetValue(out VfsEntryKind kind) && kind == VfsEntryKind.None)
             {
-                Report(path, "BEC1015", "it can't be found: it was deleted, or is a link whose target is missing or can't be reached");
+                Report(path, "BEC1015", NotFound);
             }
             else if (!VfsPath.TryParse($"{path}{Sidecar}", out VfsPath metaPath))
             {
@@ -354,14 +364,16 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
             }
 
             _findings |= CookFindings.Cancelled;
+            _isComplete = false;
             return true;
         }
 
-        private void ReportUnlisted(VfsPath folder, EngineError error) => Report(
-            folder,
-            "BEC1015",
-            error.Kind == ErrorKind.Unsupported ? error.Message : $"the folder can't be listed: {error.Message}",
-            folder.RelativePath.Length == 0 ? CookFindings.MissingInput : CookFindings.AssetErrors);
+        private void ReportUnlisted(VfsPath folder, EngineError error)
+        {
+            _isComplete = false;
+            string message = error.Kind == ErrorKind.Unsupported ? error.Message : $"the folder can't be listed: {error.Message}";
+            Report(folder, "BEC1015", message, folder.RelativePath.Length == 0 ? CookFindings.MissingInput : CookFindings.AssetErrors);
+        }
 
         private void ReportName(VfsPath folder, string name)
         {

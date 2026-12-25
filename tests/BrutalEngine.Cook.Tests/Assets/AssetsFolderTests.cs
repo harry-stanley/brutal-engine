@@ -52,6 +52,45 @@ public sealed class AssetsFolderTests : IDisposable
         }
     }
 
+    /// <summary>The refusals of <see cref="AssetsFolder.Mount"/>, and a folder that sidecars can be written into.</summary>
+    [Fact]
+    public void OpenForWriting()
+    {
+        foreach (string directory in (string[])["missing", "assets/hero.png"])
+        {
+            EngineError refusal = AssetsFolder.Mount(_temp.Combine(directory), verifyCase: false).Error;
+            Assert.Equal(refusal, AssetsFolder.OpenForWriting(_temp.Combine(directory)).Error);
+        }
+
+        MetaRig rig = new(AssetsFolder.OpenForWriting(_temp.Combine("assets")).Value);
+
+        Assert.Equal(["hero.png", "ui/button.png"], rig.Writer.CreateMissing(rig.Scan(), TestContext.Current.CancellationToken).Select(s => s.Path.RelativePath));
+        Assert.Equal(["hero.png", "hero.png.meta", "ui", "ui/button.png", "ui/button.png.meta"], Entries());
+        Assert.Equal(CookFindings.None, rig.Writer.Findings);
+    }
+
+    /// <summary>A folder that can be listed and not written: the others get their sidecars, and nothing half-done is left.</summary>
+    [Fact]
+    public void ReadOnlyFolder_IsReported()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no permissions of this kind.");
+        Assert.SkipWhen(Environment.IsPrivilegedProcess, "Running as root, which ignores POSIX permissions.");
+        MetaRig rig = new(AssetsFolder.OpenForWriting(_temp.Combine("assets")).Value);
+        ArchiveScratch.SetMode(_temp.Combine("assets/ui"), UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            Assert.Equal(["hero.png"], rig.Writer.CreateMissing(rig.Scan(), TestContext.Current.CancellationToken).Select(s => s.Path.RelativePath));
+        }
+        finally
+        {
+            ArchiveScratch.SetMode(_temp.Combine("assets/ui"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        Assert.StartsWith("assets/ui/button.png.meta: error BEC1016: it can't be written: 'ui/button.png.meta': ", rig.Lines[1], StringComparison.Ordinal);
+        Assert.Equal(CookFindings.OutputFailed, rig.Writer.Findings);
+        Assert.Equal(["hero.png", "hero.png.meta", "ui", "ui/button.png"], Entries());
+    }
+
     /// <summary>A link that leads nowhere, to itself and to a file. On Linux the first two exist as files too.</summary>
     [Theory]
     [InlineData("nowhere")]
@@ -216,6 +255,10 @@ public sealed class AssetsFolderTests : IDisposable
         Assert.Equal(["old.png.meta"], scan.Orphans.Select(o => o.RelativePath));
         Assert.Equal(before, Snapshot());
     }
+
+    /// <summary>The names in the folder, temporary files included.</summary>
+    private string[] Entries() =>
+        [.. Directory.EnumerateFileSystemEntries(_temp.Combine("assets"), "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 }).Select(e => Path.GetRelativePath(_temp.Combine("assets"), e).Replace('\\', '/')).Order(StringComparer.Ordinal)];
 
     private SourceScan Scan(string folder, ScanRig rig, bool locked = false) =>
         rig.Run(locked, AssetsFolder.Mount(_temp.Combine(folder), verifyCase: false).Value);
