@@ -375,6 +375,7 @@ public sealed class StreamPlayTests
                 int blocks = rig.EngineMemory.LiveAllocationCount;
                 AudioClip clip = rig.Clip(700);
                 List<Played> played = [];
+                int waiting = 0;
                 foreach ((int step, int number) in steps)
                 {
                     Played? some = played.Count == 0 ? null : played[^(1 + (number % Math.Min(4, played.Count)))];
@@ -407,6 +408,12 @@ public sealed class StreamPlayTests
                             break;
                     }
 
+                    // 76 events fit between two updates. A step brings two at most, and the voices from before seven more.
+                    if (++waiting == 30)
+                    {
+                        Update();
+                    }
+
                     // No source is disposed under a voice that still plays.
                     Assert.All(played, one => Assert.False(rig.Engine.IsPlaying(one.Voice) && one.Source?.Disposals > 0));
                 }
@@ -425,6 +432,7 @@ public sealed class StreamPlayTests
 
                 void Update()
                 {
+                    waiting = 0;
                     rig.Engine.Update();
                     foreach (AudioEvent e in rig.Engine.Events)
                     {
