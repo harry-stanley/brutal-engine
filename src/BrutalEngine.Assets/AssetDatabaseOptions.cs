@@ -36,6 +36,30 @@ public sealed record AssetDatabaseOptions
     public int WorkerCount { get; init; } = 1;
 
     /// <summary>
+    /// How many bytes the loads that worker threads have started may hold together. A worker doesn't start a load that would
+    /// take them past this while others hold any: it waits until <see cref="AssetDatabase.ProcessCompletions"/> has taken
+    /// results. So a game can queue a whole level at once, without its content filling the memory until the next frame.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// An asset counts the bytes it takes in its pack and its uncompressed bytes, both also when it's stored uncompressed, from
+    /// when a worker starts its load until the call that takes the result is done with it. That is so for a load that fails
+    /// too, and for one that was cancelled meanwhile. An asset whose loader takes a stream
+    /// (<see cref="AssetContentMode.Stream"/>) counts 0, because nothing is read for it.
+    /// </para>
+    /// <para>
+    /// With nothing counted any load starts, so an asset that is larger than this still loads, and nothing starts beside it.
+    /// The order stays the same: while the next load doesn't fit, a smaller one behind it doesn't start either.
+    /// </para>
+    /// <para>
+    /// <see cref="AssetDatabase.LoadNow"/> never waits for this, and what it reads itself doesn't count. With a
+    /// <see cref="WorkerCount"/> of 0 this has no effect.
+    /// </para>
+    /// </remarks>
+    /// <value>At least 1; 67,108,864 (64 MiB) by default.</value>
+    public long MaxInFlightBytes { get; init; } = 64L << 20;
+
+    /// <summary>
     /// The graphics device that the database's loaders make their resources on. A loader whose traits set
     /// <see cref="AssetLoaderTraits.RecreateOnDeviceLoss"/>, such as <see cref="Loaders.TextureLoader"/>, can be registered
     /// only with a database that has one. The device belongs to the caller, who disposes it after the database.
@@ -75,7 +99,8 @@ public sealed record AssetDatabaseOptions
     /// </summary>
     /// <exception cref="ArgumentNullException"><see cref="Logger"/> is <see langword="null"/>. The message names it.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// <see cref="MaxAssetBytes"/> or <see cref="WorkerCount"/> is out of range. The message names it.
+    /// <see cref="MaxAssetBytes"/>, <see cref="WorkerCount"/> or <see cref="MaxInFlightBytes"/> is out of range. The message
+    /// names it.
     /// </exception>
     internal void Validate()
     {
@@ -94,6 +119,11 @@ public sealed record AssetDatabaseOptions
         if (WorkerCount is < 0 or > 8)
         {
             throw new ArgumentOutOfRangeException(Parameter, WorkerCount, "AssetDatabaseOptions.WorkerCount must be from 0 to 8.");
+        }
+
+        if (MaxInFlightBytes < 1)
+        {
+            throw new ArgumentOutOfRangeException(Parameter, MaxInFlightBytes, "AssetDatabaseOptions.MaxInFlightBytes must be at least 1.");
         }
     }
 }

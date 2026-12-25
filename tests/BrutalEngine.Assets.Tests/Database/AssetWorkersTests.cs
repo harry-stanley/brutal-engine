@@ -31,7 +31,7 @@ public sealed class AssetWorkersTests : IDisposable
         List<Thread> started = [];
         InsufficientMemoryException full = new();
 
-        Exception? thrown = Record.Exception(() => new AssetWorkers(3, thread =>
+        Exception? thrown = Record.Exception(() => new AssetWorkers(3, long.MaxValue, thread =>
         {
             if (started.Count == 2)
             {
@@ -61,7 +61,7 @@ public sealed class AssetWorkersTests : IDisposable
 
             return null;
         };
-        AssetWorkers workers = new(1, thread => thread.Start());
+        AssetWorkers workers = new(1, long.MaxValue, thread => thread.Start());
         AssetLoad[] loads = [.. Enumerable.Range(0, 5).Select(Create)];
         workers.Post(loads[0], (0, 0, 0));
         gate.WaitUntilHeld();
@@ -107,7 +107,7 @@ public sealed class AssetWorkersTests : IDisposable
                 gate.Hold();
             }
         };
-        AssetWorkers workers = new(1, thread => thread.Start());
+        AssetWorkers workers = new(1, long.MaxValue, thread => thread.Start());
         AssetLoad[] loads = [.. Enumerable.Range(0, 5).Select(Create)];
         workers.Post(loads[0], (0, 0, 0));
         gate.WaitUntilHeld();
@@ -140,7 +140,7 @@ public sealed class AssetWorkersTests : IDisposable
         using LoadGate gate = new();
         _heroes.OnCall = gate.Hold;
         List<Thread> threads = [];
-        AssetWorkers workers = new(2, thread =>
+        AssetWorkers workers = new(2, long.MaxValue, thread =>
         {
             threads.Add(thread);
             thread.Start();
@@ -178,7 +178,7 @@ public sealed class AssetWorkersTests : IDisposable
         using LoadGate gate = new();
         _heroes.OnCall = gate.Hold;
         Thread? worker = null;
-        AssetWorkers workers = new(1, thread =>
+        AssetWorkers workers = new(1, long.MaxValue, thread =>
         {
             worker = thread;
             thread.Start();

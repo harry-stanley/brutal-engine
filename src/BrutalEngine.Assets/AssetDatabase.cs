@@ -93,7 +93,7 @@ public sealed partial class AssetDatabase : IDisposable
         RegisterLoader(new BytesLoader());
 
         // Last, so that nothing after it can fail and leave threads behind. Only the registration comes later, which ends them.
-        Workers = options.WorkerCount == 0 ? null : new AssetWorkers(options.WorkerCount, static thread => thread.Start());
+        Workers = options.WorkerCount == 0 ? null : new AssetWorkers(options.WorkerCount, options.MaxInFlightBytes, static thread => thread.Start());
     }
 
     /// <summary>Creates a database. The calling thread owns it.</summary>
@@ -103,7 +103,8 @@ public sealed partial class AssetDatabase : IDisposable
     /// <paramref name="options"/> or its <see cref="AssetDatabaseOptions.Logger"/> is <see langword="null"/>.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// <see cref="AssetDatabaseOptions.MaxAssetBytes"/> or <see cref="AssetDatabaseOptions.WorkerCount"/> is out of its range.
+    /// <see cref="AssetDatabaseOptions.MaxAssetBytes"/>, <see cref="AssetDatabaseOptions.WorkerCount"/> or
+    /// <see cref="AssetDatabaseOptions.MaxInFlightBytes"/> is out of its range.
     /// </exception>
     /// <exception cref="WrongThreadException">
     /// The calling thread isn't the owner thread of <see cref="AssetDatabaseOptions.Graphics"/>.

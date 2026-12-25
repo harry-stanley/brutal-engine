@@ -141,7 +141,9 @@ public sealed partial class AssetDatabase
         }
         finally
         {
+            // Last, because until here the content may still be there.
             load.Cancellation!.Dispose();
+            Workers!.GiveBytesBack(load);
         }
     }
 

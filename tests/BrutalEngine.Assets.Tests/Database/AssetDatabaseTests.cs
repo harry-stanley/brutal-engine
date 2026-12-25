@@ -123,6 +123,30 @@ public sealed class AssetDatabaseTests : IDisposable
         Assert.Null(none.Workers);
     }
 
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(long.MaxValue, true)]
+    [InlineData(0, false)]
+    [InlineData(-1, false)]
+    [InlineData(long.MinValue, false)]
+    public void Create_MaxInFlightBytesRange(long bytes, bool isValid)
+    {
+        AssetDatabaseOptions options = new() { Logger = _logger };
+        Assert.Equal(67_108_864, options.MaxInFlightBytes);
+        AssetDatabase? database = null;
+
+        Exception? refused = Record.Exception(() => database = AssetDatabase.Create(options with { MaxInFlightBytes = bytes }).Value);
+
+        database?.Dispose();
+        Assert.Equal(isValid, refused is null);
+        if (!isValid)
+        {
+            ArgumentOutOfRangeException outOfRange = Assert.IsType<ArgumentOutOfRangeException>(refused);
+            Assert.Equal(("options", bytes), (outOfRange.ParamName, outOfRange.ActualValue));
+            Assert.StartsWith("AssetDatabaseOptions.MaxInFlightBytes must be at least 1.", outOfRange.Message, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public void RegisterLoader_Accepts()
     {

@@ -22,7 +22,8 @@ public sealed partial class AssetDatabase
     /// Loads an asset on the calling thread, after everything it depends on, and returns when it's loaded: reads its
     /// content from its pack, checks it, and gives it to the loader of its kind. An asset that is loaded already isn't read
     /// again, and one that is queued (<see cref="Load"/>) doesn't wait for its turn. What a worker thread has started isn't
-    /// loaded twice: this waits for it, unless that load was cancelled (<see cref="ProcessCompletions"/>).
+    /// loaded twice: this waits for it, unless that load was cancelled (<see cref="ProcessCompletions"/>). It never waits for
+    /// <see cref="AssetDatabaseOptions.MaxInFlightBytes"/>.
     /// </summary>
     /// <typeparam name="T">
     /// The type of the asset's object: exactly the one the loader of its kind is registered with, not a base type or an

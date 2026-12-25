@@ -33,6 +33,8 @@ BrutalEngine.Assets.AssetDatabaseOptions.Logger.get -> BrutalEngine.Core.Logging
 BrutalEngine.Assets.AssetDatabaseOptions.Logger.init -> void
 BrutalEngine.Assets.AssetDatabaseOptions.MaxAssetBytes.get -> long
 BrutalEngine.Assets.AssetDatabaseOptions.MaxAssetBytes.init -> void
+BrutalEngine.Assets.AssetDatabaseOptions.MaxInFlightBytes.get -> long
+BrutalEngine.Assets.AssetDatabaseOptions.MaxInFlightBytes.init -> void
 BrutalEngine.Assets.AssetDatabaseOptions.WorkerCount.get -> int
 BrutalEngine.Assets.AssetDatabaseOptions.WorkerCount.init -> void
 BrutalEngine.Assets.AssetHandle<T>

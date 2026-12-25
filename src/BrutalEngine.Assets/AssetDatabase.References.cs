@@ -119,7 +119,8 @@ public sealed partial class AssetDatabase
     /// </summary>
     /// <remarks>
     /// <para>
-    /// This never waits for a worker: a result that arrives during the call is taken by the next one. A loader that runs on
+    /// This never waits for a worker: a result that arrives during the call is taken by the next one. Taking results also makes
+    /// room for the loads that wait for <see cref="AssetDatabaseOptions.MaxInFlightBytes"/>. A loader that runs on
     /// the owner thread (<see cref="AssetLoadThread.OwnerThread"/>) is called here, with the bytes that a worker has read. An
     /// asset is <see cref="AssetState.Loaded"/> or <see cref="AssetState.Failed"/> once its result is taken. When it has
     /// failed, so has everything that waits for it. Then the assets whose dependencies are loaded now, and those queued since
@@ -259,6 +260,7 @@ public sealed partial class AssetDatabase
             // Only now, because the loader could read them until it returned.
             LetGoOfDependencies(record);
             load.Cancellation!.Dispose();
+            Workers!.GiveBytesBack(load);
         }
     }
 
@@ -361,6 +363,7 @@ public sealed partial class AssetDatabase
             {
                 Keep(load.Record!, load);
                 load.Cancellation!.Dispose();
+                Workers.GiveBytesBack(load);
             }
         }
 

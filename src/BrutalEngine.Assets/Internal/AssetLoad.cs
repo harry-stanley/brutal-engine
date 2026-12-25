@@ -84,6 +84,19 @@ internal sealed class AssetLoad(AssetPack pack, int index, LoaderSlot loader, Lo
     internal AssetLoadStage Stage { get; set; }
 
     /// <summary>
+    /// How many bytes it counts while it's on its way: the stored and the uncompressed length of its content, and 0 for a
+    /// loader that takes a stream, for which nothing is read.
+    /// </summary>
+    internal long Size { get; } =
+        loader.Traits.Content == AssetContentMode.Stream ? 0 : pack.GetEntry(index).StoredLength + pack.GetEntry(index).Length;
+
+    /// <summary>
+    /// How many bytes it counts now: its <see cref="Size"/> from when a worker starts it until its result is done with, and
+    /// otherwise 0. Only <see cref="AssetWorkers"/> changes it, under its lock.
+    /// </summary>
+    internal long InFlightBytes { get; set; }
+
+    /// <summary>
     /// Its node for the queue of the workers and for the list of results, made when it's handed over. Once it has come back,
     /// the node is empty, so that a queue which still has the node doesn't keep the load's object alive.
     /// </summary>
