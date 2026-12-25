@@ -41,7 +41,12 @@ BrutalEngine.Tilemaps.TileFrame.Tile.init -> void
 BrutalEngine.Tilemaps.TileFrame.TileFrame() -> void
 BrutalEngine.Tilemaps.TileFrame.TileFrame(int Tile, int DurationMs) -> void
 BrutalEngine.Tilemaps.TileLayer
+BrutalEngine.Tilemaps.TileLayer.Bounds.get -> BrutalEngine.Tilemaps.TileRect
+BrutalEngine.Tilemaps.TileLayer.Contains(BrutalEngine.Tilemaps.TileCoord cell) -> bool
+BrutalEngine.Tilemaps.TileLayer.GetTile(BrutalEngine.Tilemaps.TileCoord cell) -> BrutalEngine.Tilemaps.TileCell
+BrutalEngine.Tilemaps.TileLayer.GetValue(BrutalEngine.Tilemaps.TileCoord cell) -> int
 BrutalEngine.Tilemaps.TileLayer.Index.get -> int
+BrutalEngine.Tilemaps.TileLayer.IsBounded.get -> bool
 BrutalEngine.Tilemaps.TileLayer.Kind.get -> BrutalEngine.Tilemaps.TileLayerKind
 BrutalEngine.Tilemaps.TileLayer.Map.get -> BrutalEngine.Tilemaps.Tilemap!
 BrutalEngine.Tilemaps.TileLayer.Name.get -> string!
