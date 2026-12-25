@@ -51,6 +51,7 @@ public sealed partial class AssetDatabase
     /// <exception cref="InvalidOperationException">
     /// Called by a loader, while the database is calling it; or the asset has <see cref="int.MaxValue"/> references.
     /// </exception>
+#pragma warning disable RS0026 // Neither AssetId nor AssetRef<T> converts to the other, so a call whose first argument has a type can only mean one of the two overloads.
     public Result<AssetHandle<T>> Load<T>(AssetId id, AssetPriority priority = AssetPriority.Normal)
         where T : class
     {
@@ -79,6 +80,45 @@ public sealed partial class AssetDatabase
 
         TakeReference(record);
         return new AssetHandle<T>(record.Handle);
+    }
+
+    /// <summary>
+    /// Queues the asset that a reference names, as <see cref="Load{T}(AssetId, AssetPriority)"/> does with
+    /// <see cref="AssetRef{T}.Id"/>.
+    /// </summary>
+    /// <typeparam name="T">The type of the asset's object.</typeparam>
+    /// <param name="reference">The reference. It is only read: the count is the asset's, as for a load by id.</param>
+    /// <param name="priority">As for <see cref="Load{T}(AssetId, AssetPriority)"/>.</param>
+    /// <returns>As for <see cref="Load{T}(AssetId, AssetPriority)"/>.</returns>
+    /// <remarks>Allocates as <see cref="Load{T}(AssetId, AssetPriority)"/> does.</remarks>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="reference"/> is none (<see cref="AssetRef{T}.IsNone"/>). A none id, which no pack has, returns an
+    /// error instead.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="priority"/> isn't a defined value.</exception>
+    /// <exception cref="InvalidOperationException">As for <see cref="Load{T}(AssetId, AssetPriority)"/>.</exception>
+    public Result<AssetHandle<T>> Load<T>(AssetRef<T> reference, AssetPriority priority = AssetPriority.Normal)
+        where T : class
+    {
+        ThrowIfUnchangeable("AssetDatabase.Load");
+        ThrowIfNone(reference);
+        return Load<T>(reference.Id, priority);
+    }
+#pragma warning restore RS0026
+
+    /// <summary>The check of a load by reference, here and in a group: loading nothing is the caller's mistake.</summary>
+    /// <typeparam name="T">The type of the asset's object.</typeparam>
+    /// <param name="reference">The reference.</param>
+    /// <exception cref="ArgumentException"><paramref name="reference"/> is none.</exception>
+    internal static void ThrowIfNone<T>(AssetRef<T> reference)
+        where T : class
+    {
+        if (reference.IsNone)
+        {
+            throw new ArgumentException($"The reference is {reference}, which names no asset.", nameof(reference));
+        }
     }
 
     /// <summary>Gets whether an asset is still loading, loaded, or failed. Allocates nothing.</summary>

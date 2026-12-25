@@ -47,10 +47,11 @@ namespace BrutalEngine.Assets;
 /// <para>
 /// <b>Loaders.</b> While the database calls a loader's <see cref="IAssetLoader{T}.Load"/> or
 /// <see cref="IAssetLoader{T}.Release"/> on its owner thread, the members that change it throw <see cref="InvalidOperationException"/>:
-/// <see cref="Load{T}(AssetId, AssetPriority)"/>, <see cref="LoadNow"/>, <see cref="AddReference"/>, <see cref="Release"/>,
-/// <see cref="ProcessCompletions"/>, <see cref="RegisterLoader"/>, <see cref="MountPack"/>, <see cref="UnmountPack"/>,
-/// <see cref="CreateGroup"/> and <see cref="Dispose"/>, and a group's
-/// <see cref="AssetGroup.Load{T}(AssetId, AssetPriority)"/> and <see cref="AssetGroup.Dispose"/>. The others work. In a
+/// <see cref="Load{T}(AssetId, AssetPriority)"/> and <see cref="Load{T}(AssetRef{T}, AssetPriority)"/>,
+/// <see cref="LoadNow"/>, <see cref="AddReference"/>, <see cref="Release"/>, <see cref="ProcessCompletions"/>,
+/// <see cref="RegisterLoader"/>, <see cref="MountPack"/>, <see cref="UnmountPack"/>, <see cref="CreateGroup"/> and
+/// <see cref="Dispose"/>, and a group's <see cref="AssetGroup.Load{T}(AssetId, AssetPriority)"/>,
+/// <see cref="AssetGroup.Load{T}(AssetRef{T}, AssetPriority)"/> and <see cref="AssetGroup.Dispose"/>. The others work. In a
 /// <c>Release</c> that <see cref="Dispose"/> calls, no member of the database works, and its groups have ended. All this
 /// also goes for what a loader has registered with its <see cref="AssetLoadContext.CancellationToken"/>.
 /// </para>

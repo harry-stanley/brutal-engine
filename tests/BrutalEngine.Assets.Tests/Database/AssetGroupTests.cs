@@ -241,6 +241,8 @@ public sealed class AssetGroupTests : IDisposable
         // The group is what's disposed for its user, whoever did it. That comes before the arguments.
         ObjectDisposedException ended = Assert.Throws<ObjectDisposedException>(() => group.Load<Hero>(Id(2), (AssetPriority)9));
         Assert.Equal(typeof(AssetGroup).FullName, ended.ObjectName);
+        ended = Assert.Throws<ObjectDisposedException>(() => group.Load(default(AssetRef<Hero>)));
+        Assert.Equal(typeof(AssetGroup).FullName, ended.ObjectName);
         Assert.Equal((0, 0, 0, true), Counts(group));
         Assert.Equal("level", group.Name);
         Assert.Null(Record.Exception(group.Dispose));
@@ -582,6 +584,9 @@ public sealed class AssetGroupTests : IDisposable
                 break;
             case "BrutalEngine.Core.Result`1[BrutalEngine.Assets.AssetHandle`1[T]] Load[T](BrutalEngine.Assets.AssetId, BrutalEngine.Assets.AssetPriority)":
                 group.Load<Hero>(Id(valid ? 1 : 99), (AssetPriority)(valid ? 1 : 9)).ToResult().ThrowIfFailed();
+                break;
+            case "BrutalEngine.Core.Result`1[BrutalEngine.Assets.AssetHandle`1[T]] Load[T](BrutalEngine.Assets.AssetRef`1[T], BrutalEngine.Assets.AssetPriority)":
+                group.Load(new AssetRef<Hero>(valid ? Id(1) : default), (AssetPriority)(valid ? 1 : 9)).ToResult().ThrowIfFailed();
                 break;
             case "Int32 get_Count()":
                 int count = group.Count;

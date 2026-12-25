@@ -135,12 +135,11 @@ public sealed class AssetGroup : IDisposable
     /// Called by a loader, while the database is calling it; or the asset has <see cref="int.MaxValue"/> references. The group
     /// is as it was.
     /// </exception>
+#pragma warning disable RS0026 // Neither AssetId nor AssetRef<T> converts to the other, so a call whose first argument has a type can only mean one of the two overloads.
     public Result<AssetHandle<T>> Load<T>(AssetId id, AssetPriority priority = AssetPriority.Normal)
         where T : class
     {
-        _database.ThrowIfWrongThread("AssetGroup.Load");
-        ObjectDisposedException.ThrowIf(HasEnded, this);
-        _database.ThrowIfLoaderRuns("AssetGroup.Load");
+        ThrowIfLoadIsRefused();
 
         // What can run out of memory here comes first, so that no reference is left over. The list's doubling sets both.
         _handles.EnsureCapacity(_handles.Count + 1);
@@ -168,6 +167,31 @@ public sealed class AssetGroup : IDisposable
 
         return loaded;
     }
+
+    /// <summary>
+    /// Queues the asset that a reference names, and adds it to the group, as <see cref="Load{T}(AssetId, AssetPriority)"/>
+    /// does with <see cref="AssetRef{T}.Id"/>.
+    /// </summary>
+    /// <typeparam name="T">The type of the asset's object.</typeparam>
+    /// <param name="reference">The reference. The group keeps the asset, not this value.</param>
+    /// <param name="priority">As for <see cref="Load{T}(AssetId, AssetPriority)"/>.</param>
+    /// <returns>As for <see cref="Load{T}(AssetId, AssetPriority)"/>.</returns>
+    /// <remarks>Allocates as <see cref="Load{T}(AssetId, AssetPriority)"/> does.</remarks>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The group is disposed, or its database is.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="reference"/> is none (<see cref="AssetRef{T}.IsNone"/>). The group is as it was.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="priority"/> isn't a defined value.</exception>
+    /// <exception cref="InvalidOperationException">As for <see cref="Load{T}(AssetId, AssetPriority)"/>.</exception>
+    public Result<AssetHandle<T>> Load<T>(AssetRef<T> reference, AssetPriority priority = AssetPriority.Normal)
+        where T : class
+    {
+        ThrowIfLoadIsRefused();
+        AssetDatabase.ThrowIfNone(reference);
+        return Load<T>(reference.Id, priority);
+    }
+#pragma warning restore RS0026
 
     /// <summary>
     /// Ends the group: gives its references back, the one of the last asset first. An asset without references is unloaded by
@@ -232,5 +256,13 @@ public sealed class AssetGroup : IDisposable
         }
 
         return count;
+    }
+
+    // What both overloads of Load check first, in this order.
+    private void ThrowIfLoadIsRefused()
+    {
+        _database.ThrowIfWrongThread("AssetGroup.Load");
+        ObjectDisposedException.ThrowIf(HasEnded, this);
+        _database.ThrowIfLoaderRuns("AssetGroup.Load");
     }
 }

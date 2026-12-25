@@ -16,6 +16,7 @@ BrutalEngine.Assets.AssetDatabase.GetId<T>(BrutalEngine.Assets.AssetHandle<T!> h
 BrutalEngine.Assets.AssetDatabase.GetReferenceCount<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> int
 BrutalEngine.Assets.AssetDatabase.GetState<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> BrutalEngine.Assets.AssetState
 BrutalEngine.Assets.AssetDatabase.Load<T>(BrutalEngine.Assets.AssetId id, BrutalEngine.Assets.AssetPriority priority = BrutalEngine.Assets.AssetPriority.Normal) -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetHandle<T!>>
+BrutalEngine.Assets.AssetDatabase.Load<T>(BrutalEngine.Assets.AssetRef<T!> reference, BrutalEngine.Assets.AssetPriority priority = BrutalEngine.Assets.AssetPriority.Normal) -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetHandle<T!>>
 BrutalEngine.Assets.AssetDatabase.LoadNow<T>(BrutalEngine.Assets.AssetId id) -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetHandle<T!>>
 BrutalEngine.Assets.AssetDatabase.MountPack(BrutalEngine.Assets.Packs.AssetPack! pack) -> BrutalEngine.Core.Result
 BrutalEngine.Assets.AssetDatabase.ProcessCompletions() -> void
@@ -45,6 +46,7 @@ BrutalEngine.Assets.AssetGroup.Dispose() -> void
 BrutalEngine.Assets.AssetGroup.FailedCount.get -> int
 BrutalEngine.Assets.AssetGroup.IsComplete.get -> bool
 BrutalEngine.Assets.AssetGroup.Load<T>(BrutalEngine.Assets.AssetId id, BrutalEngine.Assets.AssetPriority priority = BrutalEngine.Assets.AssetPriority.Normal) -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetHandle<T!>>
+BrutalEngine.Assets.AssetGroup.Load<T>(BrutalEngine.Assets.AssetRef<T!> reference, BrutalEngine.Assets.AssetPriority priority = BrutalEngine.Assets.AssetPriority.Normal) -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetHandle<T!>>
 BrutalEngine.Assets.AssetGroup.LoadedCount.get -> int
 BrutalEngine.Assets.AssetGroup.Name.get -> string!
 BrutalEngine.Assets.AssetHandle<T>

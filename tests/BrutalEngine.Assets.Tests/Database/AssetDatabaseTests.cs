@@ -681,6 +681,10 @@ public sealed class AssetDatabaseTests : IDisposable
             case "BrutalEngine.Core.Result`1[BrutalEngine.Assets.AssetHandle`1[T]] Load[T](BrutalEngine.Assets.AssetId, BrutalEngine.Assets.AssetPriority)":
                 Assert.Equal(_loaded, database.Load<BytesAsset>(AssetId.Parse(TestPacks.ThirdId), (AssetPriority)(valid ? 1 : 2)).Value);
                 break;
+            case "BrutalEngine.Core.Result`1[BrutalEngine.Assets.AssetHandle`1[T]] Load[T](BrutalEngine.Assets.AssetRef`1[T], BrutalEngine.Assets.AssetPriority)":
+                AssetRef<BytesAsset> reference = new(AssetId.Parse(TestPacks.ThirdId));
+                Assert.Equal(_loaded, database.Load(valid ? reference : default, (AssetPriority)(valid ? 1 : 2)).Value);
+                break;
             case "BrutalEngine.Assets.AssetState GetState[T](BrutalEngine.Assets.AssetHandle`1[T])":
                 Assert.Equal(AssetState.Loaded, database.GetState(valid ? _loaded : default));
                 break;
