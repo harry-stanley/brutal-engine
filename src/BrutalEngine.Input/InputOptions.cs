@@ -41,7 +41,7 @@ public sealed record InputOptions
 
     /// <summary>
     /// The logger the service writes to, under the category <c>Input</c>: which of the player's changes
-    /// <see cref="InputService.SetMap"/> has dropped. Not owned.
+    /// <see cref="InputService.SetMap"/> has dropped, and what <see cref="UserBindingsFile.Load"/> couldn't use. Not owned.
     /// </summary>
     /// <value>Default, <see langword="null"/>: nothing is logged.</value>
     public Logger? Logger { get; init; }

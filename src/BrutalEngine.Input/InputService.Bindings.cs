@@ -59,7 +59,9 @@ public sealed partial class InputService
     /// ones below get back while it is down does nothing there until it has been released and pressed again.
     /// </para>
     /// <para>
-    /// An operation of <see cref="StartRebind"/> goes on, whether it listens or has completed. Allocates.
+    /// An operation of <see cref="StartRebind"/> goes on, whether it listens or has completed. An entry of
+    /// <see cref="ApplyUserBindings"/> that the map couldn't take is no longer kept when it is one of this slot
+    /// (<see cref="GetUserBindings"/>). Allocates.
     /// </para>
     /// </remarks>
     /// <param name="slot">A slot of an action of the current map.</param>
@@ -73,8 +75,8 @@ public sealed partial class InputService
     /// changed.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// The service has 4,096 changed slots, the most that a player's bindings have, and this would be one more. Nothing has
-    /// changed.
+    /// The service has at least 4,096 changed slots, the most that a file of bindings has, and this would be one more. Nothing
+    /// has changed.
     /// </exception>
     public void SetBinding(BindingSlot slot, InputControl control)
     {
@@ -82,28 +84,32 @@ public sealed partial class InputService
         (string name, _) = FindChange(slot);
         BindingOverride change = new(name, slot.Binding, slot.Part, control);
         ThrowIf(BindingOverrides.ControlProblem(ActionTable.Find(_map.Definition, name)!, change), nameof(control));
-        UseOverrides(With([change]));
+        Change([change]);
     }
 
     /// <summary>
-    /// Takes back what <see cref="SetBinding"/> or <see cref="RebindOperation.Apply"/> changed in a slot: it has the map's
-    /// control again.
+    /// Takes back what <see cref="SetBinding"/>, <see cref="RebindOperation.Apply"/> or <see cref="ApplyUserBindings"/> changed in
+    /// a slot: it has the map's control again.
     /// </summary>
     /// <remarks>
     /// <para>
     /// A binding that was added has no control in the map, so it goes. When others were added after it, it stays without a
     /// control and still counts, so that those keep their index. Behind the map's own bindings an action has the added ones up
     /// to the last that is still changed: when that goes, those without a change right before it go too, and the next one to
-    /// add (<see cref="BindingSlot.Binding"/>) has a lower index. An added binding that <see cref="SetBinding"/> or
-    /// <see cref="RebindOperation.Apply"/> left without a control is a changed one.
+    /// add (<see cref="BindingSlot.Binding"/>) has a lower index. An added binding that one of those three has unbound is a
+    /// changed one, and one that is there only because a later one was added isn't.
     /// </para>
     /// <para>
     /// A slot that gets another control this way starts over as with <see cref="SetBinding"/>, and nothing else does. A slot
     /// that nobody has changed stays as it is. An operation of <see cref="StartRebind"/> goes on, whether it listens or has
     /// completed. Allocates.
     /// </para>
+    /// <para>
+    /// An entry of <see cref="ApplyUserBindings"/> for this slot that the map couldn't take is no longer kept
+    /// (<see cref="GetUserBindings"/>), also when nobody has changed the slot.
+    /// </para>
     /// </remarks>
-    /// <param name="slot">A slot of an action of the current map. The one that would add a binding does nothing.</param>
+    /// <param name="slot">A slot of an action of the current map. The one that would add a binding has no change to take back.</param>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ArgumentException">
     /// The slot's action id is default, or another service gave it out. The current map lacks the action, or the action has no
@@ -112,16 +118,20 @@ public sealed partial class InputService
     public void ResetBinding(BindingSlot slot)
     {
         _owner.ThrowIfNotCurrentThread("InputService.ResetBinding");
-        (_, int index) = FindChange(slot);
+        (string name, int index) = FindChange(slot);
+        UserBindingsEntry[] kept = KeptWithout([new(name, slot.Binding, slot.Part, default)]);
         if (index >= 0)
         {
             UseOverrides([.. _overrides[..index], .. _overrides[(index + 1)..]]);
         }
+
+        _keptEntries = kept;
     }
 
     /// <summary>
-    /// Takes back all that <see cref="SetBinding"/> and <see cref="RebindOperation.Apply"/> changed: every slot has the map's
-    /// control again, and the bindings that were added are gone.
+    /// Takes back all that <see cref="SetBinding"/>, <see cref="RebindOperation.Apply"/> and <see cref="ApplyUserBindings"/>
+    /// changed: every slot has the map's control again, and the bindings that were added are gone. So are the entries that
+    /// <see cref="GetUserBindings"/> has although the map couldn't take them.
     /// </summary>
     /// <remarks>
     /// The slots that get another control this way start over as with <see cref="SetBinding"/>, and nothing else does. An
@@ -135,6 +145,8 @@ public sealed partial class InputService
         {
             UseOverrides([]);
         }
+
+        _keptEntries = [];
     }
 
     /// <summary>
@@ -159,7 +171,7 @@ public sealed partial class InputService
         List<BindingOverride> all = [.. _overrides];
         foreach (BindingOverride change in changes)
         {
-            int index = all.FindIndex(known => known with { Control = change.Control } == change);
+            int index = all.FindIndex(known => IsSameSlot(known, change));
             if (index >= 0)
             {
                 all[index] = change;
@@ -177,6 +189,11 @@ public sealed partial class InputService
         return [.. all];
     }
 
+    private static bool IsSameSlot(BindingOverride one, BindingOverride other) => one with { Control = other.Control } == other;
+
+    private static string Describe(BindingOverride change) => FormattableString.Invariant(
+        $"'{InputMessageText.Quote(change.Action)}' binding {change.Binding}{(change.Part == CompositePart.None ? "" : $" part {change.Part}")}");
+
     private static void ThrowIf(FormattableString? problem, string paramName)
     {
         if (problem is not null)
@@ -188,8 +205,7 @@ public sealed partial class InputService
     // The names come from the maps before this one.
     private void LogDropped(BindingOverride[] dropped)
     {
-        string names = string.Join(", ", dropped.Take(MaxNamedChanges).Select(change =>
-            $"'{InputMessageText.Quote(change.Action)}' binding {change.Binding}{(change.Part == CompositePart.None ? "" : $" part {change.Part}")}"));
+        string names = string.Join(", ", dropped.Take(MaxNamedChanges).Select(Describe));
         string more = dropped.Length > MaxNamedChanges ? $" and {dropped.Length - MaxNamedChanges} more" : "";
         _log.Information($"Dropped the changed bindings that input map '{_map.Name}' can't take: {names}{more}.");
     }

@@ -305,6 +305,8 @@ public sealed partial class InputServiceTests
             "SetBinding(BindingSlot,InputControl)" => SetBinding(service, new(button.Id, 0, CompositePart.None)),
             "ResetBinding(BindingSlot)" => Run(() => service.ResetBinding(new(button.Id, 0, CompositePart.None))),
             "ResetBindings()" => Run(service.ResetBindings),
+            "GetUserBindings()" => service.GetUserBindings(),
+            "ApplyUserBindings(UserBindings)" => service.ApplyUserBindings(valid ? new("player", []) : null!),
             "GetContextAt(Int32)" => service.GetContextAt(valid ? 0 : -1),
             "get_Kind()" => view.Kind,
             "IsPressed(ButtonAction)" => view.IsPressed(button),

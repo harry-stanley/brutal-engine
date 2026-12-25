@@ -170,7 +170,7 @@ public sealed partial class InputService
             }
         }
 
-        UseOverrides(With(changes));
+        Change(changes);
         return conflicts;
 
         BindingOverride ChangeOf(BindingSlot slot, InputControl control) => new(_actions.NameOf(slot.Action.Slot), slot.Binding, slot.Part, control);
