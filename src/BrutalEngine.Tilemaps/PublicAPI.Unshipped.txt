@@ -145,6 +145,39 @@ BrutalEngine.Tilemaps.TileTransform.Diagonal = 4 -> BrutalEngine.Tilemaps.TileTr
 BrutalEngine.Tilemaps.TileTransform.FlipX = 1 -> BrutalEngine.Tilemaps.TileTransform
 BrutalEngine.Tilemaps.TileTransform.FlipY = 2 -> BrutalEngine.Tilemaps.TileTransform
 BrutalEngine.Tilemaps.TileTransform.None = 0 -> BrutalEngine.Tilemaps.TileTransform
+BrutalEngine.Tilemaps.Tilemap
+BrutalEngine.Tilemaps.Tilemap.ChunkSize.get -> int
+BrutalEngine.Tilemaps.Tilemap.Dispose() -> void
+BrutalEngine.Tilemaps.Tilemap.GetTileset(int index) -> BrutalEngine.Tilemaps.Tileset!
+BrutalEngine.Tilemaps.Tilemap.Name.get -> string!
+BrutalEngine.Tilemaps.Tilemap.PixelsPerUnit.get -> float
+BrutalEngine.Tilemaps.Tilemap.ReplaceTileset(int index, BrutalEngine.Tilemaps.Tileset! tileset) -> void
+BrutalEngine.Tilemaps.Tilemap.TileHeight.get -> int
+BrutalEngine.Tilemaps.Tilemap.TileWidth.get -> int
+BrutalEngine.Tilemaps.Tilemap.Tilemap(BrutalEngine.Tilemaps.TilemapOptions! options) -> void
+BrutalEngine.Tilemaps.Tilemap.TilesetCount.get -> int
+BrutalEngine.Tilemaps.TilemapOptions
+BrutalEngine.Tilemaps.TilemapOptions.<Clone>$() -> BrutalEngine.Tilemaps.TilemapOptions!
+BrutalEngine.Tilemaps.TilemapOptions.Equals(BrutalEngine.Tilemaps.TilemapOptions? other) -> bool
+BrutalEngine.Tilemaps.TilemapOptions.Storage.get -> BrutalEngine.Tilemaps.TilemapStorage!
+BrutalEngine.Tilemaps.TilemapOptions.Storage.init -> void
+BrutalEngine.Tilemaps.TilemapOptions.TileHeight.get -> int
+BrutalEngine.Tilemaps.TilemapOptions.TileHeight.init -> void
+BrutalEngine.Tilemaps.TilemapOptions.TileWidth.get -> int
+BrutalEngine.Tilemaps.TilemapOptions.TileWidth.init -> void
+BrutalEngine.Tilemaps.TilemapOptions.TilemapOptions() -> void
+BrutalEngine.Tilemaps.TilemapOptions.Tilesets.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Tilemaps.Tileset!>!
+BrutalEngine.Tilemaps.TilemapOptions.Tilesets.init -> void
+BrutalEngine.Tilemaps.TilemapStorage
+BrutalEngine.Tilemaps.TilemapStorage.<Clone>$() -> BrutalEngine.Tilemaps.TilemapStorage!
+BrutalEngine.Tilemaps.TilemapStorage.ChunkSize.get -> int
+BrutalEngine.Tilemaps.TilemapStorage.ChunkSize.init -> void
+BrutalEngine.Tilemaps.TilemapStorage.Equals(BrutalEngine.Tilemaps.TilemapStorage? other) -> bool
+BrutalEngine.Tilemaps.TilemapStorage.Name.get -> string!
+BrutalEngine.Tilemaps.TilemapStorage.Name.init -> void
+BrutalEngine.Tilemaps.TilemapStorage.PixelsPerUnit.get -> float
+BrutalEngine.Tilemaps.TilemapStorage.PixelsPerUnit.init -> void
+BrutalEngine.Tilemaps.TilemapStorage.TilemapStorage() -> void
 BrutalEngine.Tilemaps.Tileset
 BrutalEngine.Tilemaps.Tileset.Columns.get -> int
 BrutalEngine.Tilemaps.Tileset.GetDefinition(int tile) -> BrutalEngine.Tilemaps.TileDefinition?
@@ -204,6 +237,12 @@ override BrutalEngine.Tilemaps.TileLayerOptions.GetHashCode() -> int
 override BrutalEngine.Tilemaps.TileLayerOptions.ToString() -> string!
 override BrutalEngine.Tilemaps.TileLayerStyle.GetHashCode() -> int
 override BrutalEngine.Tilemaps.TileRect.GetHashCode() -> int
+override BrutalEngine.Tilemaps.TilemapOptions.Equals(object? obj) -> bool
+override BrutalEngine.Tilemaps.TilemapOptions.GetHashCode() -> int
+override BrutalEngine.Tilemaps.TilemapOptions.ToString() -> string!
+override BrutalEngine.Tilemaps.TilemapStorage.Equals(object? obj) -> bool
+override BrutalEngine.Tilemaps.TilemapStorage.GetHashCode() -> int
+override BrutalEngine.Tilemaps.TilemapStorage.ToString() -> string!
 override BrutalEngine.Tilemaps.TilesetOptions.Equals(object? obj) -> bool
 override BrutalEngine.Tilemaps.TilesetOptions.GetHashCode() -> int
 override BrutalEngine.Tilemaps.TilesetOptions.ToString() -> string!
@@ -224,6 +263,10 @@ static BrutalEngine.Tilemaps.TileLayerStyle.operator !=(BrutalEngine.Tilemaps.Ti
 static BrutalEngine.Tilemaps.TileLayerStyle.operator ==(BrutalEngine.Tilemaps.TileLayerStyle left, BrutalEngine.Tilemaps.TileLayerStyle right) -> bool
 static BrutalEngine.Tilemaps.TileRect.operator !=(BrutalEngine.Tilemaps.TileRect left, BrutalEngine.Tilemaps.TileRect right) -> bool
 static BrutalEngine.Tilemaps.TileRect.operator ==(BrutalEngine.Tilemaps.TileRect left, BrutalEngine.Tilemaps.TileRect right) -> bool
+static BrutalEngine.Tilemaps.TilemapOptions.operator !=(BrutalEngine.Tilemaps.TilemapOptions? left, BrutalEngine.Tilemaps.TilemapOptions? right) -> bool
+static BrutalEngine.Tilemaps.TilemapOptions.operator ==(BrutalEngine.Tilemaps.TilemapOptions? left, BrutalEngine.Tilemaps.TilemapOptions? right) -> bool
+static BrutalEngine.Tilemaps.TilemapStorage.operator !=(BrutalEngine.Tilemaps.TilemapStorage? left, BrutalEngine.Tilemaps.TilemapStorage? right) -> bool
+static BrutalEngine.Tilemaps.TilemapStorage.operator ==(BrutalEngine.Tilemaps.TilemapStorage? left, BrutalEngine.Tilemaps.TilemapStorage? right) -> bool
 static BrutalEngine.Tilemaps.Tileset.Create(BrutalEngine.Tilemaps.TilesetOptions! options) -> BrutalEngine.Tilemaps.Tileset!
 static BrutalEngine.Tilemaps.TilesetOptions.operator !=(BrutalEngine.Tilemaps.TilesetOptions? left, BrutalEngine.Tilemaps.TilesetOptions? right) -> bool
 static BrutalEngine.Tilemaps.TilesetOptions.operator ==(BrutalEngine.Tilemaps.TilesetOptions? left, BrutalEngine.Tilemaps.TilesetOptions? right) -> bool
