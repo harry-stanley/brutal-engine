@@ -11,7 +11,14 @@ namespace BrutalEngine.Tilemaps.Payload;
 /// The texts of one map payload, each checked and decoded once, however often it is named (docs/design/tilemaps.md,
 /// section 7).
 /// </summary>
-/// <remarks>One instance is for one load of one payload. Not thread-safe.</remarks>
+/// <remarks>
+/// <para>
+/// A small file could name one long text by many references that differ a little, and so grow into gigabytes. Therefore the
+/// lengths of all different references may add up to at most the size of the string table, and the decoded texts together
+/// have at most as many characters as the table has bytes.
+/// </para>
+/// <para>One instance is for one load of one payload. Not thread-safe.</para>
+/// </remarks>
 internal sealed class TilemapStrings
 {
     private const int MaxBytes = 65_536;
@@ -19,6 +26,9 @@ internal sealed class TilemapStrings
     // By offset and length. The hash of a tuple differs from process to process, so no file can choose references that all
     // have the same one.
     private readonly Dictionary<(int Offset, int Length), string> _texts = [];
+
+    // The lengths of the texts in the table.
+    private long _sum;
 
     /// <summary>Reads the text that a record names.</summary>
     /// <param name="payload">The payload, the same one for every call.</param>
@@ -34,11 +44,15 @@ internal sealed class TilemapStrings
     /// <list type="number">
     /// <item>The length is <paramref name="minBytes"/> to 65,536.</item>
     /// <item>The text ends inside the string table. For an empty text its offset does.</item>
+    /// <item>
+    /// The text and all different ones read before it are together at most as long as the string table. An empty text and
+    /// one that was read before add nothing.
+    /// </item>
     /// <item>The bytes are UTF-8. Half a character isn't. U+0000 is allowed.</item>
     /// </list>
     /// </returns>
     /// <remarks>
-    /// A failure changes nothing: reading the refused text again fails again. A text that was read
+    /// A failure changes nothing: the refused text doesn't count, and reading it again fails again. A text that was read
     /// before is returned without allocating.
     /// </remarks>
     public Result<string> Read(in TilemapPayload payload, ReadOnlySpan<byte> reference, int minBytes, in RecordName owner)
@@ -69,6 +83,12 @@ internal sealed class TilemapStrings
             return text;
         }
 
+        long sum = _sum + length;
+        if (sum > table.Length)
+        {
+            return owner.Invalid($"length {length} makes all different texts {sum} bytes long, expected at most {table.Length}, the size of the string table");
+        }
+
         ReadOnlySpan<byte> bytes = table.Slice((int)offset, (int)length);
         if (!Utf8.IsValid(bytes))
         {
@@ -77,6 +97,7 @@ internal sealed class TilemapStrings
 
         text = Encoding.UTF8.GetString(bytes);
         _texts.Add(key, text);
+        _sum = sum;
         return text;
     }
 }

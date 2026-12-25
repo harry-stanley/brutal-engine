@@ -1,9 +1,13 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using BrutalEngine.Core;
 using BrutalEngine.Tilemaps.Payload;
+using CsCheck;
 using Xunit;
+using Xunit.Sdk;
+using static BrutalEngine.Tilemaps.Tests.Payload.TilemapHeaderTests;
 using static BrutalEngine.Tilemaps.Tests.Payload.TilemapPayloadBuilder;
 
 namespace BrutalEngine.Tilemaps.Tests.Payload;
@@ -11,6 +15,8 @@ namespace BrutalEngine.Tilemaps.Tests.Payload;
 /// <summary>The texts of a cooked map (docs/design/tilemaps.md, section 7).</summary>
 public sealed class TilemapStringsTests
 {
+    private const ulong Seed = 0x5EED_1019;
+
     private static readonly RecordName _owner = new(TilemapTable.Layers, 3, "name");
 
     /// <summary>Texts as bytes, a reference and the text it gives.</summary>
@@ -75,6 +81,37 @@ public sealed class TilemapStringsTests
         { [.. "ground"u8], 7, 0, 1, "length 0, expected 1 to 65536" },
     };
 
+    /// <summary>The size of the string table, references of an offset and a length, and the last one's message or none.</summary>
+    public static TheoryData<int, uint[], string?> Sums => new()
+    {
+        // Exactly the table, in order, in reverse, and by texts that lie over each other.
+        { 6, [0, 3, 3, 3], null },
+        { 6, [3, 3, 0, 3], null },
+        { 6, [0, 3, 0, 2, 0, 1], null },
+        { 6, [0, 3, 1, 3], null },
+
+        // One byte more: the same offset, the same length, the same end.
+        { 6, [0, 6, 0, 1], "length 1 makes all different texts 7 bytes long, expected at most 6, the size of the string table" },
+        { 6, [0, 2, 1, 2, 2, 3], "length 3 makes all different texts 7 bytes long, expected at most 6, the size of the string table" },
+        { 6, [0, 5, 4, 2], "length 2 makes all different texts 7 bytes long, expected at most 6, the size of the string table" },
+        { 6, [0, 6, 0, 5], "length 5 makes all different texts 11 bytes long, expected at most 6, the size of the string table" },
+
+        // One that was read before adds nothing, nor does an empty one.
+        { 6, [0, 3, 0, 3, 0, 3, 3, 3, 3, 3, 0, 3], null },
+        { 6, [0, 6, 0, 0, 3, 0, 6, 0], null },
+        { 6, [0, 0, 6, 0, 0, 6], null },
+
+        // Past 8 and past 16 bits.
+        { 300, [0, 255, 1, 45], null },
+        { 300, [0, 257, 0, 1], null },
+        { 300, [0, 255, 1, 46], "length 46 makes all different texts 301 bytes long, expected at most 300, the size of the string table" },
+        { 140_000, [0, 65_536, 65_536, 65_536, 131_072, 8_928], null },
+        { 140_000, [0, 65_536, 65_536, 65_536, 1, 8_929], "length 8929 makes all different texts 140001 bytes long, expected at most 140000, the size of the string table" },
+
+        // Its range is wrong as well, which comes first.
+        { 6, [0, 6, 1, 6], "length 6 from offset 1 ends at 7, expected at most 6, the size of the string table" },
+    };
+
     // The reference is read in one piece with what follows it in a record.
     [Theory]
     [MemberData(nameof(ValidNames))]
@@ -122,6 +159,48 @@ public sealed class TilemapStringsTests
         AssertFails(message, new TilemapStrings().Read(payload, Pair(offset, length), minBytes, _owner));
     }
 
+    [Theory]
+    [MemberData(nameof(Sums))]
+    public void OverlappingTexts_Fail(int size, uint[] references, string? message)
+    {
+        TilemapPayload payload = WithTexts(Letters(size));
+        TilemapStrings strings = new();
+        Result<string> last = "";
+        for (int i = 0; i < references.Length; i += 2)
+        {
+            Assert.True(last.IsSuccess, last.ToString());
+            last = strings.Read(payload, Pair(references[i], references[i + 1]), 0, _owner);
+        }
+
+        if (message is null)
+        {
+            Assert.Equal((int)references[^1], last.Value.Length);
+        }
+        else
+        {
+            AssertFails(message, last);
+        }
+    }
+
+    // C3 begins a character that never comes. A refused text doesn't count, and it isn't known afterwards.
+    [Fact]
+    public void Read_AfterARefusedText_GoesOn()
+    {
+        const string Broken = "length 1 from offset 0 has bytes that aren't valid UTF-8";
+        TilemapPayload payload = WithTexts([0xC3, .. "abc"u8]);
+        TilemapStrings strings = new();
+
+        AssertFails(Broken, strings.Read(payload, Pair(0, 1), 1, _owner));
+        AssertFails(Broken, strings.Read(payload, Pair(0, 1), 1, _owner));
+        Assert.Equal("abc", strings.Read(payload, Pair(1, 3), 1, _owner).Value);
+
+        // One byte is left: enough for the broken text, whose own mistake is named, and not for two bytes, whose sum is.
+        AssertFails(Broken, strings.Read(payload, Pair(0, 1), 1, _owner));
+        AssertFails("length 2 makes all different texts 5 bytes long, expected at most 4, the size of the string table", strings.Read(payload, Pair(0, 2), 1, _owner));
+        Assert.Equal("a", strings.Read(payload, Pair(1, 1), 1, _owner).Value);
+        AssertFails("length 1 makes all different texts 5 bytes long, expected at most 4, the size of the string table", strings.Read(payload, Pair(2, 1), 1, _owner));
+    }
+
     [Fact]
     public void Read_KnownText_ChecksItsLeastLength()
     {
@@ -154,6 +233,79 @@ public sealed class TilemapStringsTests
 
         static int ReadBoth(TilemapStrings strings, in TilemapPayload payload, byte[] name, byte[] empty) =>
             strings.Read(payload, name, 1, _owner).Value.Length + strings.Read(payload, empty, 0, _owner).Value.Length;
+    }
+
+    // A second reader, from the note: it keeps the accepted references in a set and decodes with an exception for bad bytes.
+    [Fact]
+    public void AnyReferences_AgreeWithTheNote()
+    {
+        byte[][] pieces = [[0x61], [0], [0xC3, 0xA9], [0xE7, 0x95, 0x8C], [0xF0, 0x9F, 0x98, 0x80], [0xC3], [0xFF], [0xED, 0xA0, 0x80]];
+        UTF8Encoding strict = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+        Dictionary<string, int> reached = [];
+        for (uint stream = 0; stream < 20_000; stream++)
+        {
+            PCG pcg = new(stream, Seed);
+            byte[] texts = [.. Enumerable.Range(0, Next(pcg, 7)).SelectMany(_ => pieces[Next(pcg, Next(pcg, 2) == 0 ? 2 : pieces.Length)])];
+            TilemapPayload payload = WithTexts(texts);
+            TilemapStrings strings = new();
+            HashSet<(uint, uint)> known = [];
+            long sum = 0;
+            for (int i = 0; i < 12; i++)
+            {
+                uint offset = Next(pcg, 20) == 0 ? uint.MaxValue : (uint)Next(pcg, texts.Length + 2);
+                uint length = Next(pcg, 20) == 0 ? uint.MaxValue - (uint)Next(pcg, 2) : (uint)Next(pcg, 5);
+                int minBytes = Next(pcg, 2);
+
+                Result<string> read = strings.Read(payload, Pair(offset, length), minBytes, _owner);
+
+                string expected = Expected(offset, length, minBytes);
+                reached[expected] = reached.GetValueOrDefault(expected) + 1;
+                bool same = expected == "text"
+                    ? read.TryGetValue(out string? text) && text == strict.GetString(texts, (int)offset, (int)length)
+                    : read.TryGetError(out EngineError error) && error.Kind == ErrorKind.InvalidData && error.Message.Contains(expected, StringComparison.Ordinal);
+                if (!same)
+                {
+                    throw new XunitException($"PCG stream {stream} (seed 0x{Seed:X}), reference {i} ({offset}, {length}): expected {expected}, got {read} for {Convert.ToHexString(texts)}");
+                }
+
+                if (expected == "text" && length > 0 && known.Add((offset, length)))
+                {
+                    sum += length;
+                }
+            }
+
+            string Expected(uint offset, uint length, int minBytes)
+            {
+                if (length < minBytes || length > 65_536)
+                {
+                    return "expected " + minBytes;
+                }
+
+                if (offset + (long)length > texts.Length)
+                {
+                    return " ends at ";
+                }
+
+                if (length > 0 && !known.Contains((offset, length)) && sum + length > texts.Length)
+                {
+                    return " makes all ";
+                }
+
+                try
+                {
+                    _ = strict.GetString(texts, (int)offset, (int)length);
+                    return "text";
+                }
+                catch (DecoderFallbackException)
+                {
+                    return "UTF-8";
+                }
+            }
+        }
+
+        string reach = string.Join(", ", reached);
+        TestContext.Current.TestOutputHelper?.WriteLine(reach);
+        Assert.True(reached.Count == 6 && reached.Values.Min() >= 1_000, reach);
     }
 
     private static byte[] Letters(int count) => [.. Enumerable.Repeat((byte)'a', count)];
