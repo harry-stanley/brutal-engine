@@ -131,9 +131,10 @@ public readonly ref struct AssetLoadContext
     /// </para>
     /// <para>
     /// What a loader registers with the token runs on the database's owner thread, inside <see cref="AssetDatabase.Dispose"/>,
-    /// while the loader may still be at work on its own. It can't use the database, and an exception from it is logged. A
-    /// loader disposes such a registration before it returns: the token can be cancelled after that too, as long as the result
-    /// isn't taken. It doesn't use the token itself after the call.
+    /// while the loader may still be at work on its own. It can't use the database, and an exception from it is logged. When
+    /// the token is cancelled already, it runs at once instead, on the loader's own thread, and an exception from it comes out
+    /// of the call that registers it. A loader disposes such a registration before it returns: the token can be cancelled
+    /// after that too, as long as the result isn't taken. It doesn't use the token itself after the call.
     /// </para>
     /// <para>
     /// Nothing can cancel a load while its loader runs on the owner thread. For a load that was never handed over to a worker,

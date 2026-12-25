@@ -62,8 +62,9 @@ internal sealed class AssetLoad(AssetPack pack, int index, LoaderSlot loader, Lo
     internal AssetId Id { get; } = pack.GetEntry(index).Id;
 
     /// <summary>
-    /// The source of the loader's token, for a load that is handed over. Whoever takes the load back disposes it, once no
-    /// step runs any more. <see langword="null"/> for a load that nothing can cancel.
+    /// The source of the loader's token, for a load that is handed over. Whoever takes its result disposes it, once no step
+    /// runs any more; that of a load which no worker has started has nothing to dispose. <see langword="null"/> for a load
+    /// that nothing can cancel.
     /// </summary>
     internal CancellationTokenSource? Cancellation { get; init; }
 
