@@ -46,7 +46,7 @@ public sealed class SourceScanTests
             (string Path, string Found)[] expected = [.. added.Select(p => Expect(p, added)).Where(e => e.Found.Length > 0)];
             Array.Sort(expected, (x, y) => string.CompareOrdinal(x.Path, y.Path));
             Assert.Equal(expected.Where(e => e.Found is "Ready" or "NeedsMeta"), scan.Sources.Select(s => (s.Path.RelativePath, s.State.ToString())));
-            Assert.Equal(expected.Where(e => e.Found == "Ready").Select(e => e.Path + ".meta"), rig.Folder.Opened);
+            Assert.Equal(expected.Where(e => e.Found == "Ready").Select(e => e.Path + ".meta").Order(StringComparer.Ordinal), rig.Folder.Opened);
             Assert.Equal(expected.Where(e => e.Found.StartsWith("BEC1005", StringComparison.Ordinal)).Select(e => e.Path), scan.Orphans.Select(o => o.RelativePath));
             Assert.Equal(expected.Where(e => e.Found.StartsWith("BEC", StringComparison.Ordinal)).Select(e => $"assets/{e.Path}: error {e.Found}"), rig.Lines);
         });
@@ -230,6 +230,18 @@ public sealed class SourceScanTests
             rig.Lines);
         Assert.Equal(["e.png"], scan.Sources.Select(s => s.Path.RelativePath));
         Assert.DoesNotContain("z.png.meta", rig.Folder.Opened);
+    }
+
+    /// <summary>The order is that of the sidecars: a.png-b.png.meta comes before a.png.meta, but a.png before a.png-b.png.</summary>
+    [Fact]
+    public void SharedIds_HaveTheOrderOfTheSidecars()
+    {
+        ScanRig rig = new();
+        rig.Folder.AddWithSidecar("a.png", ScanRig.Sidecar("image", 1)).AddWithSidecar("a.png-b.png", ScanRig.Sidecar("image", 1));
+
+        Assert.Empty(rig.Run().Sources);
+
+        Assert.Equal([$"assets/a.png.meta: error BEC1003: the id {ScanRig.Id(1)} is in 2 sidecars: 'a.png-b.png.meta', 'a.png.meta'"], rig.Lines);
     }
 
     /// <summary>Entries that the file system in memory can't have are added to its lists.</summary>

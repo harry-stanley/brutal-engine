@@ -231,10 +231,13 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
             }
         }
 
-        /// <summary>Reads the sidecars of the sources that have one, in the order of the sources.</summary>
+        /// <summary>
+        /// Reads the sidecars of the sources that have one, in the order of the sidecars' own paths: a.png-b.png.meta comes
+        /// before a.png.meta, although a.png comes before a.png-b.png.
+        /// </summary>
         private void ReadSidecars()
         {
-            foreach ((VfsPath source, VfsPath sidecar) in InOrder(_unread, u => u.Source))
+            foreach ((VfsPath source, VfsPath sidecar) in InOrder(_unread, u => u.Sidecar))
             {
                 if (IsCancelled())
                 {
