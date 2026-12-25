@@ -694,6 +694,9 @@ public sealed class AssetDatabaseTests : IDisposable
             case "Boolean TryGet[T](BrutalEngine.Assets.AssetHandle`1[T], T ByRef)":
                 Assert.True(database.TryGet(valid ? _loaded : default, out _));
                 break;
+            case "Boolean TryGet[T](BrutalEngine.Assets.AssetRef`1[T], T ByRef)":
+                Assert.True(database.TryGet(new AssetRef<BytesAsset>(AssetId.Parse(TestPacks.ThirdId)), out _));
+                break;
             case "T Get[T](BrutalEngine.Assets.AssetHandle`1[T])":
                 Assert.NotNull(database.Get(valid ? _loaded : default));
                 break;

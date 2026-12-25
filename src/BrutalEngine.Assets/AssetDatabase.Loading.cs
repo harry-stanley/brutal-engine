@@ -157,6 +157,30 @@ public sealed partial class AssetDatabase
         return asset is not null;
     }
 
+    /// <summary>
+    /// Gets the object of the asset that a reference names, if it is loaded. This loads nothing, and the asset's reference
+    /// count stays as it is. It is one lookup by id, and allocates nothing.
+    /// </summary>
+    /// <typeparam name="T">The type of the asset's object.</typeparam>
+    /// <param name="reference">The reference.</param>
+    /// <param name="asset">
+    /// The object, when this returns <see langword="true"/>. The database owns it, so the caller never disposes it.
+    /// </param>
+    /// <returns>
+    /// Whether the asset is loaded (<see cref="AssetState.Loaded"/>) and its object is a <typeparamref name="T"/>. An asset
+    /// that has no references left is still found until it is unloaded (<see cref="ProcessCompletions"/>). For any other
+    /// reference, the none reference included, this returns <see langword="false"/>.
+    /// </returns>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
+    public bool TryGet<T>(AssetRef<T> reference, [NotNullWhen(true)] out T? asset)
+        where T : class
+    {
+        ThrowIfUnusable("AssetDatabase.TryGet");
+        asset = TryGetRecord(reference.Id, out AssetRecord? record) ? record.Asset as T : null;
+        return asset is not null;
+    }
+
     /// <summary>Gets the object of a loaded asset through its handle. Allocates nothing.</summary>
     /// <typeparam name="T">The type of the asset's object.</typeparam>
     /// <param name="handle">A handle from this database.</param>

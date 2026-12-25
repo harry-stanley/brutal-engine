@@ -24,6 +24,7 @@ BrutalEngine.Assets.AssetDatabase.RegisterLoader<T>(BrutalEngine.Assets.IAssetLo
 BrutalEngine.Assets.AssetDatabase.Release<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> void
 BrutalEngine.Assets.AssetDatabase.Statistics.get -> BrutalEngine.Assets.AssetStatistics
 BrutalEngine.Assets.AssetDatabase.TryGet<T>(BrutalEngine.Assets.AssetHandle<T!> handle, out T? asset) -> bool
+BrutalEngine.Assets.AssetDatabase.TryGet<T>(BrutalEngine.Assets.AssetRef<T!> reference, out T? asset) -> bool
 BrutalEngine.Assets.AssetDatabase.TryGetKind(BrutalEngine.Assets.AssetId id, out BrutalEngine.Assets.AssetKind kind) -> bool
 BrutalEngine.Assets.AssetDatabase.UnmountPack(BrutalEngine.Assets.Packs.AssetPack! pack) -> void
 BrutalEngine.Assets.AssetDatabaseOptions

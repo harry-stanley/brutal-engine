@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using BrutalEngine.Assets.Internal;
 using BrutalEngine.Assets.Loaders;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Assets.Tests.Packs;
@@ -12,7 +13,7 @@ using static BrutalEngine.Assets.Tests.Database.DependencyWalkTests;
 namespace BrutalEngine.Assets.Tests.Database;
 
 /// <summary>
-/// Loading an asset through an <see cref="AssetRef{T}"/> (docs/design/assets.md section 3, "References and paths").
+/// Loading and reading an asset through an <see cref="AssetRef{T}"/> (docs/design/assets.md section 3, "References and paths").
 /// The thread, the disposal and a running loader are in the member rows of <see cref="AssetDatabaseTests"/>,
 /// <see cref="AssetGroupTests"/> and <see cref="LoadNowTests"/>.
 /// </summary>
@@ -123,6 +124,101 @@ public sealed class LoadByReferenceTests : IDisposable
             (EngineError ByReference, EngineError ById) Errors<T>(int number)
                 where T : class => (Load(byGroup, Ref<T>(number)).Error, _database.Load<T>(Id(number)).Error);
         }
+    }
+
+    // Whether it finds the object, which is that of the handle then. It throws in no state, and changes nothing.
+    [Theory]
+    [InlineData("none", false)]
+    [InlineData("unknown", false)]
+    [InlineData("never loaded", false)]
+    [InlineData("loading", false)]
+    [InlineData("loaded", true)]
+    [InlineData("failed", false)]
+    [InlineData("released, not unloaded", true)]
+    [InlineData("unloaded", false)]
+    [InlineData("unloaded, and loaded again", true)]
+    [InlineData("released before it loaded", false)]
+    public void TryGet_ByState(string state, bool isFound)
+    {
+        AssetRef<Hero> reference = state == "none" ? default : Ref<Hero>(state == "unknown" ? 99 : 1);
+        AssetHandle<Hero> hero = default;
+
+        // Another asset is loaded all the time.
+        _ = _database.LoadNow<Hero>(Id(2)).Value;
+        if (state is not ("none" or "unknown" or "never loaded"))
+        {
+            _heroes.ResultToGive = state == "failed" ? new EngineError(ErrorKind.Io, "no disk") : null;
+            hero = _database.Load<Hero>(Id(1)).Value;
+        }
+
+        if (state is not ("loading" or "released before it loaded"))
+        {
+            _database.ProcessCompletions();
+        }
+
+        if (state.StartsWith("released", StringComparison.Ordinal) || state.StartsWith("unloaded", StringComparison.Ordinal))
+        {
+            _database.Release(hero);
+        }
+
+        if (state.StartsWith("unloaded", StringComparison.Ordinal) || state == "released before it loaded")
+        {
+            _database.ProcessCompletions();
+        }
+
+        if (state == "unloaded, and loaded again")
+        {
+            hero = _database.LoadNow<Hero>(Id(1)).Value;
+        }
+
+        int references = _database.TryGetRecord(Id(1), out AssetRecord? record) ? record.References : -1;
+        AssetStatistics before = _database.Statistics;
+
+        Assert.Equal(isFound, _database.TryGet(reference, out Hero? asset));
+
+        Assert.Same(isFound ? _database.Get(hero) : null, asset);
+        Assert.Equal(before, _database.Statistics);
+        Assert.Equal(references, _database.TryGetRecord(Id(1), out record) ? record.References : -1);
+    }
+
+    // The object decides, not the type that the loader is registered with, which only a load asks for.
+    [Fact]
+    public void TryGet_ByType()
+    {
+        BytesAsset bytes = _database.Get(_database.LoadNow<BytesAsset>(Id(5)).Value);
+
+        Assert.False(_database.TryGet(Ref<Hero>(5), out Hero? hero));
+        Assert.Null(hero);
+        Assert.True(_database.TryGet(Ref<BytesAsset>(5), out BytesAsset? asset));
+        Assert.Same(bytes, asset);
+        Assert.True(_database.TryGet(Ref<object>(5), out object? read));
+        Assert.Same(bytes, read);
+    }
+
+    // No warm-up: the first calls count too.
+    [Fact]
+    public void TryGet_DoesNotAllocate()
+    {
+        _ = _database.LoadNow<Hero>(Id(1)).Value;
+        _ = _database.LoadNow<BytesAsset>(Id(5)).Value;
+        _ = _database.Load<Hero>(Id(2)).Value;
+        AssetRef<Hero>[] misses = [default, Ref<Hero>(99), Ref<Hero>(3), Ref<Hero>(2), Ref<Hero>(5)];
+        AssetRef<Hero> hit = Ref<Hero>(1);
+        int found = 0;
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 1_000; i++)
+        {
+            found += _database.TryGet(hit, out Hero? hero) && hero.Name.Length == 1 ? 1 : 0;
+            foreach (AssetRef<Hero> miss in misses)
+            {
+                found += _database.TryGet(miss, out _) ? 1_000_000 : 0;
+            }
+        }
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal((0, 1_000), (allocated, found));
     }
 
     private static AssetRef<T> Ref<T>(int number)

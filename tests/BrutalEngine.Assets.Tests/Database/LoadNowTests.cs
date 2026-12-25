@@ -446,6 +446,8 @@ public sealed class LoadNowTests : IDisposable
             Assert.True(_database.TryGetKind(Id(3), out _));
             Assert.True(_database.TryGet(bytes, out BytesAsset? asset));
             Assert.Same(asset, _database.Get(bytes));
+            Assert.True(_database.TryGet(new AssetRef<BytesAsset>(Id(2)), out BytesAsset? read));
+            Assert.Same(asset, read);
             Assert.Equal(Id(2), _database.GetId(bytes));
             Assert.Equal(1, _database.GetReferenceCount(bytes));
             Assert.Equal(AssetState.Loaded, _database.GetState(bytes));
