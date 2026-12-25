@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Linq;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -60,6 +61,23 @@ public sealed partial class RecordingWriterTests
             uint count = _recorded.Contains(kind) ? 1u : 0u;
             Assert.Equal((kind, count), (kind, U32(bytes, FirstFrame)));
             Assert.Equal((kind, FirstFrame + FrameHeader + ((int)count * EventRecord) + Hash), (kind, bytes.Length));
+            Assert.Equal((kind, count == 1), (kind, IsApplied(kind, isHeld: false) || IsApplied(kind, isHeld: true)));
+        }
+
+        // Whether the devices do anything with an event of the kind: in the state that they start in, or with a key and a
+        // button held and the pointer in the window.
+        static bool IsApplied(PlatformEventKind kind, bool isHeld)
+        {
+            DeviceRig rig = new(_window);
+            if (isHeld)
+            {
+                rig.Frame(new InputBatch().In(_window).Add(PlatformEventKind.WindowMouseEntered).Down(Scancode.W).Down(MouseButton.Left));
+            }
+
+            MouseSnapshot before = rig.Devices.Mouse;
+            InputBatch batch = new InputBatch().In(_window);
+            rig.Frame(kind == PlatformEventKind.TextInput ? batch.Text("é") : batch.Add(EventOf(kind)));
+            return rig.Changes.Count + rig.Others.Count > 0 || rig.Devices.Mouse != before || rig.Devices.Motion != Vector2.Zero;
         }
     }
 
@@ -433,10 +451,11 @@ public sealed partial class RecordingWriterTests
         {
             PlatformEventKind.None => default,
             PlatformEventKind.TextInput => TextEvent(0, 0),
-            PlatformEventKind.KeyDown or PlatformEventKind.KeyUp => PlatformEvent.CreateKey(inWindow, default),
-            PlatformEventKind.MouseMotion => PlatformEvent.CreateMouseMotion(inWindow, default),
-            PlatformEventKind.MouseButtonDown or PlatformEventKind.MouseButtonUp => PlatformEvent.CreateMouseButton(inWindow, default),
-            PlatformEventKind.MouseWheel => PlatformEvent.CreateMouseWheel(inWindow, default),
+            PlatformEventKind.KeyDown or PlatformEventKind.KeyUp => PlatformEvent.CreateKey(inWindow, new(Scancode.W, default, KeyModifiers.None, false)),
+            PlatformEventKind.MouseMotion => PlatformEvent.CreateMouseMotion(inWindow, new(1f, 2f, 3f, 4f, MouseButtons.None)),
+            PlatformEventKind.MouseButtonDown or PlatformEventKind.MouseButtonUp =>
+                PlatformEvent.CreateMouseButton(inWindow, new(MouseButton.Left, 1, 0f, 0f)),
+            PlatformEventKind.MouseWheel => PlatformEvent.CreateMouseWheel(inWindow, new(0f, 1f, 0f, 0f)),
             PlatformEventKind.WindowResized or PlatformEventKind.WindowPixelSizeChanged => PlatformEvent.CreateSize(inWindow, new(4, 3)),
             PlatformEventKind.WindowDisplayScaleChanged => PlatformEvent.CreateScale(inWindow, 2f),
             PlatformEventKind.WindowDisplayChanged => PlatformEvent.CreateDisplay(inWindow, new(1)),
