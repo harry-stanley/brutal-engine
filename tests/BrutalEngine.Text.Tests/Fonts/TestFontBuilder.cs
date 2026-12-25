@@ -142,6 +142,17 @@ internal sealed class TestFontBuilder
         .. "STARTPROPERTIES 2\nFONT_ASCENT 8\nFONT_DESCENT 0\nENDPROPERTIES\nCHARS 1\n"u8,
     ];
 
+    /// <summary>
+    /// Writes a complete bitmap font in the BDF text format, with one glyph of 8 x 8 pixels: a font that FreeType opens and
+    /// that is neither TrueType nor CFF.
+    /// </summary>
+    public static byte[] Bdf() =>
+    [
+        .. BdfWithoutGlyphs(),
+        .. "STARTCHAR A\nENCODING 65\nSWIDTH 500 0\nDWIDTH 8 0\nBBX 8 8 0 0\nBITMAP\n"u8,
+        .. "FF\n81\n81\n81\n81\n81\n81\nFF\nENDCHAR\nENDFONT\n"u8,
+    ];
+
     /// <summary>Writes the font file.</summary>
     public byte[] Build() => Build(fileOffset: 0, unicodeCmap: true);
 

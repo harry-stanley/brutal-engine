@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Memory;
@@ -11,8 +13,8 @@ using BrutalEngine.Text.Unicode;
 namespace BrutalEngine.Text;
 
 /// <summary>
-/// The text subsystem: one FreeType library, the line-break data and the memory they use (docs/design/text.md, sections 1,
-/// 2 and 6).
+/// The text subsystem: one FreeType library, the fonts loaded with it, the line-break data and the memory they use
+/// (docs/design/text.md, sections 1, 2, 3 and 6).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -25,10 +27,10 @@ namespace BrutalEngine.Text;
 /// FreeType is set up without reading the environment: the <c>FREETYPE_PROPERTIES</c> variable has no effect.
 /// </para>
 /// <para>
-/// Ownership: whoever calls <see cref="Create"/> disposes the system. Every block of unmanaged memory it uses, FreeType's
-/// included, comes from <see cref="TextSystemOptions.Allocator"/> and is freed by <see cref="Dispose"/>; the allocator
-/// and the logger belong to the caller and must outlive the system. There is no finalizer: a system that is never
-/// disposed keeps its memory.
+/// Ownership: whoever calls <see cref="Create"/> disposes the system, which closes its fonts. Every block of unmanaged
+/// memory it uses, FreeType's included, comes from <see cref="TextSystemOptions.Allocator"/> and is freed by
+/// <see cref="Dispose"/>; the allocator and the logger belong to the caller and must outlive the system. There is no
+/// finalizer: a system that is never disposed keeps its memory.
 /// </para>
 /// <para>
 /// Thread-safety: the system belongs to the thread that created it. Every member, <see cref="Dispose"/> included, checks
@@ -36,12 +38,16 @@ namespace BrutalEngine.Text;
 /// but <see cref="Dispose"/> throws <see cref="ObjectDisposedException"/> once the system is disposed.
 /// </para>
 /// <para>
-/// Allocation: <see cref="Create"/> allocates. The other members allocate no managed bytes, except the exception when one
-/// throws and what logging a failed <see cref="Dispose"/> takes.
+/// Allocation: <see cref="Create"/> and <see cref="LoadFont"/> allocate. The other members allocate no managed bytes, except
+/// the exception when one throws and what logging a failed <see cref="Dispose"/> takes.
 /// </para>
 /// </remarks>
 public sealed unsafe class TextSystem : IDisposable
 {
+    // FT_Err_Invalid_Argument (freetype/fterrdef.h) and FT_ENCODING_UNICODE, the tag 'unic' (freetype/freetype.h).
+    private const int InvalidArgument = 0x06;
+    private const uint UnicodeEncoding = 0x756E_6963;
+
     private readonly ThreadAffinity _owner = ThreadAffinity.CurrentThread();
     private readonly TextSystemOptions _options;
     private readonly LogCategory _log;
@@ -50,6 +56,9 @@ public sealed unsafe class TextSystem : IDisposable
     private readonly FtMemoryRec* _memory;
     private readonly nint _library;
     private readonly string _freeTypeVersion;
+
+    // In the order they were loaded.
+    private readonly List<Font> _fonts = [];
     private bool _disposed;
 
     private TextSystem(
@@ -208,8 +217,139 @@ public sealed unsafe class TextSystem : IDisposable
         }
     }
 
+    /// <summary>Loads a TrueType or OpenType font from the bytes of its file.</summary>
+    /// <param name="data">The whole file. It is copied: the caller can change or free it after the call.</param>
+    /// <param name="options">Which face to load, and the font's name.</param>
+    /// <returns>
+    /// The font; or an error that names the font, by <see cref="FontOptions.Name"/> or the face's index, with nothing left
+    /// allocated:
+    /// <list type="bullet">
+    /// <item>
+    /// <see cref="ErrorKind.InvalidData"/> when there are no bytes or more than
+    /// <see cref="TextSystemOptions.MaxFontBytes"/>, the file is damaged, it has no face of that index, or the face has no
+    /// glyphs or nothing to draw them from;
+    /// </item>
+    /// <item>
+    /// <see cref="ErrorKind.Unsupported"/> when the file has another format (WOFF, WOFF2 and bare CFF files too) or, as many
+    /// damaged ones, none that FreeType knows, the face has no Unicode character map, or its glyphs are colour bitmaps only;
+    /// </item>
+    /// <item><see cref="ErrorKind.OutOfMemory"/> when there isn't enough memory;</item>
+    /// <item><see cref="ErrorKind.Native"/> when FreeType fails in a way that no font should cause.</item>
+    /// </list>
+    /// </returns>
+    /// <exception cref="WrongThreadException">Called from a thread other than the creating thread.</exception>
+    /// <exception cref="ObjectDisposedException">The system is disposed.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><see cref="FontOptions.FaceIndex"/> is outside its range.</exception>
+    /// <exception cref="ArgumentException"><see cref="FontOptions.Name"/> is empty or too long.</exception>
+    /// <remarks>
+    /// <para>
+    /// Load-time work: it allocates managed and unmanaged memory, more than a copy of the file.
+    /// </para>
+    /// <para>
+    /// A damaged font can load: FreeType opens one that lacks only tables it can do without, such as the names. Damage in a
+    /// single glyph isn't looked for.
+    /// </para>
+    /// </remarks>
+    public Result<Font> LoadFont(ReadOnlySpan<byte> data, in FontOptions options)
+    {
+        ThrowIfUnusable("TextSystem.LoadFont");
+        options.Validate();
+        if (data.IsEmpty || data.Length > _options.MaxFontBytes)
+        {
+            return Refused(options, new EngineError(ErrorKind.InvalidData, string.Create(
+                CultureInfo.InvariantCulture,
+                $"it has {data.Length} bytes, expected 1 to {_options.MaxFontBytes} (TextSystemOptions.MaxFontBytes)")));
+        }
+
+        // FreeType would unpack these, to any size, and call them TrueType.
+        if (data.StartsWith("wOFF"u8) || data.StartsWith("wOF2"u8))
+        {
+            return Refused(options, new EngineError(ErrorKind.Unsupported, "it is a WOFF file, expected TrueType or OpenType CFF"));
+        }
+
+        byte* file = null;
+        FtFaceRec* face = null;
+        bool isLoaded = false;
+        try
+        {
+            // Sound: the block is new and holds data.Length bytes, and FreeType reads no more than that. It reads them until
+            // the face is closed, and Close frees them after that.
+            file = (byte*)_allocator.Allocate((nuint)data.Length, FreeTypeMemory.Alignment);
+            data.CopyTo(new Span<byte>(file, data.Length));
+            if (OpenFace(file, data.Length, options, out face).TryGetError(out EngineError error) || CheckFace(face).TryGetError(out error))
+            {
+                return Refused(options, error);
+            }
+
+            Font font = new(this, face, file, options);
+            _fonts.Add(font);
+            isLoaded = true;
+            return font;
+        }
+        catch (OutOfMemoryException exception)
+        {
+            return Refused(options, new EngineError(ErrorKind.OutOfMemory, "there isn't enough memory: " + exception.Message));
+        }
+        finally
+        {
+            if (!isLoaded && face != null)
+            {
+                Close(face, file, Called(options));
+            }
+            else if (!isLoaded && file != null)
+            {
+                _allocator.TryFree(file);
+            }
+        }
+    }
+
+    private static string Called(in FontOptions options) => options.Name ?? FontNames.Default(string.Empty, string.Empty, options.FaceIndex);
+
+    private static EngineError Refused(in FontOptions options, in EngineError error) =>
+        new(error.Kind, $"The font {FontNames.Quote(Called(options))} was not loaded: {error.Message}", error.NativeCode);
+
+    // A face it sets is the caller's to close, also after a failure or an exception.
+    private Result OpenFace(byte* file, int length, in FontOptions options, out FtFaceRec* face)
+    {
+        int status = NewFace(file, length, options.FaceIndex, out face);
+        if (status != InvalidArgument || options.FaceIndex == 0)
+        {
+            return FtCheck.Check(status, "FT_New_Memory_Face");
+        }
+
+        // FreeType's answer to an index past the end. The first face says how many there are, unless it can't be opened
+        // either: then it's the file that is wrong, not the index.
+        if (FtCheck.Check(NewFace(file, length, 0, out face), "FT_New_Memory_Face").TryGetError(out EngineError error))
+        {
+            return error;
+        }
+
+        return new EngineError(ErrorKind.InvalidData, string.Create(
+            CultureInfo.InvariantCulture,
+            $"there is no face {options.FaceIndex}, the file's number of faces is {face->NumFaces.Value}"));
+    }
+
+    private int NewFace(byte* file, int length, int index, out FtFaceRec* face)
+    {
+        // Sound: the file has length bytes and outlives the face (Close), and FreeType writes the local during the call.
+        FtFaceRec* opened = null;
+        int status = FreeTypeNative.NewMemoryFace(_library, file, new CLong(length), new CLong(index), &opened);
+        face = status == 0 ? opened : null;
+        return status;
+    }
+
+    private Result CheckFace(FtFaceRec* face)
+    {
+        // Sound: the face is live, and FreeType's name for the format is a zero-terminated constant, or null, which gives an
+        // empty span.
+        Result unicodeMap = FtCheck.Check(FreeTypeNative.SelectCharmap(face, UnicodeEncoding), "FT_Select_Charmap");
+        ReadOnlySpan<byte> format = MemoryMarshal.CreateReadOnlySpanFromNullTerminated(FreeTypeNative.GetFontFormat(face));
+        return FaceCheck.Check(format, face->FaceFlags.Value, unicodeMap, face->NumGlyphs.Value);
+    }
+
     /// <summary>
-    /// Closes the FreeType library and frees the system's memory. Later calls do nothing; every other member then throws.
+    /// Closes the fonts, the one loaded last before the others, and the FreeType library, and frees the system's memory.
+    /// Later calls do nothing; every other member then throws, and so do the fonts'.
     /// </summary>
     /// <remarks>
     /// Logs an error, and still releases the rest, if FreeType fails to close or if the allocator refuses a free; of
@@ -228,10 +368,33 @@ public sealed unsafe class TextSystem : IDisposable
         }
 
         _disposed = true;
+        for (int i = _fonts.Count - 1; i >= 0; i--)
+        {
+            _fonts[i].Release();
+        }
+
         _lineBreaks.Dispose();
         CloseLibrary(_library, _log);
         FreeTypeMemory.Destroy(_memory);
         LogRefusedFree(_allocator, _log);
+    }
+
+    /// <summary>Checks the thread for a font, which belongs to the system's.</summary>
+    internal void ThrowIfWrongThread(string apiName) => _owner.ThrowIfNotCurrentThread(apiName);
+
+    /// <summary>Closes a face, frees the file it reads from, and only then logs, so no sink can keep the memory.</summary>
+    /// <param name="face">The face; nothing uses it any more.</param>
+    /// <param name="file">The copy of its file.</param>
+    /// <param name="name">The font's name, for the log.</param>
+    internal void Close(FtFaceRec* face, byte* file, string name)
+    {
+        // Sound: FreeType reads the file until FT_Done_Face has returned, so the free comes after it.
+        int closed = FreeTypeNative.DoneFace(face);
+        _allocator.TryFree(file);
+        if (FtCheck.Check(closed, "FT_Done_Face").TryGetError(out EngineError error))
+        {
+            _log.Error($"The font {FontNames.Quote(name)} was not closed: {error.Message}");
+        }
     }
 
     private static string ReadVersion(nint library)
@@ -266,9 +429,9 @@ public sealed unsafe class TextSystem : IDisposable
     }
 
     /// <summary>
-    /// The options' allocator as the line-break table, the memory record and FreeType's callbacks reach it: passes every
-    /// call on, and remembers the failures that <see cref="LineBreakTable"/>, <see cref="FreeTypeMemory"/> and FreeType
-    /// don't report.
+    /// The options' allocator as the line-break table, the fonts' files, the memory record and FreeType's callbacks reach
+    /// it: passes every call on, and remembers the failures that <see cref="LineBreakTable"/>, <see cref="FreeTypeMemory"/>
+    /// and FreeType don't report.
     /// </summary>
     private sealed class FreeTypeAllocator(INativeAllocator inner) : INativeAllocator
     {
@@ -301,6 +464,19 @@ public sealed unsafe class TextSystem : IDisposable
             {
                 FreeFailure ??= exception;
                 throw;
+            }
+        }
+
+        /// <summary>Frees a block; a refusal is only remembered.</summary>
+        public void TryFree(void* memory)
+        {
+            try
+            {
+                Free(memory);
+            }
+            catch (Exception)
+            {
+                // Free remembered it.
             }
         }
     }

@@ -354,7 +354,7 @@ public sealed unsafe class TestFontBuilderTests
     }
 
     // Every value differs from the builder's defaults, and the characters are neither in code order nor consecutive.
-    private static TestFontBuilder ReferenceFont() => new TestFontBuilder
+    internal static TestFontBuilder ReferenceFont() => new TestFontBuilder
     {
         UnitsPerEm = 1024,
         Ascender = 820,
