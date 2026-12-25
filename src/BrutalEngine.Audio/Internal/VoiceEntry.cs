@@ -11,9 +11,12 @@ internal struct VoiceEntry
     /// <summary>The voice that has the slot, or had it last.</summary>
     internal Handle Voice;
 
+    /// <summary>Whether a voice has the slot: from its play until the owner thread has seen that it finished, or it was stolen.</summary>
+    internal bool IsLive;
+
     /// <summary>
-    /// The clip, whose disposal stops the voice; <see langword="null"/> while no voice has the slot. The reference on it
-    /// belongs to the voice's <see cref="VoiceSource"/>.
+    /// The clip, whose disposal stops the voice; <see langword="null"/> for a stream, and while no voice has the slot. The
+    /// reference on it belongs to the voice's <see cref="VoiceSource"/>.
     /// </summary>
     internal AudioClip? Clip;
 

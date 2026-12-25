@@ -143,6 +143,18 @@ public sealed class StreamWorkerThreadTests
         static void AssertSoon(Func<bool> condition) => Assert.True(SpinWait.SpinUntil(condition, _limit), "The thread didn't wake.");
     }
 
+    [Fact]
+    public void ThreadWithoutAStream_Ends()
+    {
+        // What a play that fails behind the start of the thread leaves.
+        using StreamRig rig = new(runs: true, passMilliseconds: Timeout.Infinite);
+        rig.Worker.Start();
+
+        _ = DisposeSoon(rig);
+
+        Assert.True(rig.Worker.IsReleased(0));
+    }
+
     // The time between two passes. The stop can come at any point of the thread's first pass, and before it; or of any later
     // one, when these come without a pause and the stream has ended.
     [Theory]
@@ -180,7 +192,10 @@ public sealed class StreamWorkerThreadTests
         for (; rounds < 100_000 && watch.Elapsed < TimeSpan.FromSeconds(2); rounds++)
         {
             using StreamRing ring = new(memory);
-            rig.Worker.Add(0, StreamRig.VoiceOf(0), new ScriptedSource("a", null, 0) { OnStart = () => new EngineError(ErrorKind.Io, "no file") }, default, ring);
+            ScriptedSource source = new("a", null, 0) { OnStart = () => new EngineError(ErrorKind.Io, "no file") };
+            StreamFeed feed = rig.Worker.Prepare(source, default, ring);
+            rig.Worker.Start();
+            rig.Worker.Add(0, StreamRig.VoiceOf(0), feed);
             AwaitFast(() => ring.Look(out _) == StreamState.Failed);
             missing += rig.Failures.TryRead(out _) ? 0 : 1;
             rig.Worker.Release(0);

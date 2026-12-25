@@ -54,12 +54,14 @@ internal sealed class StreamRig : IDisposable
         return samples[..(taken * ring.Format.Channels)];
     }
 
-    /// <summary>Hands a source to the worker with a new ring, which the rig disposes.</summary>
+    /// <summary>Hands a source to the worker with a new ring, which the rig disposes, and starts the thread before.</summary>
     public StreamRing Add(int slot, IAudioStreamSource source, AudioStreamStart start = default)
     {
         StreamRing ring = new(_memory);
         _rings.Add(ring);
-        Worker.Add(slot, VoiceOf(slot), source, in start, ring);
+        StreamFeed feed = Worker.Prepare(source, in start, ring);
+        Worker.Start();
+        Worker.Add(slot, VoiceOf(slot), feed);
         return ring;
     }
 

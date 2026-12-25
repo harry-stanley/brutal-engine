@@ -1,7 +1,11 @@
 using System;
 using System.Linq;
 using BrutalEngine.Audio.Internal;
+using BrutalEngine.Audio.Streaming;
+using BrutalEngine.Audio.Tests.Streaming;
+using BrutalEngine.Audio.Threading;
 using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Memory;
 using Xunit;
 
@@ -11,11 +15,19 @@ public sealed class SourceTableTests : IDisposable
 {
     private readonly TrackingAllocator _memory = new(new HeapAllocator(), nameof(SourceTableTests));
     private readonly AudioClip _clip;
+    private readonly Logger _logger = new(new LoggerOptions { Sinks = [] });
+    private readonly StreamWorker _streams;
 
-    public SourceTableTests() => _clip = AudioClip.Create([0f, 0f], new AudioFormat(48_000, 1), _memory);
+    public SourceTableTests()
+    {
+        _clip = AudioClip.Create([0f, 0f], new AudioFormat(48_000, 1), _memory);
+        _streams = new StreamWorker(2, new ManagedRing<StreamEventEntry>(2), _logger.CreateCategory("Audio"), static _ => { });
+    }
 
     public void Dispose()
     {
+        _streams.Dispose();
+        _logger.Dispose();
         _clip.Dispose();
         _memory.ThrowIfLeaks();
     }
@@ -26,7 +38,7 @@ public sealed class SourceTableTests : IDisposable
     [InlineData(24)]
     public void Add_FillsEachPlaceOnce(int places)
     {
-        using SourceTable table = new(places);
+        using SourceTable table = new(places, _streams);
         Assert.Equal(places, table.Places);
 
         int[] taken = new int[places];
@@ -53,7 +65,7 @@ public sealed class SourceTableTests : IDisposable
     [Fact]
     public void CollectDone_FreesDonePlacesOnly()
     {
-        using SourceTable table = new(4);
+        using SourceTable table = new(4, _streams);
         int[] taken = [Add(table, 0), Add(table, 1), Add(table, 2), Add(table, 3)];
 
         // The marks alone change nothing: the owner thread hasn't seen them.
@@ -83,7 +95,7 @@ public sealed class SourceTableTests : IDisposable
     public void Dispose_ReleasesEveryReferenceOnce()
     {
         // One place is taken, one is done, one is free again and one was never used.
-        SourceTable table = new(4);
+        SourceTable table = new(4, _streams);
         int freed = Add(table, 0);
         table.Finish(freed);
         table.CollectDone();
@@ -100,9 +112,47 @@ public sealed class SourceTableTests : IDisposable
     }
 
     [Fact]
+    public void StreamPlace_IsFreeOnceItsSourceIsGone()
+    {
+        using SourceTable table = new(3, _streams);
+        ScriptedSource[] sources = [new("a", null, 10), new("b", null, 10)];
+        int[] places = [AddStream(0), AddStream(1)];
+        Assert.Equal(-1, table.FindStreamSlot());
+
+        // The audio side is done with the second one. Its source is let go of, and nothing is freed before that is gone.
+        table.Finish(places[1]);
+        table.CollectDone();
+        table.CollectDone();
+        Assert.Equal((-1, 3), (table.FindStreamSlot(), _memory.LiveAllocationCount));
+        Assert.NotEqual(places[1], Add(table, 7));
+        Assert.False(table.HasFreePlace);
+
+        _streams.RunOnce();
+        Assert.Equal((0, 1), (sources[0].Disposals, sources[1].Disposals));
+        Assert.Equal((-1, 3), (table.FindStreamSlot(), _memory.LiveAllocationCount));
+        table.CollectDone();
+
+        Assert.Equal((1, 2), (table.FindStreamSlot(), _memory.LiveAllocationCount));
+        Assert.Equal(places[1], Add(table, 8));
+
+        // Disposed with a stream that is still in use, whose worker comes first.
+        _streams.Dispose();
+        table.Dispose();
+        Assert.Equal((1, 1), (sources[0].Disposals, _memory.LiveAllocationCount));
+
+        int AddStream(int slot)
+        {
+            Assert.Equal(slot, table.FindStreamSlot());
+            StreamRing ring = new(_memory);
+            _streams.Add(slot, new AudioVoice(new Handle((uint)slot, 7)), _streams.Prepare(sources[slot], default, ring));
+            return table.Add(new VoiceSource { Voice = new Handle((uint)slot, 7), Ring = ring, StreamSlot = slot });
+        }
+    }
+
+    [Fact]
     public void PlacesInUse_DoNotAllocate()
     {
-        using SourceTable table = new(8);
+        using SourceTable table = new(8, _streams);
 
         // Warm up the exact calls first, so first-use runtime work isn't counted.
         int rounds = Fill(table);

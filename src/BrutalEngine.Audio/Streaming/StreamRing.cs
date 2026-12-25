@@ -11,7 +11,7 @@ namespace BrutalEngine.Audio.Streaming;
 /// <remarks>
 /// <para>
 /// Threading: one writer calls <see cref="Start"/>, <see cref="FreeFrames"/>, <see cref="Room"/> and <see cref="Publish"/>, and
-/// one reader calls <see cref="Look"/>, <see cref="Format"/> and <see cref="Read"/>. The owner creates the ring, and disposes it
+/// one reader calls <see cref="Look"/>, <see cref="Format"/>, <see cref="Copy"/> and <see cref="Take"/>. The owner creates the ring, and disposes it
 /// once neither of them uses it any more.
 /// </para>
 /// <para>
@@ -121,10 +121,10 @@ internal sealed unsafe class StreamRing : IDisposable
         return state;
     }
 
-    /// <summary>Copies the next frames out and makes room for others. Reader only.</summary>
+    /// <summary>Copies the next frames out, which stay in the ring until <see cref="Take"/>. Reader only.</summary>
     /// <param name="destination">Room for whole frames in the stream's format.</param>
     /// <returns>The frames copied: as many as fit, or as there are. What is behind them stays as it was.</returns>
-    internal int Read(Span<float> destination)
+    internal int Copy(Span<float> destination)
     {
         _ = Look(out int frames);
         if (frames == 0)
@@ -141,9 +141,12 @@ internal sealed unsafe class StreamRing : IDisposable
         int samples = Math.Min(frames, Frames - first) * channels;
         new ReadOnlySpan<float>(Samples + (first * channels), samples).CopyTo(destination);
         new ReadOnlySpan<float>(Samples, (frames * channels) - samples).CopyTo(destination[samples..]);
-        Volatile.Write(ref Taken, Taken + frames);
         return frames;
     }
+
+    /// <summary>Makes room for others in place of the next frames, which the reader is done with. Reader only.</summary>
+    /// <param name="frames">The frames, no more than there are.</param>
+    internal void Take(int frames) => Volatile.Write(ref Taken, Taken + frames);
 
     /// <summary>Frees the memory. Neither thread may use the ring any more. Later calls do nothing.</summary>
     public void Dispose()

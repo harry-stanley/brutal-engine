@@ -82,6 +82,7 @@ internal sealed unsafe class VoiceTable : IDisposable
         Debug.Assert(HasFreeSlot, "The caller checks HasFreeSlot first.");
         Handle voice = _handles.Allocate();
         _entries[voice.Index] = entry;
+        _entries[voice.Index].IsLive = true;
         _entries[voice.Index].Voice = voice;
         _entries[voice.Index].Order = _issued++;
         return voice;
@@ -98,8 +99,8 @@ internal sealed unsafe class VoiceTable : IDisposable
         long order = long.MaxValue;
         foreach (ref readonly VoiceEntry entry in _entries.AsSpan())
         {
-            // Only a live voice has a clip. One of its slot's last generation keeps the slot, which has no handle left.
-            if (entry.Clip is null || entry.Voice.Generation == uint.MaxValue)
+            // A voice of its slot's last generation keeps the slot, which has no handle left.
+            if (!entry.IsLive || entry.Voice.Generation == uint.MaxValue)
             {
                 continue;
             }
@@ -179,15 +180,14 @@ internal sealed unsafe class VoiceTable : IDisposable
 
     /// <summary>
     /// Ends every live voice the audio side has reported finished: notes the reason, frees the handle and adds the event. The
-    /// reference on the clip goes with <see cref="SourceTable.CollectDone"/>.
+    /// reference on the clip, and a stream's ring, go with <see cref="SourceTable.CollectDone"/>.
     /// </summary>
     /// <param name="events">Where the events go, in the order of the slots.</param>
     internal void CollectFinished(EventList events)
     {
         foreach (ref VoiceEntry entry in _entries.AsSpan())
         {
-            // Only a live voice has a clip.
-            if (entry.Clip is null)
+            if (!entry.IsLive)
             {
                 continue;
             }
@@ -200,6 +200,7 @@ internal sealed unsafe class VoiceTable : IDisposable
                 AudioTime time = new(_frames[entry.Voice.Index]);
                 entry.FinishReason = (AudioFinishReason)(byte)(word >> ReasonShift);
                 entry.Clip = null;
+                entry.IsLive = false;
                 _handles.Free(entry.Voice);
                 AudioEvent finished = new(AudioEventKind.VoiceFinished, new AudioVoice(entry.Voice), entry.FinishReason, time, null);
                 events.Add(in finished);
