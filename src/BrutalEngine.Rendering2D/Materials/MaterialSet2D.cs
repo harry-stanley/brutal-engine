@@ -201,6 +201,75 @@ public sealed class MaterialSet2D : IDisposable
         return shader;
     }
 
+    /// <summary>Makes a custom material from a shader of this set.</summary>
+    /// <param name="options">The material's options. Its lists are copied.</param>
+    /// <returns>
+    /// The material with its handle, owned by the caller; or the first of these errors, with nothing made:
+    /// <list type="bullet">
+    /// <item><see cref="ErrorKind.Unavailable"/> while the device is lost.</item>
+    /// <item><see cref="ErrorKind.Unsupported"/> for a built-in text kind, which can't be made yet.</item>
+    /// <item>
+    /// <see cref="ErrorKind.InvalidData"/> when a 2D material can't use the shader in this way. The message names the shader,
+    /// the entry point, binding or texture, and the first broken rule of the remarks.
+    /// </item>
+    /// <item>The device's own error when it can't make an object, unchanged.</item>
+    /// </list>
+    /// </returns>
+    /// <remarks>
+    /// <para>
+    /// The rules, in this order. The shader has the entry point, for the fragment stage. Its set 0 has at most a texture at
+    /// binding 0 and a sampler at binding 1, the renderer's. Its set 1 has at most a uniform buffer at binding 0, textures at
+    /// bindings 1 to 4 and a sampler at binding 5, the material's. It has no arrays, no other set and no push constants. A
+    /// material with parameters needs the uniform buffer. Each of the material's textures has the name of a texture in set 1.
+    /// </para>
+    /// <para>
+    /// Load-time work, which allocates. The material has a bind group layout with the shader's bindings of set 1, a buffer of
+    /// 256 bytes if the shader has the uniform buffer, and a sampler with the material's filter, clamped to the edge, if the
+    /// shader has one there. Nothing writes the parameters into the buffer yet, and nothing draws with the material:
+    /// <see cref="Renderer2D.Prepare"/> refuses its handle.
+    /// </para>
+    /// <para>After an error or an exception the set has the materials it had before.</para>
+    /// </remarks>
+    /// <exception cref="WrongThreadException">
+    /// Called from a thread other than the renderer's, or the options' shader belongs to another one.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The set, the options' shader or the device is disposed.</exception>
+    /// <exception cref="ArgumentException">
+    /// The options have a mistake. The message names the first one, with the option and the entry it is in. A missing option is
+    /// an <see cref="ArgumentNullException"/>, and an undefined kind, blend or filter an
+    /// <see cref="ArgumentOutOfRangeException"/>.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// <see cref="MaterialSet2DOptions.MaxMaterials"/> materials are live, or the handles are used up; the message says which.
+    /// </exception>
+    public Result<Material> CreateMaterial(MaterialOptions2D options)
+    {
+        (MaterialParameter2D[] parameters, MaterialTextureEntry[] textures) = Check("MaterialSet2D.CreateMaterial", options);
+        if (_device.IsLost)
+        {
+            return new EngineError(
+                ErrorKind.Unavailable, "MaterialSet2D.CreateMaterial: the device is lost. Recover it before creating a material.");
+        }
+
+        if (options.Kind != MaterialKind.Custom)
+        {
+            return new EngineError(
+                ErrorKind.Unsupported, $"MaterialSet2D.CreateMaterial: only custom materials can be made yet, not {options.Kind}.");
+        }
+
+        // The check has made sure that there is a shader and that CreateShader made it, so it has modules.
+        Shader2D shader = options.Shader!;
+        if (ReflectionRules.Problem(shader, options.EntryPoint, parameters.Length != 0, textures) is { } problem)
+        {
+            return new EngineError(ErrorKind.InvalidData, problem);
+        }
+
+        // The objects come last, so that nothing after them can fail: the check has made room for the material.
+        MaterialGpuObjects gpuObjects = new(_device, shader.Modules!);
+        Material material = new(this, options, parameters, textures, gpuObjects);
+        return gpuObjects.Make(shader, options.Name, options.Filter).TryGetError(out EngineError error) ? error : Attach(material);
+    }
+
     /// <summary>Finds a material by its handle.</summary>
     /// <param name="handle">The handle.</param>
     /// <param name="material">The material, or <see langword="null"/> when this returns <see langword="false"/>.</param>
@@ -220,7 +289,10 @@ public sealed class MaterialSet2D : IDisposable
         return Table.TryGet(handle, out material);
     }
 
-    /// <summary>Makes a material that the caller owns.</summary>
+    /// <summary>
+    /// Makes a material of any kind without GPU objects, which the caller owns. The tests of the options and of the handles
+    /// use it: neither depends on a shader's content.
+    /// </summary>
     /// <param name="options">The material's options. Its lists are copied.</param>
     /// <returns>The material, with its handle.</returns>
     /// <remarks>After an exception the set has the materials it had before.</remarks>
@@ -236,24 +308,13 @@ public sealed class MaterialSet2D : IDisposable
     /// </exception>
     internal Material Add(MaterialOptions2D options)
     {
-        ThrowIfUnusable("MaterialSet2D.Add");
-        (MaterialParameter2D[] parameters, MaterialTextureEntry[] textures) = MaterialOptionsCheck.Check(options, this);
-
-        // Reading the lists runs the caller's code, which can dispose the set.
-        ThrowIfUnusable("MaterialSet2D.Add");
-        Material material = new(this, options, parameters, textures);
-        material.Attach(Table.Add(material), Newest);
-        Newest = material;
-        return material;
+        (MaterialParameter2D[] parameters, MaterialTextureEntry[] textures) = Check("MaterialSet2D.Add", options);
+        return Attach(new Material(this, options, parameters, textures));
     }
 
-    /// <summary>Lets go of a material that is being disposed.</summary>
+    /// <summary>Lets go of a material that is disposed, once its GPU objects are gone.</summary>
     /// <param name="material">The material, which this set made.</param>
-    internal void Release(Material material)
-    {
-        _ = Table.Remove(material.Handle);
-        Newest = material.Detach(Newest);
-    }
+    internal void Forget(Material material) => Newest = material.Detach(Newest);
 
     /// <summary>
     /// Disposes the set with the materials and shaders that are left in it, and takes it from its renderer, which can then
@@ -281,6 +342,25 @@ public sealed class MaterialSet2D : IDisposable
         _registration?.Dispose();
     }
 
+    // Everything that can throw before a material is made, and the copies of its lists.
+    private (MaterialParameter2D[] Parameters, MaterialTextureEntry[] Textures) Check(string apiName, MaterialOptions2D options)
+    {
+        ThrowIfUnusable(apiName);
+        (MaterialParameter2D[], MaterialTextureEntry[]) lists = MaterialOptionsCheck.Check(options, this);
+
+        // Reading the lists runs the caller's code, which can dispose the set.
+        ThrowIfUnusable(apiName);
+        Table.EnsureRoom();
+        return lists;
+    }
+
+    private Material Attach(Material material)
+    {
+        material.Attach(Table.Add(material), Newest);
+        Newest = material;
+        return material;
+    }
+
     private void DisposeAll()
     {
         Material? next;
@@ -302,9 +382,14 @@ public sealed class MaterialSet2D : IDisposable
     private void EndAll()
     {
         MaterialSet2DStatistics ended = Counts;
+        for (Material? material = Newest; material is not null; material = material.Older)
+        {
+            material.ForgetGpuObjects();
+        }
+
         foreach (Shader2D shader in _shaders)
         {
-            shader.ForgetGpuObjects();
+            shader.Modules?.Forget();
         }
 
         DisposeAll();

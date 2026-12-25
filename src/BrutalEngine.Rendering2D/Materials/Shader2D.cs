@@ -41,7 +41,6 @@ public sealed class Shader2D : IDisposable
     private readonly ShaderBinding2D[] _bindings;
     private readonly int _pushConstantSize;
     private readonly ShaderStages _pushConstantStages;
-    private readonly ShaderModules? _modules;
     private bool _disposed;
 
     /// <summary>Makes a shader that belongs to the calling thread.</summary>
@@ -51,7 +50,7 @@ public sealed class Shader2D : IDisposable
     /// <param name="pushConstantSize">The size of the push constants in bytes, or 0 for none.</param>
     /// <param name="pushConstantStages">The stages that use the push constants.</param>
     /// <param name="set">The set that makes the shader, or <see langword="null"/> for none.</param>
-    /// <param name="modules">The shader's GPU objects, which it owns from here on, or <see langword="null"/> for none.</param>
+    /// <param name="modules">The shader's GPU objects, which it holds from the start, or <see langword="null"/> for none.</param>
     /// <remarks>
     /// Only the name is checked: whoever reads a cooked shader has checked the rest. The order of the bindings is asserted,
     /// in a debug build.
@@ -74,7 +73,7 @@ public sealed class Shader2D : IDisposable
         _bindings = bindings.ToArray();
         _pushConstantSize = pushConstantSize;
         _pushConstantStages = pushConstantStages;
-        _modules = modules;
+        Modules = modules;
         Set = set;
         Node = new LinkedListNode<Shader2D>(this);
     }
@@ -83,6 +82,12 @@ public sealed class Shader2D : IDisposable
     /// The set that made the shader, the only one whose materials can use it, or <see langword="null"/>. Checks nothing.
     /// </summary>
     internal MaterialSet2D? Set { get; }
+
+    /// <summary>
+    /// The shader's GPU objects, which its materials hold as well, or <see langword="null"/> for a shader that
+    /// <see cref="MaterialSet2D.CreateShader"/> didn't make. Checks nothing.
+    /// </summary>
+    internal ShaderModules? Modules { get; }
 
     /// <summary>The shader's place in its set's list, which has it until the shader is disposed. Checks nothing.</summary>
     internal LinkedListNode<Shader2D> Node { get; }
@@ -183,10 +188,14 @@ public sealed class Shader2D : IDisposable
         }
     }
 
-    /// <summary>Ends the shader and destroys its GPU objects. Calling it again does nothing.</summary>
+    /// <summary>
+    /// Ends the shader: no new material can use it. Those that use it already stay as they are. Calling it again does
+    /// nothing.
+    /// </summary>
     /// <remarks>
-    /// The graphics device keeps each object until the frames that may use it have completed. Works on a lost device, and
-    /// after the device's own disposal.
+    /// The shader's GPU objects are destroyed with it, or with the last of its materials when that comes later. The graphics
+    /// device keeps each object until the frames that may use it have completed. Works on a lost device, and after the
+    /// device's own disposal.
     /// </remarks>
     /// <exception cref="WrongThreadException">The calling thread isn't the one that made the shader.</exception>
     /// <exception cref="OutOfMemoryException">
@@ -198,13 +207,13 @@ public sealed class Shader2D : IDisposable
         _owner.ThrowIfNotCurrentThread("Shader2D.Dispose");
         _disposed = true;
 
-        // The set forgets the shader last: if this throws, the set's own Dispose goes on with it.
-        _modules?.Destroy();
-        Node.List?.Remove(Node);
+        // The set forgets the shader last, and only then is its hold ended: if this throws, another call goes on with it.
+        if (Node.List is { } shaders)
+        {
+            Modules?.Release();
+            shaders.Remove(Node);
+        }
     }
-
-    /// <summary>Has <see cref="Dispose"/> make no call to the device, whose recovery discards the GPU objects.</summary>
-    internal void ForgetGpuObjects() => _modules?.Forget();
 
     /// <summary>Whether bindings ascend by set, then binding. The same binding twice doesn't.</summary>
     internal static bool AreInOrder(ReadOnlySpan<ShaderBinding2D> bindings)

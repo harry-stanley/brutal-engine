@@ -226,6 +226,7 @@ BrutalEngine.Rendering2D.Materials.MaterialPayloadContent.Shader.init -> void
 BrutalEngine.Rendering2D.Materials.MaterialPayloadContent.Textures.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Rendering2D.Materials.MaterialTextureEntry>!
 BrutalEngine.Rendering2D.Materials.MaterialPayloadContent.Textures.init -> void
 BrutalEngine.Rendering2D.Materials.MaterialSet2D
+BrutalEngine.Rendering2D.Materials.MaterialSet2D.CreateMaterial(BrutalEngine.Rendering2D.Materials.MaterialOptions2D! options) -> BrutalEngine.Core.Result<BrutalEngine.Rendering2D.Materials.Material!>
 BrutalEngine.Rendering2D.Materials.MaterialSet2D.CreateShader(System.ReadOnlySpan<byte> payload, string! name) -> BrutalEngine.Core.Result<BrutalEngine.Rendering2D.Materials.Shader2D!>
 BrutalEngine.Rendering2D.Materials.MaterialSet2D.Dispose() -> void
 BrutalEngine.Rendering2D.Materials.MaterialSet2D.Renderer.get -> BrutalEngine.Rendering2D.Renderer2D!

@@ -56,14 +56,12 @@ internal sealed class MaterialTable<T>
     /// <summary>The slots there is room for, the unused index 0 included.</summary>
     internal int SlotCount => _slots.Length;
 
-    /// <summary>Adds an entry. It takes the slot freed last, or one never used when none is free.</summary>
-    /// <param name="entry">The entry.</param>
-    /// <returns>Its handle, which no entry had before.</returns>
+    /// <summary>Makes sure that the next <see cref="Add"/> has a slot. It then neither fails nor allocates.</summary>
     /// <exception cref="InvalidOperationException">
     /// The table holds as many entries as it may; the message names <c>MaterialSet2DOptions.MaxMaterials</c>. Or every
     /// slot is in use or retired; the message names the table. Nothing has changed.
     /// </exception>
-    internal MaterialHandle Add(T entry)
+    internal void EnsureRoom()
     {
         if (Count == _maxMaterials)
         {
@@ -72,6 +70,30 @@ internal sealed class MaterialTable<T>
                 $"MaterialSet2DOptions.MaxMaterials allows {_maxMaterials} materials at once, and that many are live. Dispose one before making another."));
         }
 
+        if (_lastFreed != 0)
+        {
+            return;
+        }
+
+        if (_unused == MaxSlots)
+        {
+            throw new InvalidOperationException(
+                "The material table has no slot left: each of its 65,535 is in use, or retired after 65,535 materials.");
+        }
+
+        if (_unused == _slots.Length)
+        {
+            Array.Resize(ref _slots, _slots.Length * 2);
+        }
+    }
+
+    /// <summary>Adds an entry. It takes the slot freed last, or one never used when none is free.</summary>
+    /// <param name="entry">The entry.</param>
+    /// <returns>Its handle, which no entry had before.</returns>
+    /// <exception cref="InvalidOperationException">As <see cref="EnsureRoom"/>.</exception>
+    internal MaterialHandle Add(T entry)
+    {
+        EnsureRoom();
         ushort index = _lastFreed;
         if (index != 0)
         {
@@ -79,17 +101,6 @@ internal sealed class MaterialTable<T>
         }
         else
         {
-            if (_unused == MaxSlots)
-            {
-                throw new InvalidOperationException(
-                    "The material table has no slot left: each of its 65,535 is in use, or retired after 65,535 materials.");
-            }
-
-            if (_unused == _slots.Length)
-            {
-                Array.Resize(ref _slots, _slots.Length * 2);
-            }
-
             index = (ushort)_unused;
             _slots[index].Generation = _firstGeneration;
             _unused++;

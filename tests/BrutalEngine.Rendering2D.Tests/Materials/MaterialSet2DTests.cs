@@ -283,17 +283,24 @@ public sealed class MaterialSet2DTests
         MaterialSet2D set = MaterialSet2D.Create(new MaterialSet2DOptions { Renderer = renderer }).Value;
         Shader2D first = set.CreateShader(new ShaderPayloadBuilder().Build(), "first").Value;
         Shader2D second = set.CreateShader(new ShaderPayloadBuilder().Build(), "second").Value;
+        MaterialOptions2D options = new() { Kind = MaterialKind.Custom, Shader = second, EntryPoint = "main" };
+        Material material = set.CreateMaterial(options).Value;
+        Material other = set.CreateMaterial(options).Value;
         device.Dispose();
         int lines = rig.Log.Count;
 
-        // The device has destroyed the shaders' objects itself.
+        // The device has destroyed the objects itself, and makes no new ones.
         first.Dispose();
+        material.Dispose();
+        Assert.Equal(typeof(GraphicsDevice).FullName, Assert.Throws<ObjectDisposedException>(() => set.CreateShader([], "third")).ObjectName);
+        Assert.Equal(typeof(GraphicsDevice).FullName, Assert.Throws<ObjectDisposedException>(() => set.CreateMaterial(options)).ObjectName);
+        Assert.Equal(new MaterialSet2DStatistics { Materials = 1, Shaders = 1 }, set.Statistics);
 
         // The renderer's own exception, which is all there is: no warning about the set.
         ObjectDisposedException e = Assert.Throws<ObjectDisposedException>(renderer.Dispose);
 
         Assert.Equal(typeof(GraphicsDevice).FullName, e.ObjectName);
-        Assert.True(IsDisposed(() => set.Renderer) && IsDisposed(() => renderer.Device) && second.IsDisposed);
+        Assert.True(IsDisposed(() => set.Renderer) && IsDisposed(() => renderer.Device) && second.IsDisposed && other.IsDisposed);
         Assert.Null(renderer.Materials);
         Assert.Equal(lines, rig.Log.Count);
     }
@@ -325,6 +332,8 @@ public sealed class MaterialSet2DTests
     [InlineData("Statistics", true)]
     [InlineData("CreateShader", false)]
     [InlineData("CreateShader", true)]
+    [InlineData("CreateMaterial", false)]
+    [InlineData("CreateMaterial", true)]
     [InlineData("Dispose", false)]
     [InlineData("Dispose", true)]
     public void Disposed_Members(string member, bool byTheRenderer)
@@ -356,6 +365,7 @@ public sealed class MaterialSet2DTests
     [InlineData("Renderer")]
     [InlineData("Statistics")]
     [InlineData("CreateShader")]
+    [InlineData("CreateMaterial")]
     [InlineData("Dispose")]
     public void WrongThread_Throws(string member)
     {
@@ -394,6 +404,9 @@ public sealed class MaterialSet2DTests
             case "CreateShader":
                 // The name is checked last.
                 _ = set.CreateShader([], null!);
+                break;
+            case "CreateMaterial":
+                _ = set.CreateMaterial(null!);
                 break;
             default:
                 _ = set.Renderer;
