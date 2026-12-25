@@ -17,6 +17,28 @@ namespace BrutalEngine.Text.Tests;
 /// </summary>
 public sealed unsafe class FontLoadTests
 {
+    /// <summary>
+    /// Each allocation that loading the second face of a collection makes, counted from 1, and each one that finds its
+    /// face index past the end, which opens a second face.
+    /// </summary>
+    public static TheoryData<int, int> AllocationsOfALoad()
+    {
+        TheoryData<int, int> rows = [];
+        foreach (int faceIndex in (int[])[1, 2])
+        {
+            TextSystemTests.ScriptedAllocator allocator = new(new HeapAllocator());
+            using TextSystem system = Create(allocator);
+            int before = allocator.Calls;
+            Assert.Equal(faceIndex == 1, system.LoadFont(Collection(), new FontOptions { FaceIndex = faceIndex }).IsSuccess);
+            foreach (int call in Enumerable.Range(1, allocator.Calls - before))
+            {
+                rows.Add(faceIndex, call);
+            }
+        }
+
+        return rows;
+    }
+
     [Fact]
     public void GeneratedFont_HasItsValues()
     {
@@ -148,6 +170,37 @@ public sealed unsafe class FontLoadTests
             system.Dispose();
             allocator.ThrowIfLeaks();
         }
+    }
+
+    // FreeType goes on without some of the memory it is refused and opens the face without its names or its character map.
+    [Theory]
+    [MemberData(nameof(AllocationsOfALoad))]
+    public void FailedAllocation_LeavesNothing(int faceIndex, int failingCall)
+    {
+        TrackingAllocator tracking = NewAllocator();
+        TextSystemTests.ScriptedAllocator allocator = new(tracking);
+        using TextSystem system = Create(allocator);
+        int count = tracking.LiveAllocationCount;
+        FontOptions options = new() { FaceIndex = faceIndex };
+
+        allocator.FailingCall = allocator.Calls + failingCall;
+        Result<Font> refused = system.LoadFont(Collection(), options);
+        Assert.Equal(ErrorKind.OutOfMemory, refused.Error.Kind);
+        Assert.StartsWith($"The font 'face {faceIndex}' was not loaded: ", refused.Error.Message, StringComparison.Ordinal);
+        Assert.Contains("Injected allocation failure.", refused.Error.Message, StringComparison.Ordinal);
+        Assert.Equal(count, tracking.LiveAllocationCount);
+
+        // Another exception is the allocator's own, and leaves once everything is released.
+        allocator.Failure = typeof(NotSupportedException);
+        allocator.FailingCall = allocator.Calls + failingCall;
+        NotSupportedException thrown = Assert.Throws<NotSupportedException>(() => system.LoadFont(Collection(), options));
+        Assert.Equal("Injected allocation failure.", thrown.Message);
+        Assert.Equal(count, tracking.LiveAllocationCount);
+
+        // Neither failure is held against the next load.
+        Assert.True(system.LoadFont(Collection(), new FontOptions { FaceIndex = 1 }).IsSuccess);
+        system.Dispose();
+        tracking.ThrowIfLeaks();
     }
 
     // FreeType reads the file until the face is closed. The freed blocks are kept, so that a wrong order fails here instead

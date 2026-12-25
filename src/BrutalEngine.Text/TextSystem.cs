@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
@@ -173,7 +174,7 @@ public sealed unsafe class TextSystem : IDisposable
             // Not FT_Init_FreeType, which reads FREETYPE_PROPERTIES from the environment. This call skips a module it
             // can't allocate and returns nothing, so the allocator is asked instead.
             FreeTypeNative.AddDefaultModules(library);
-            if (allocator.AllocationFailed)
+            if (allocator.RefusedAllocation is not null)
             {
                 return new EngineError(
                     ErrorKind.OutOfMemory, "FT_Add_Default_Modules failed: the allocator refused memory for a FreeType module.");
@@ -188,7 +189,7 @@ public sealed unsafe class TextSystem : IDisposable
             system = new TextSystem(options, log, allocator, lineBreaks, memory, library, version);
             return system;
         }
-        catch (Exception exception) when (exception is OutOfMemoryException || allocator.AllocationFailed)
+        catch (Exception exception) when (exception is OutOfMemoryException || allocator.RefusedAllocation is not null)
         {
             // Before the next catch: whatever the options' allocator throws, it's the memory that is missing.
             return new EngineError(ErrorKind.OutOfMemory, "The text system could not be allocated: " + exception.Message);
@@ -243,7 +244,8 @@ public sealed unsafe class TextSystem : IDisposable
     /// <exception cref="ArgumentException"><see cref="FontOptions.Name"/> is empty or too long.</exception>
     /// <remarks>
     /// <para>
-    /// Load-time work: it allocates managed and unmanaged memory, more than a copy of the file.
+    /// Load-time work: it allocates managed and unmanaged memory, more than a copy of the file. What the allocator throws,
+    /// other than an <see cref="OutOfMemoryException"/>, is thrown again once everything is released.
     /// </para>
     /// <para>
     /// A damaged font can load: FreeType opens one that lacks only tables it can do without, such as the names. Damage in a
@@ -270,6 +272,7 @@ public sealed unsafe class TextSystem : IDisposable
         byte* file = null;
         FtFaceRec* face = null;
         bool isLoaded = false;
+        _allocator.ForgetRefusedAllocation();
         try
         {
             // Sound: the block is new and holds data.Length bytes, and FreeType reads no more than that. It reads them until
@@ -335,6 +338,7 @@ public sealed unsafe class TextSystem : IDisposable
         FtFaceRec* opened = null;
         int status = FreeTypeNative.NewMemoryFace(_library, file, new CLong(length), new CLong(index), &opened);
         face = status == 0 ? opened : null;
+        _allocator.ThrowIfAllocationRefused();
         return status;
     }
 
@@ -343,6 +347,7 @@ public sealed unsafe class TextSystem : IDisposable
         // Sound: the face is live, and FreeType's name for the format is a zero-terminated constant, or null, which gives an
         // empty span.
         Result unicodeMap = FtCheck.Check(FreeTypeNative.SelectCharmap(face, UnicodeEncoding), "FT_Select_Charmap");
+        _allocator.ThrowIfAllocationRefused();
         ReadOnlySpan<byte> format = MemoryMarshal.CreateReadOnlySpanFromNullTerminated(FreeTypeNative.GetFontFormat(face));
         return FaceCheck.Check(format, face->FaceFlags.Value, unicodeMap, face->NumGlyphs.Value);
     }
@@ -435,8 +440,11 @@ public sealed unsafe class TextSystem : IDisposable
     /// </summary>
     private sealed class FreeTypeAllocator(INativeAllocator inner) : INativeAllocator
     {
-        /// <summary>Whether an allocation ever failed.</summary>
-        public bool AllocationFailed { get; private set; }
+        /// <summary>
+        /// What the first refused allocation threw since the creation or <see cref="ForgetRefusedAllocation"/>; null when none
+        /// was refused.
+        /// </summary>
+        public Exception? RefusedAllocation { get; private set; }
 
         /// <summary>What the first refused free threw; null when none was refused.</summary>
         public Exception? FreeFailure { get; private set; }
@@ -447,9 +455,9 @@ public sealed unsafe class TextSystem : IDisposable
             {
                 return inner.Allocate(byteCount, alignment, callerFile, callerLine);
             }
-            catch
+            catch (Exception exception)
             {
-                AllocationFailed = true;
+                RefusedAllocation ??= exception;
                 throw;
             }
         }
@@ -477,6 +485,20 @@ public sealed unsafe class TextSystem : IDisposable
             catch (Exception)
             {
                 // Free remembered it.
+            }
+        }
+
+        public void ForgetRefusedAllocation() => RefusedAllocation = null;
+
+        /// <summary>
+        /// Throws what a refused allocation threw. FreeType's callbacks can't, and FreeType doesn't always report one: it
+        /// opens a face without its names, for example.
+        /// </summary>
+        public void ThrowIfAllocationRefused()
+        {
+            if (RefusedAllocation is { } exception)
+            {
+                ExceptionDispatchInfo.Throw(exception);
             }
         }
     }
