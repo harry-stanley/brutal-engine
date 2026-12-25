@@ -46,7 +46,7 @@ public sealed record TextSystemOptions
 
 public sealed class Font : IDisposable                             // owner thread of its TextSystem
 {
-    public FontId Id { get; }                                      // unique in its system, never reused
+    public FontId Id { get; }                                      // unique in its system, never reused; counts from 1, by the loads that succeed
     public string FamilyName { get; }                              // FT_FaceRec.family_name; "" when the font has none
     public string StyleName { get; }
     public string Name { get; }                                    // FontOptions.Name, else made of the file's names (section 3)
@@ -596,14 +596,16 @@ public sealed record FontBakeOutput
 
 | Type or member | Threads | Ownership | Managed allocation |
 |------|---------|-----------|------------|
-| `TextSystem` | owner thread, checked on every member | the creator; `Dispose` disposes every font, frees the pages and the line-break table, calls `FT_Done_Library`, then frees the memory record and the `GCHandle` | `Create`, `LoadFont` (the `Font`, its names) |
-| `Font` | its system's owner thread | the caller of `LoadFont`, or the database through `FontLoader`; must be disposed before its system (its system disposes leftovers and logs a `Warning` per font in debug builds) | none after load |
+| `TextSystem` | owner thread, checked on every member | the creator; `Dispose` disposes the fonts that are left, the newest first, frees the pages and the line-break table, calls `FT_Done_Library`, then frees the memory record and the `GCHandle` | `Create`, `LoadFont` (the `Font`, its names) |
+| `Font` | its system's owner thread | the caller of `LoadFont`, or the database through `FontLoader`; must be disposed before its system (its system disposes leftovers and logs a `Warning` for each, in every build) | none after load |
 | `GlyphAtlas`, `AtlasPage` | owner thread | the system's | none: the glyph table is sized at `Create`, pages are native |
 | `TextLayout`, `RichTextBuffer` | one thread at a time; no affinity | the caller's | growth past their capacity only |
 | `RichText.Parse` | any thread (pure) | none | none beyond the buffer's growth |
 | `FontBaker.Bake` | any thread, concurrently | its own library per call | the payload and its lists |
 | `FontLoader` | `Load` and `Release` on the system's owner thread | the caller's; the database holds it | at load |
 | Option records, value types, `IInlineIconSource` | any (immutable) / the layout's thread | the caller's; Text keeps no reference to an icon source after the call | none |
+
+**When something fails at the end.** `Font.Dispose` closes the face, then frees the copy of the file, and logs last: if `FT_Done_Face` fails, that is an `Error` in the log, and the copy is freed all the same. `TextSystem.Dispose` goes on in the same way: a font, the library or the record that can't be released doesn't keep the rest, and a free that the allocator refuses is logged once, at the system's end. A logger lets nothing out of a sink but an `OutOfMemoryException`; the first one is thrown again once everything is released.
 
 **Allocation per member.** **Zero managed bytes:** `Layout` and `Measure` of text whose code points and glyph metrics are cached, into a `TextLayout` with enough capacity; every `TextLayout` query; `Resolve` of resident glyphs, and of new glyphs too (rasterising uses FreeType's memory and the pages, both native, and a cache table sized at `Create`); `TryGet`; `TryTakeDirtyRegion`; `BeginFrame`; `Statistics`; `RichText.Parse` into a buffer with capacity; `HasGlyph`. **Native only:** rasterising (FreeType through the allocator), a page's first use. **Managed allocation (load-time work; Runtime's `MarkFrameNonSteady`):** `Create`, `LoadFont` and `FontLoader.Load`, a `TextLayout` or `RichTextBuffer` growing, `FontBaker.Bake`, failures (their messages) and the first-time log lines. JIT import binding happens in `Create` (section 2).
 
@@ -633,6 +635,7 @@ public sealed record FontBakeOutput
 | Allocator out of memory inside FreeType | `OutOfMemory` from `LoadFont`, also when FreeType went on without the memory (section 3); or the glyph `Missing` |
 | A `Font` of another `TextSystem` passed to `Layout` or `Measure` | `ArgumentException` |
 | Wrong thread; a disposed system or font; invalid options or indices; a short destination span | `WrongThreadException`; `ObjectDisposedException`; `ArgumentException` or `ArgumentOutOfRangeException`; `ArgumentException` |
+| A load after the system's last font id, 4,294,967,295 | `InvalidOperationException` |
 
 ## 13. Testing
 

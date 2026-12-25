@@ -28,7 +28,7 @@ namespace BrutalEngine.Text;
 /// FreeType is set up without reading the environment: the <c>FREETYPE_PROPERTIES</c> variable has no effect.
 /// </para>
 /// <para>
-/// Ownership: whoever calls <see cref="Create"/> disposes the system, which closes its fonts. Every block of unmanaged
+/// Ownership: whoever calls <see cref="Create"/> disposes the system, and its fonts before it. Every block of unmanaged
 /// memory it uses, FreeType's included, comes from <see cref="TextSystemOptions.Allocator"/> and is freed by
 /// <see cref="Dispose"/>; the allocator and the logger belong to the caller and must outlive the system. There is no
 /// finalizer: a system that is never disposed keeps its memory.
@@ -40,7 +40,7 @@ namespace BrutalEngine.Text;
 /// </para>
 /// <para>
 /// Allocation: <see cref="Create"/> and <see cref="LoadFont"/> allocate. The other members allocate no managed bytes, except
-/// the exception when one throws and what logging a failed <see cref="Dispose"/> takes.
+/// the exception when one throws and what <see cref="Dispose"/> takes to log a failure or a font that is left.
 /// </para>
 /// </remarks>
 public sealed unsafe class TextSystem : IDisposable
@@ -60,8 +60,9 @@ public sealed unsafe class TextSystem : IDisposable
     private readonly nint _library;
     private readonly string _freeTypeVersion;
 
-    // In the order they were loaded.
+    // The fonts that aren't disposed, in the order they were loaded.
     private readonly List<Font> _fonts = [];
+    private uint _lastFontId;
     private bool _disposed;
 
     private TextSystem(
@@ -205,17 +206,13 @@ public sealed unsafe class TextSystem : IDisposable
             if (system is null)
             {
                 lineBreaks?.Dispose();
-                if (library != 0)
-                {
-                    CloseLibrary(library, log);
-                }
-
+                int closed = library == 0 ? 0 : FreeTypeNative.DoneLibrary(library);
                 if (memory != null)
                 {
                     FreeTypeMemory.Destroy(memory);
                 }
 
-                LogRefusedFree(allocator, log);
+                LogFailures(closed, allocator, log);
             }
         }
     }
@@ -248,6 +245,7 @@ public sealed unsafe class TextSystem : IDisposable
     /// <exception cref="ObjectDisposedException">The system is disposed.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><see cref="FontOptions.FaceIndex"/> is outside its range.</exception>
     /// <exception cref="ArgumentException"><see cref="FontOptions.Name"/> is empty or too long.</exception>
+    /// <exception cref="InvalidOperationException">The system has already loaded 4,294,967,295 fonts.</exception>
     /// <remarks>
     /// <para>
     /// Load-time work: it allocates managed and unmanaged memory, more than a copy of the file. What the allocator throws,
@@ -262,6 +260,11 @@ public sealed unsafe class TextSystem : IDisposable
     {
         ThrowIfUnusable("TextSystem.LoadFont");
         options.Validate();
+        if (_lastFontId == uint.MaxValue)
+        {
+            throw new InvalidOperationException("The text system has already loaded 4,294,967,295 fonts, so there is no id left for another.");
+        }
+
         if (data.IsEmpty || data.Length > _options.MaxFontBytes)
         {
             return Refused(options, new EngineError(ErrorKind.InvalidData, string.Create(
@@ -294,8 +297,9 @@ public sealed unsafe class TextSystem : IDisposable
                 return Refused(options, error);
             }
 
-            Font font = new(this, face, file, options);
+            Font font = new(this, new FontId(_lastFontId + 1), face, file, options);
             _fonts.Add(font);
+            _lastFontId++;
             isLoaded = true;
             return font;
         }
@@ -373,13 +377,20 @@ public sealed unsafe class TextSystem : IDisposable
     }
 
     /// <summary>
-    /// Closes the fonts, the one loaded last before the others, and the FreeType library, and frees the system's memory.
-    /// Later calls do nothing; every other member then throws, and so do the fonts'.
+    /// Disposes the fonts that are left, closes the FreeType library and frees the system's memory. Later calls do nothing;
+    /// every other member then throws.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// The fonts go first, the one loaded last before the others, with a warning in the log for each: whoever loaded a font
+    /// disposes it.
+    /// </para>
+    /// <para>
     /// Logs an error, and still releases the rest, if FreeType fails to close or if the allocator refuses a free; of
     /// several refused frees, it logs the first. Doesn't throw for either, and doesn't dispose the options' allocator or
-    /// logger.
+    /// logger. A logger lets a sink's <see cref="OutOfMemoryException"/> through: the first one is thrown again once
+    /// everything is released.
+    /// </para>
     /// </remarks>
     /// <exception cref="WrongThreadException">
     /// Called from a thread other than the creating thread, even when the system is already disposed.
@@ -393,19 +404,55 @@ public sealed unsafe class TextSystem : IDisposable
         }
 
         _disposed = true;
-        for (int i = _fonts.Count - 1; i >= 0; i--)
+        ExceptionDispatchInfo? thrown = null;
+        while (_fonts.Count > 0)
         {
-            _fonts[i].Release();
+            // Off the list first: a log sink could dispose another of the fonts.
+            Font font = _fonts[^1];
+            string name = font.Name;
+            uint id = font.Id.Value;
+            _fonts.RemoveAt(_fonts.Count - 1);
+            try
+            {
+                font.Release();
+                _log.Warning($"The font {FontNames.Quote(name)} (id {id}) was still loaded when its text system was disposed. Dispose it first.");
+            }
+            catch (Exception exception)
+            {
+                thrown ??= ExceptionDispatchInfo.Capture(exception);
+            }
         }
 
         _lineBreaks.Dispose();
-        CloseLibrary(_library, _log);
+        int closed = FreeTypeNative.DoneLibrary(_library);
         FreeTypeMemory.Destroy(_memory);
-        LogRefusedFree(_allocator, _log);
+        try
+        {
+            LogFailures(closed, _allocator, _log);
+        }
+        catch (Exception exception)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(exception);
+        }
+
+        thrown?.Throw();
     }
 
     /// <summary>Checks the thread for a font, which belongs to the system's.</summary>
     internal void ThrowIfWrongThread(string apiName) => _owner.ThrowIfNotCurrentThread(apiName);
+
+    /// <summary>Takes a font that is being disposed off the list of those that are left.</summary>
+    internal void Forget(Font font)
+    {
+        // Not List.Remove, whose comparer allocates at its first use. A font that isn't disposed is on the list.
+        int index = _fonts.Count - 1;
+        while (!ReferenceEquals(_fonts[index], font))
+        {
+            index--;
+        }
+
+        _fonts.RemoveAt(index);
+    }
 
     /// <summary>Closes a face, frees the file it reads from, and only then logs, so no sink can keep the memory.</summary>
     /// <param name="face">The face; nothing uses it any more.</param>
@@ -430,17 +477,15 @@ public sealed unsafe class TextSystem : IDisposable
         return string.Create(CultureInfo.InvariantCulture, $"{major}.{minor}.{patch}");
     }
 
-    private static void CloseLibrary(nint library, LogCategory log)
+    // Called last, once the memory record is freed too: that free can be the one that was refused, and what a log sink
+    // throws then keeps nothing.
+    private static void LogFailures(int closed, FreeTypeAllocator allocator, LogCategory log)
     {
-        if (FtCheck.Check(FreeTypeNative.DoneLibrary(library), "FT_Done_Library").TryGetError(out EngineError error))
+        if (FtCheck.Check(closed, "FT_Done_Library").TryGetError(out EngineError error))
         {
             log.Error($"The FreeType library was not closed: {error.Message}");
         }
-    }
 
-    // Called last, once the memory record is freed too: that free can be the one that was refused.
-    private static void LogRefusedFree(FreeTypeAllocator allocator, LogCategory log)
-    {
         if (allocator.FreeFailure is { } failure)
         {
             log.Error($"The text system's allocator refused to free memory: {failure.Message}");
