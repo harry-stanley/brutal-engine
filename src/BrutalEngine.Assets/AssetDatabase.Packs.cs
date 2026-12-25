@@ -4,10 +4,11 @@ using System.Linq;
 using BrutalEngine.Assets.Internal;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
 
 namespace BrutalEngine.Assets;
 
-/// <content>The catalogue: the assets of the mounted packs.</content>
+/// <content>The catalogue: the assets of the mounted packs, and what looks one up.</content>
 public sealed partial class AssetDatabase
 {
     // By reference: two packs opened over the same bytes are different packs. An empty pack is here and nowhere else.
@@ -25,7 +26,9 @@ public sealed partial class AssetDatabase
     /// asset with the same id. Nothing of the pack is mounted then.
     /// </returns>
     /// <remarks>
-    /// Reads only what opening the pack read, so it reads no file and doesn't notice a pack that is disposed. Allocates.
+    /// Reads only what opening the pack read, so it reads no file and doesn't notice a pack that is disposed. An asset that
+    /// also has a source (<see cref="AssetDatabaseOptions.Importer"/>) still comes from there, and the log says so for each
+    /// one at <see cref="LogLevel.Debug"/>. Allocates.
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
@@ -51,7 +54,16 @@ public sealed partial class AssetDatabase
             {
                 return new EngineError(
                     ErrorKind.InvalidData,
-                    $"{pack.Name}: the pack can't be mounted, because asset {id} is also in {mounted.Pack.Name}, which is mounted");
+                    $"{pack.Name}: the pack can't be mounted, because asset {id} is also in {mounted.Pack!.Name}, which is mounted");
+            }
+        }
+
+        // Before anything changes, because a log call can throw.
+        for (int i = 0; i < pack.EntryCount; i++)
+        {
+            if (_sources.TryGetValue(pack.GetEntry(i).Id, out SourceAsset? source))
+            {
+                _log.Debug($"Asset {pack.GetEntry(i).Id} comes from its source {source.Path}, and not from {pack.Name}.");
             }
         }
 
@@ -61,13 +73,16 @@ public sealed partial class AssetDatabase
         for (int i = 0; i < pack.EntryCount; i++)
         {
             AssetPackEntry entry = pack.GetEntry(i);
-            _catalogue.Add(entry.Id, new CatalogueEntry(pack, i, entry.Kind));
+            _catalogue.Add(entry.Id, new CatalogueEntry(pack, i, entry.Kind, null));
         }
 
         return Result.Success;
     }
 
-    /// <summary>Unmounts a pack: removes its assets, and no others, from the catalogue. It doesn't dispose the pack.</summary>
+    /// <summary>
+    /// Unmounts a pack: removes its assets, and no others, from the catalogue. One that also has a source stays there. It
+    /// doesn't dispose the pack.
+    /// </summary>
     /// <param name="pack">A pack mounted in this database. It can be mounted again.</param>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
@@ -112,18 +127,20 @@ public sealed partial class AssetDatabase
         }
     }
 
-    /// <summary>Whether an asset is in the catalogue: whether a mounted pack has it. Allocates nothing.</summary>
+    /// <summary>
+    /// Whether an asset is in the catalogue: whether a mounted pack has it, or in development mode a source. Allocates nothing.
+    /// </summary>
     /// <param name="id">The asset's id.</param>
     /// <returns>
-    /// <see langword="true"/> when a mounted pack has an asset with <paramref name="id"/>; <see langword="false"/> for any
-    /// other id, <c>default(AssetId)</c> included.
+    /// <see langword="true"/> when a mounted pack or a source has an asset with <paramref name="id"/>;
+    /// <see langword="false"/> for any other id, <c>default(AssetId)</c> included.
     /// </returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
     public bool Contains(AssetId id)
     {
         ThrowIfUnusable("AssetDatabase.Contains");
-        return _catalogue.ContainsKey(id);
+        return _sources.ContainsKey(id) || _catalogue.ContainsKey(id);
     }
 
     /// <summary>
@@ -139,11 +156,15 @@ public sealed partial class AssetDatabase
     public bool TryGetKind(AssetId id, out AssetKind kind)
     {
         ThrowIfUnusable("AssetDatabase.TryGetKind");
-        bool found = _catalogue.TryGetValue(id, out CatalogueEntry entry);
+        bool found = TryFind(id, out CatalogueEntry entry);
         kind = entry.Kind;
         return found;
     }
 
-    // One asset of the catalogue: the mounted pack that has it, its entry there, and its kind.
-    private readonly record struct CatalogueEntry(AssetPack Pack, int Index, AssetKind Kind);
+    // One asset of the catalogue: the mounted pack that has it and its entry there, or its source; and its kind.
+    private readonly record struct CatalogueEntry(AssetPack? Pack, int Index, AssetKind Kind, SourceAsset? Source)
+    {
+        // What a source depends on shows only when it's imported.
+        public ReadOnlySpan<AssetId> Dependencies => Pack is null ? [] : Pack.GetDependencies(Index);
+    }
 }

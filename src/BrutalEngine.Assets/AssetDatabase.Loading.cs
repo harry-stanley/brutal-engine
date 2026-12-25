@@ -35,7 +35,7 @@ public sealed partial class AssetDatabase
     /// no reference. An asset that has failed already isn't loaded again: when none of the first three fits, it gives the
     /// error it has (<see cref="GetError"/>).
     /// <list type="number">
-    /// <item><see cref="ErrorKind.NotFound"/>: no mounted pack has the asset.</item>
+    /// <item><see cref="ErrorKind.NotFound"/>: the asset isn't in the catalogue (<see cref="Contains"/>).</item>
     /// <item><see cref="ErrorKind.Unsupported"/>: no loader is registered for its kind.</item>
     /// <item><see cref="ErrorKind.InvalidData"/>: the loader of its kind makes another type than <typeparamref name="T"/>.</item>
     /// <item>
@@ -48,7 +48,7 @@ public sealed partial class AssetDatabase
     /// <item><see cref="ErrorKind.InvalidData"/>: it depends on itself, through other assets. The message names the cycle.</item>
     /// <item>
     /// The error of the first dependency that can't be loaded, with the message <c>dependency &lt;id&gt; failed: ...</c>.
-    /// Nothing is loaded yet when no mounted pack has a dependency, when its kind has no loader, when it's on a cycle, or
+    /// Nothing is loaded yet when a dependency isn't in the catalogue, when its kind has no loader, when it's on a cycle, or
     /// when it has failed already.
     /// </item>
     /// <item><see cref="ErrorKind.Unavailable"/>: its pack is disposed.</item>
@@ -315,7 +315,12 @@ public sealed partial class AssetDatabase
     // What can be told of an asset's content without reading it.
     private Result CheckContent(AssetId id, in CatalogueEntry source, LoaderSlot loader)
     {
-        AssetPackEntry entry = source.Pack.GetEntry(source.Index);
+        if (source.Source is SourceAsset asset)
+        {
+            return ErrorOf(id, asset);
+        }
+
+        AssetPackEntry entry = source.Pack!.GetEntry(source.Index);
         if (entry.Length > _maxAssetBytes)
         {
             return new EngineError(ErrorKind.Unsupported, string.Create(
@@ -339,11 +344,11 @@ public sealed partial class AssetDatabase
     private AssetRecord Add(AssetId id)
     {
         // What can run out of memory comes first. The list's doubling sets the capacity of all three.
-        CatalogueEntry source = _catalogue[id];
+        CatalogueEntry source = Find(id);
         LoaderSlot loader = _loaders[source.Kind];
         AssetRecord record = new(id, source.Pack, loader)
         {
-            Size = loader.Traits.Content == AssetContentMode.Stream ? 0 : source.Pack.GetEntry(source.Index).Length,
+            Size = loader.Traits.Content == AssetContentMode.Stream ? 0 : source.Pack?.GetEntry(source.Index).Length ?? 0,
         };
         _records.EnsureCapacity(_records.Count + 1);
         _assets.EnsureCapacity(_records.Capacity);
@@ -418,17 +423,13 @@ public sealed partial class AssetDatabase
 
         public bool TryGetKind(AssetId id, out AssetKind kind)
         {
-            bool found = database._catalogue.TryGetValue(id, out CatalogueEntry entry);
+            bool found = database.TryFind(id, out CatalogueEntry entry);
             kind = entry.Kind;
             return found;
         }
 
         public bool HasLoader(AssetKind kind) => database._loaders.ContainsKey(kind);
 
-        public ReadOnlySpan<AssetId> GetDependencies(AssetId id)
-        {
-            CatalogueEntry entry = database._catalogue[id];
-            return entry.Pack.GetDependencies(entry.Index);
-        }
+        public ReadOnlySpan<AssetId> GetDependencies(AssetId id) => database.Find(id).Dependencies;
     }
 }

@@ -14,9 +14,9 @@ internal sealed class AssetRecord
 {
     /// <summary>Creates the record of an asset that isn't loaded yet.</summary>
     /// <param name="id">The asset's id.</param>
-    /// <param name="pack">The mounted pack the asset is read from.</param>
+    /// <param name="pack">The mounted pack the asset is read from, or <see langword="null"/> when it comes from a source.</param>
     /// <param name="loader">The slot of the loader that makes the object, and later releases it.</param>
-    internal AssetRecord(AssetId id, AssetPack pack, LoaderSlot loader)
+    internal AssetRecord(AssetId id, AssetPack? pack, LoaderSlot loader)
     {
         Id = id;
         Pack = pack;
@@ -26,7 +26,7 @@ internal sealed class AssetRecord
 
     internal AssetId Id { get; }
 
-    internal AssetPack Pack { get; }
+    internal AssetPack? Pack { get; }
 
     internal LoaderSlot Loader { get; }
 

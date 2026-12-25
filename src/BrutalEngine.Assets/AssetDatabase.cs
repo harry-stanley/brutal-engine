@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Threading;
 using BrutalEngine.Assets.Internal;
 using BrutalEngine.Assets.Loaders;
 using BrutalEngine.Assets.Packs;
@@ -26,6 +27,11 @@ namespace BrutalEngine.Assets;
 /// <see cref="TryGetKind"/> look them up by id. An id is in one mounted pack at most. The catalogue uses only what
 /// opening a pack read, so the assets of a pack that is disposed stay in it until the pack is unmounted, although their
 /// content can't be read any more.
+/// </para>
+/// <para>
+/// <b>Development mode.</b> With an <see cref="AssetDatabaseOptions.Importer"/> the catalogue also has the assets of the
+/// source files at <c>res://</c>, as they were when the database was created. An asset that has a source and is in a mounted
+/// pack too comes from its source.
 /// </para>
 /// <para>
 /// <b>Loading.</b> <see cref="Load{T}(AssetId, AssetPriority)"/> queues an asset and returns its handle at once. The
@@ -90,20 +96,27 @@ public sealed partial class AssetDatabase : IDisposable
     // While LoadNow or ProcessCompletions can be calling a loader.
     private bool _loaderRuns;
 
-    private AssetDatabase(AssetDatabaseOptions options)
+    private AssetDatabase(AssetDatabaseOptions options, Dictionary<AssetId, SourceAsset> sources, Action<Thread> start)
     {
+        _sources = sources;
+        _isDevelopmentMode = options.Importer is not null;
         _log = options.Logger.CreateCategory("Assets");
         _maxAssetBytes = options.MaxAssetBytes;
         _graphics = options.Graphics;
         RegisterLoader(new BytesLoader());
 
         // Last, so that nothing after it can fail and leave threads behind. Only the registration comes later, which ends them.
-        Workers = options.WorkerCount == 0 ? null : new AssetWorkers(options.WorkerCount, options.MaxInFlightBytes, static thread => thread.Start());
+        Workers = options.WorkerCount == 0 ? null : new AssetWorkers(options.WorkerCount, options.MaxInFlightBytes, start);
     }
 
     /// <summary>Creates a database. The calling thread owns it.</summary>
     /// <param name="options">The settings. Read here and not kept, except for the logger and the device.</param>
-    /// <returns>The new database, which the caller disposes. No option makes it fail yet.</returns>
+    /// <returns>
+    /// The new database, which the caller disposes. It fails only with an <see cref="AssetDatabaseOptions.Importer"/>: with the
+    /// file system's error when <c>res://</c> can't be listed, such as <see cref="ErrorKind.NotFound"/> when nothing is mounted
+    /// there; and with <see cref="ErrorKind.Unsupported"/> when it has more than 100,000 folders, itself included. Two links to
+    /// a folder above them are enough for that, and the message has the path where the search stopped. Nothing is logged then.
+    /// </returns>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="options"/> or its <see cref="AssetDatabaseOptions.Logger"/> is <see langword="null"/>.
     /// </exception>
@@ -111,17 +124,44 @@ public sealed partial class AssetDatabase : IDisposable
     /// <see cref="AssetDatabaseOptions.MaxAssetBytes"/>, <see cref="AssetDatabaseOptions.WorkerCount"/> or
     /// <see cref="AssetDatabaseOptions.MaxInFlightBytes"/> is out of its range.
     /// </exception>
+    /// <exception cref="ArgumentException">
+    /// There is an <see cref="AssetDatabaseOptions.Importer"/>, but no <see cref="AssetDatabaseOptions.Files"/>.
+    /// </exception>
     /// <exception cref="WrongThreadException">
     /// The calling thread isn't the owner thread of <see cref="AssetDatabaseOptions.Graphics"/>.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The logger or the graphics device is disposed.</exception>
     /// <exception cref="OutOfMemoryException">A worker thread can't be started. The ones before it have ended.</exception>
-    /// <remarks>When this throws, no thread and no registration with the graphics device is left.</remarks>
-    public static Result<AssetDatabase> Create(AssetDatabaseOptions options)
+    /// <remarks>
+    /// When this fails or throws, no thread and no registration with the graphics device is left. With an importer it lists
+    /// every folder at <c>res://</c> and calls <see cref="IAssetImporter.ReadMeta"/> for every sidecar, on this thread. An
+    /// exception from the file system reaches the caller, and so does one from the log call, when a sink runs out of memory.
+    /// </remarks>
+    public static Result<AssetDatabase> Create(AssetDatabaseOptions options) => CreateWith(options, static thread => thread.Start());
+
+    /// <summary>Does what <see cref="Create"/> does, and starts its threads through a delegate, so that a test can count them.</summary>
+    /// <param name="options">The settings.</param>
+    /// <param name="start">Starts a thread.</param>
+    /// <returns>What <see cref="Create"/> returns.</returns>
+    internal static Result<AssetDatabase> CreateWith(AssetDatabaseOptions options, Action<Thread> start)
     {
         ArgumentNullException.ThrowIfNull(options);
         options.Validate();
-        AssetDatabase database = new(options);
+
+        // Before there is anything to undo.
+        Dictionary<AssetId, SourceAsset> sources = [];
+        if (options.Importer is IAssetImporter importer)
+        {
+            Result<Dictionary<AssetId, SourceAsset>> scanned = SourceScan.Run(options.Files!, importer, options.Logger.CreateCategory("Assets"));
+            if (!scanned.IsSuccess)
+            {
+                return scanned.Error;
+            }
+
+            sources = scanned.Value;
+        }
+
+        AssetDatabase database = new(options, sources, start);
         if (options.Graphics is GraphicsDevice device)
         {
             database.RegisterWith(device);

@@ -15,6 +15,7 @@ BrutalEngine.Assets.AssetDatabase.GetError<T>(BrutalEngine.Assets.AssetHandle<T!
 BrutalEngine.Assets.AssetDatabase.GetId<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> BrutalEngine.Assets.AssetId
 BrutalEngine.Assets.AssetDatabase.GetReferenceCount<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> int
 BrutalEngine.Assets.AssetDatabase.GetState<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> BrutalEngine.Assets.AssetState
+BrutalEngine.Assets.AssetDatabase.IsDevelopmentMode.get -> bool
 BrutalEngine.Assets.AssetDatabase.Load<T>(BrutalEngine.Assets.AssetId id, BrutalEngine.Assets.AssetPriority priority = BrutalEngine.Assets.AssetPriority.Normal) -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetHandle<T!>>
 BrutalEngine.Assets.AssetDatabase.Load<T>(BrutalEngine.Assets.AssetRef<T!> reference, BrutalEngine.Assets.AssetPriority priority = BrutalEngine.Assets.AssetPriority.Normal) -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetHandle<T!>>
 BrutalEngine.Assets.AssetDatabase.LoadNow<T>(BrutalEngine.Assets.AssetId id) -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetHandle<T!>>
@@ -31,8 +32,12 @@ BrutalEngine.Assets.AssetDatabaseOptions
 BrutalEngine.Assets.AssetDatabaseOptions.<Clone>$() -> BrutalEngine.Assets.AssetDatabaseOptions!
 BrutalEngine.Assets.AssetDatabaseOptions.AssetDatabaseOptions() -> void
 BrutalEngine.Assets.AssetDatabaseOptions.Equals(BrutalEngine.Assets.AssetDatabaseOptions? other) -> bool
+BrutalEngine.Assets.AssetDatabaseOptions.Files.get -> BrutalEngine.Platform.Vfs.VirtualFileSystem?
+BrutalEngine.Assets.AssetDatabaseOptions.Files.init -> void
 BrutalEngine.Assets.AssetDatabaseOptions.Graphics.get -> BrutalEngine.Graphics.GraphicsDevice?
 BrutalEngine.Assets.AssetDatabaseOptions.Graphics.init -> void
+BrutalEngine.Assets.AssetDatabaseOptions.Importer.get -> BrutalEngine.Assets.IAssetImporter?
+BrutalEngine.Assets.AssetDatabaseOptions.Importer.init -> void
 BrutalEngine.Assets.AssetDatabaseOptions.Logger.get -> BrutalEngine.Core.Logging.Logger!
 BrutalEngine.Assets.AssetDatabaseOptions.Logger.init -> void
 BrutalEngine.Assets.AssetDatabaseOptions.MaxAssetBytes.get -> long

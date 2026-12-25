@@ -303,7 +303,7 @@ public sealed partial class AssetDatabase
     private DependencyWalk.Plan FindLoads(AssetId id, bool isLookup)
     {
         // Nothing is loaded for an asset whose own content is certain to be refused.
-        CatalogueEntry source = _catalogue[id];
+        CatalogueEntry source = Find(id);
         return CheckContent(id, source, _loaders[source.Kind]).TryGetError(out EngineError refused)
             ? new DependencyWalk.Plan([], []) { Problem = new AssetFailure(refused) }
             : DependencyWalk.Find(id, new Catalogue(this, isLookup));
@@ -312,8 +312,7 @@ public sealed partial class AssetDatabase
     // Makes an asset hold its dependencies, and wait for those that aren't loaded. When this throws, it does neither.
     private void Wait(AssetRecord record)
     {
-        CatalogueEntry source = _catalogue[record.Id];
-        ReadOnlySpan<AssetId> ids = source.Pack.GetDependencies(source.Index);
+        ReadOnlySpan<AssetId> ids = Find(record.Id).Dependencies;
         var dependencies = new AssetRecord[ids.Length];
         var waits = new LinkedListNode<AssetRecord>[ids.Length];
         for (int i = 0; i < ids.Length; i++)
@@ -370,14 +369,14 @@ public sealed partial class AssetDatabase
                 return;
             }
 
-            CatalogueEntry source = _catalogue[record.Id];
+            CatalogueEntry source = Find(record.Id);
             if (CheckContent(record.Id, source, record.Loader).TryGetError(out EngineError refused))
             {
                 Fail(record, new AssetFailure(refused));
                 return;
             }
 
-            AssetLoad load = new(source.Pack, source.Index, record.Loader, new LoadedDependencies(record.Dependencies), _log)
+            AssetLoad load = new(source.Pack!, source.Index, record.Loader, new LoadedDependencies(record.Dependencies), _log)
             {
                 Record = record,
                 Cancellation = workers is null ? null : new CancellationTokenSource(),
