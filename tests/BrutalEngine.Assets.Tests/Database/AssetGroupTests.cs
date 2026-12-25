@@ -132,6 +132,20 @@ public sealed class AssetGroupTests : IDisposable
         Assert.Equal((3, 1), (group.Count, other.Count));
     }
 
+    // Also for assets that the group doesn't have yet.
+    [Fact]
+    public void Load_PassesThePriorityOn()
+    {
+        using AssetGroup group = _database.CreateGroup("level");
+        _ = group.Load<Hero>(Id(1), AssetPriority.Low).Value;
+        _ = Load(group, 2);
+        _ = group.Load<Hero>(Id(3), AssetPriority.High).Value;
+
+        _database.ProcessCompletions();
+
+        Assert.Equal(["3", "2", "1"], _heroes.Calls.Select(call => call.Name));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -231,6 +245,37 @@ public sealed class AssetGroupTests : IDisposable
         Assert.Equal("level", group.Name);
         Assert.Null(Record.Exception(group.Dispose));
         Assert.Equal(byTheDatabase ? 1 : 0, _heroes.Released.Count);
+    }
+
+    // The database's Dispose cancels the load that the worker has, and what the loader has registered with the token runs then.
+    [Fact]
+    public void DatabaseDispose_EndsTheGroupBeforeItCancels()
+    {
+        using LoadGate gate = new();
+        using AssetDatabase database = AssetDatabase.Create(new() { Logger = _logger, WorkerCount = 1 }).Value;
+        AssetGroup group = database.CreateGroup("level");
+        List<(int Count, string? Ended)> seen = [];
+        database.RegisterLoader(new TestLoader("hero")
+        {
+            OnLoad = (in AssetLoadContext context) =>
+            {
+                _ = context.CancellationToken.Register(() =>
+                {
+                    seen.Add((group.Count, (Record.Exception(() => group.Load<Hero>(Id(2))) as ObjectDisposedException)?.ObjectName));
+                    gate.Open();
+                });
+                gate.Hold();
+                return null;
+            },
+        });
+        database.MountPack(_pack).ThrowIfFailed();
+        _ = Load(group, 1);
+        database.ProcessCompletions();
+        gate.WaitUntilHeld();
+
+        database.Dispose();
+
+        Assert.Equal([(0, typeof(AssetGroup).FullName)], seen);
     }
 
     // The game has released the group's reference to asset 2 itself. Each row has what else happened by then, and who holds
@@ -377,6 +422,28 @@ public sealed class AssetGroupTests : IDisposable
         Assert.StartsWith($"Asset {Id(2)} has only the references of assets that depend on it left", thrown.Message, StringComparison.Ordinal);
         Assert.Equal(1, _database.GetReferenceCount(hero));
         Assert.Equal(0, _database.GroupCount);
+    }
+
+    // Another group has asset 1 too, so the first one can't tell that its own reference is gone, and gives back the other's.
+    [Fact]
+    public void HandleReleasedByHand_DisposeGivesBackSomebodyElses()
+    {
+        AssetGroup group = _database.CreateGroup("level");
+        using AssetGroup other = _database.CreateGroup("music");
+        AssetHandle<Hero> hero = Load(group, 1);
+        _ = Load(other, 1);
+        _database.ProcessCompletions();
+        _database.Release(hero);
+
+        group.Dispose();
+
+        Assert.Equal(0, _database.GetReferenceCount(hero));
+        _database.ProcessCompletions();
+        Assert.Equal(hero.Value, Assert.Throws<StaleHandleException>(() => other.LoadedCount).Handle);
+
+        // A load through it repairs the other group.
+        _ = Load(other, 1);
+        Assert.Equal((1, 0, 0, false), Counts(other));
     }
 
     [Fact]
