@@ -72,7 +72,7 @@ internal sealed class AssetsFileSystem(DirectoryFileSystem folder, string root) 
     }
 
     /// <summary>Whether a file is a link without a file at its end.</summary>
-    private static bool LeadsNowhere(FileInfo file)
+    internal static bool LeadsNowhere(FileInfo file)
     {
         try
         {

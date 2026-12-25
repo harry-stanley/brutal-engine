@@ -45,7 +45,7 @@ internal sealed class TextDiagnosticPrinter(DiagnosticPrinterOptions options, Te
     {
         if (_details)
         {
-            StringBuilder line = Append(new StringBuilder($"{Tool}: "), step);
+            StringBuilder line = AssetsArguments.Append(new StringBuilder($"{Tool}: "), step);
             stderr.WriteLine(line.Append(CultureInfo.InvariantCulture, $": {(long)Math.Round(duration.TotalMilliseconds)} ms").ToString());
         }
     }
@@ -63,7 +63,7 @@ internal sealed class TextDiagnosticPrinter(DiagnosticPrinterOptions options, Te
         }
         else
         {
-            _ = Append(Append(line, IsInFolder(file) ? _folder : string.Empty), PathOf(file));
+            _ = AssetsArguments.Append(AssetsArguments.Append(line, IsInFolder(file) ? _folder : string.Empty), PathOf(file));
             if (problem.Line > 0)
             {
                 string column = problem.Column > 0 ? string.Create(CultureInfo.InvariantCulture, $",{problem.Column}") : string.Empty;
@@ -73,8 +73,8 @@ internal sealed class TextDiagnosticPrinter(DiagnosticPrinterOptions options, Te
 
         string message = problem.Message ?? string.Empty;
         ReadOnlySpan<char> shown = AssetsArguments.Start(message, MaxMessage);
-        _ = Append(line.Append(": ").Append(WordOf(severity)).Append(' '), CodeOf(diagnostic));
-        _ = Append(line.Append(": "), shown).Append(shown.Length < message.Length ? "..." : string.Empty);
+        _ = AssetsArguments.Append(line.Append(": ").Append(WordOf(severity)).Append(' '), CodeOf(diagnostic));
+        _ = AssetsArguments.Append(line.Append(": "), shown).Append(shown.Length < message.Length ? "..." : string.Empty);
         if (problem.Offset >= 0)
         {
             _ = line.Append(CultureInfo.InvariantCulture, $" (offset {problem.Offset})");
@@ -84,7 +84,7 @@ internal sealed class TextDiagnosticPrinter(DiagnosticPrinterOptions options, Te
         {
             foreach (ReadOnlySpan<char> part in TextOf(exception).AsSpan().EnumerateLines())
             {
-                _ = Append(line.Append(stderr.NewLine).Append("  "), part);
+                _ = AssetsArguments.Append(line.Append(stderr.NewLine).Append("  "), part);
             }
         }
 
@@ -104,27 +104,5 @@ internal sealed class TextDiagnosticPrinter(DiagnosticPrinterOptions options, Te
         {
             return exception.GetType().ToString();
         }
-    }
-
-    /// <summary>
-    /// Appends a text that comes from others, with every character that could break the line or reorder it, and every half
-    /// of a surrogate pair, as <c>\uXXXX</c>.
-    /// </summary>
-    private static StringBuilder Append(StringBuilder line, ReadOnlySpan<char> text)
-    {
-        for (int i = 0; i < text.Length; i++)
-        {
-            char c = text[i];
-            if (i + 1 < text.Length && char.IsSurrogatePair(c, text[i + 1]))
-            {
-                _ = line.Append(c).Append(text[++i]);
-            }
-            else
-            {
-                _ = AssetsArguments.IsUnsafe(c) || char.IsSurrogate(c) ? line.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:X4}") : line.Append(c);
-            }
-        }
-
-        return line;
     }
 }

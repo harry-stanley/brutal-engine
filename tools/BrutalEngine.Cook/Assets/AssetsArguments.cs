@@ -70,18 +70,13 @@ internal static class AssetsArguments
     /// <param name="argument">The argument.</param>
     /// <returns>
     /// Its first 200 characters, with <c>...</c> behind a longer one. A character that could break the line or reorder its text
-    /// (a control character, U+2028, U+2029, U+202A to U+202E, U+2066 to U+2069) is shown as <c>\uXXXX</c>.
+    /// (a control character, U+2028, U+2029, U+202A to U+202E, U+2066 to U+2069) is shown as <c>\uXXXX</c>, and so is half of
+    /// a surrogate pair.
     /// </returns>
     public static string Quote(string argument)
     {
         ReadOnlySpan<char> shown = Start(argument, MaxQuoted);
-        StringBuilder quoted = new("'");
-        foreach (char c in shown)
-        {
-            _ = IsUnsafe(c) ? quoted.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:X4}") : quoted.Append(c);
-        }
-
-        return quoted.Append(shown.Length < argument.Length ? "...'" : "'").ToString();
+        return Append(new StringBuilder("'"), shown).Append(shown.Length < argument.Length ? "...'" : "'").ToString();
     }
 
     /// <summary>Gives the start of a text, not cut between the two halves of a character.</summary>
@@ -94,7 +89,32 @@ internal static class AssetsArguments
         return text.AsSpan(0, length - (length < text.Length && char.IsHighSurrogate(text[length - 1]) ? 1 : 0));
     }
 
+    /// <summary>
+    /// Appends a text that comes from others, with every character that could break the line or reorder it, and every half
+    /// of a surrogate pair, as <c>\uXXXX</c>.
+    /// </summary>
+    /// <param name="line">Where the text goes.</param>
+    /// <param name="text">The text.</param>
+    /// <returns><paramref name="line"/>.</returns>
+    public static StringBuilder Append(StringBuilder line, ReadOnlySpan<char> text)
+    {
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (i + 1 < text.Length && char.IsSurrogatePair(c, text[i + 1]))
+            {
+                _ = line.Append(c).Append(text[++i]);
+            }
+            else
+            {
+                _ = IsUnsafe(c) || char.IsSurrogate(c) ? line.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:X4}") : line.Append(c);
+            }
+        }
+
+        return line;
+    }
+
     /// <summary>Whether a character could break a line or reorder its text, as <see cref="Quote"/> lists them.</summary>
-    public static bool IsUnsafe(char c) =>
+    private static bool IsUnsafe(char c) =>
         char.IsControl(c) || c is '\u2028' or '\u2029' or (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069');
 }

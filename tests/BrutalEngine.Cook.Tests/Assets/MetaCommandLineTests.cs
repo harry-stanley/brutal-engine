@@ -20,7 +20,8 @@ public sealed class MetaCommandLineTests
                 { ["--bogus", "--settings", "["], "unknown option '--bogus'." },
                 { ["--importer", "a", "--importer", "a"], "--importer is given twice." },
                 { ["--settings", "{}", "--settings", "{}"], "--settings is given twice." },
-                { ["a.slang", "--settings", "{\"a\": \"\ud800\"}"], "--settings '{\"a\": \"\ud800\"}' has half of a surrogate pair, which isn't text." },
+                { ["a.slang", "--settings", "{\"a\": \"\ud800\"}"], "--settings '{\"a\": \"\\uD800\"}' has half of a surrogate pair, which isn't text." },
+                { ["-\udc00\U0001F600\ud83d"], "unknown option '-\\uDC00\U0001F600\\uD83D'." },
             };
             foreach (string option in (string[])["-", "-o", "--output", "--locked", "--help", "--importer=shader", "--Settings"])
             {
@@ -101,6 +102,17 @@ public sealed class MetaCommandLineTests
     [InlineData(false, "--settings", "--help")]
     [InlineData(false, "--importers", "--help")]
     public void Help_IsFound(bool isFound, params string[] args) => Assert.Equal(isFound, MetaCommandLine.AsksForHelp(args));
+
+    /// <summary>Its first line has every option that the verb takes, and the text says what each does.</summary>
+    [Fact]
+    public void Usage_NamesEveryOption()
+    {
+        string[] lines = MetaCommandLine.Usage.ReplaceLineEndings("\n").Split('\n');
+
+        Assert.Equal("Usage: brutal-cook meta [--importer <id>] [--settings <json>] [--importers <assembly>]... <source-file>...", lines[0]);
+        Assert.Contains("      --help                   Print this text and exit 0.", lines);
+        Assert.All((string[])["--importer <id>", "--settings <json>", "--importers <assembly>"], o => Assert.Single(lines, l => l.StartsWith($"      {o} ", System.StringComparison.Ordinal)));
+    }
 
     /// <summary>An object in an object, as many levels deep in all.</summary>
     private static string Nested(int levels) => string.Concat(Enumerable.Repeat("{\"a\":", levels - 1)) + "{}" + new string('}', levels - 1);

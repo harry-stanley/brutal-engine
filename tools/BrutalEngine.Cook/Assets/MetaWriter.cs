@@ -12,19 +12,24 @@ namespace BrutalEngine.Cook.Assets;
 
 /// <summary>
 /// Writes the sidecars of an assets folder: the missing ones before anything is imported, and the changed ones afterwards
-/// (docs/design/asset-pipeline.md, section 4, "Steps").
+/// (docs/design/asset-pipeline.md, section 4, "Steps"). For the <c>meta</c> verb, which doesn't scan, it creates one sidecar.
 /// </summary>
 /// <remarks>
 /// <para>
-/// One for each run, and for one thread at a time. A file is looked at again right before it is written, because editors
-/// change the folder while the tool runs. Between that look and the write there is still a moment in which a change is lost:
-/// an <see cref="IFileSystem"/> can't create a file only if it is missing.
+/// One for each scan, or for each file of the verb, and for one thread at a time. A file is looked at again right before it
+/// is written, because editors change the folder while the tool runs. Between that look and the write there is still a
+/// moment in which a change is lost: an <see cref="IFileSystem"/> can't create a file only if it is missing.
 /// </para>
 /// <para>A write that fails leaves the old sidecar, or none, as <see cref="DirectoryFileSystem"/> promises.</para>
 /// </remarks>
-/// <param name="folder">The folder that was scanned, writable: <see cref="AssetsFolder.OpenForWriting"/> gives it.</param>
-/// <param name="registry">The registry of the scan. No importer is asked anything.</param>
-/// <param name="locked">Whether nothing may be written. What would have been is a problem then.</param>
+/// <param name="folder">
+/// The folder that was scanned, or that the source is in, writable: <see cref="AssetsFolder.OpenForWriting"/> gives it.
+/// </param>
+/// <param name="registry">The registry of the scan, or of the verb. No importer is asked anything.</param>
+/// <param name="locked">
+/// Whether nothing may be written after a scan. What would have been is a problem then. <see cref="Create"/> doesn't look
+/// at it.
+/// </param>
 /// <param name="printer">Gets the problems, and an info for each new sidecar.</param>
 internal sealed class MetaWriter(IFileSystem folder, ImporterRegistry registry, bool locked, DiagnosticPrinter printer)
 {
@@ -95,7 +100,12 @@ internal sealed class MetaWriter(IFileSystem folder, ImporterRegistry registry, 
             }
             else
             {
-                lines.Add(Create(source, importer, ready));
+                var meta = AssetMeta.CreateNew(importer);
+                lines.Add(TryCreate(source.Path, source.MetaPath, meta, out byte[]? bytes));
+                if (bytes is not null)
+                {
+                    ready.Add(source with { State = SourceState.Ready, Meta = meta, MetaBytes = bytes });
+                }
             }
         }
 
@@ -134,43 +144,53 @@ internal sealed class MetaWriter(IFileSystem folder, ImporterRegistry registry, 
         }
         else if (folder.WriteAllBytes(source.MetaPath.RelativePath, result.Meta!.ToJson()).TryGetError(out EngineError error))
         {
-            printer.Print(Unwritten(source, error));
+            printer.Print(Unwritten(source.MetaPath, error));
         }
     }
 
-    /// <summary>Creates one sidecar, unless something has happened to its source or in its place since the scan.</summary>
+    /// <summary>
+    /// Creates one sidecar for a source that was chosen without a scan, whether the writer is locked or not. Its line is
+    /// printed at once: as in <see cref="CreateMissing"/> an info <c>BEC1012</c>, or <c>BEC1015</c> or <c>BEC1016</c>.
+    /// </summary>
     /// <param name="source">The source.</param>
-    /// <param name="importer">What its importer declared.</param>
-    /// <param name="ready">Gets the source, once it has the sidecar.</param>
+    /// <param name="sidecar">The path of its sidecar.</param>
+    /// <param name="meta">The sidecar.</param>
+    public void Create(VfsPath source, VfsPath sidecar, AssetMeta meta) => printer.Print(TryCreate(source, sidecar, meta, out _));
+
+    /// <summary>Creates one sidecar, unless its source has gone or something is in its place by now.</summary>
+    /// <param name="source">The source.</param>
+    /// <param name="sidecar">The path of its sidecar.</param>
+    /// <param name="meta">The sidecar.</param>
+    /// <param name="bytes">What was written; or null when nothing was.</param>
     /// <returns>The line to print.</returns>
-    private CookDiagnostic Create(SourceEntry source, ImporterInfo importer, List<SourceEntry> ready)
+    private CookDiagnostic TryCreate(VfsPath source, VfsPath sidecar, AssetMeta meta, out byte[]? bytes)
     {
-        Result<VfsEntryKind> file = folder.GetEntryKind(source.Path.RelativePath);
-        Result<VfsEntryKind> sidecar = folder.GetEntryKind(source.MetaPath.RelativePath);
-        if (file.TryGetError(out EngineError error) || sidecar.TryGetError(out error))
+        bytes = null;
+        Result<VfsEntryKind> file = folder.GetEntryKind(source.RelativePath);
+        Result<VfsEntryKind> there = folder.GetEntryKind(sidecar.RelativePath);
+        if (file.TryGetError(out EngineError error) || there.TryGetError(out error))
         {
-            return Unwritten(source, error);
+            return Unwritten(sidecar, error);
         }
 
         if (file.Value != VfsEntryKind.File)
         {
-            return Problem(source.Path, "BEC1015", SourceScan.NotFound, CookFindings.AssetErrors);
+            return Problem(source, "BEC1015", SourceScan.NotFound, CookFindings.AssetErrors);
         }
 
-        if (sidecar.Value != VfsEntryKind.None)
+        if (there.Value != VfsEntryKind.None)
         {
-            return Problem(source.MetaPath, "BEC1016", "it has appeared while cooking: cook again", CookFindings.OutputFailed);
+            return Problem(sidecar, "BEC1016", "it has appeared while cooking: cook again", CookFindings.OutputFailed);
         }
 
-        var meta = AssetMeta.CreateNew(importer);
-        byte[] bytes = meta.ToJson();
-        if (folder.WriteAllBytes(source.MetaPath.RelativePath, bytes).TryGetError(out error))
+        byte[] text = meta.ToJson();
+        if (folder.WriteAllBytes(sidecar.RelativePath, text).TryGetError(out error))
         {
-            return Unwritten(source, error);
+            return Unwritten(sidecar, error);
         }
 
-        ready.Add(source with { State = SourceState.Ready, Meta = meta, MetaBytes = bytes });
-        ImportDiagnostic created = new() { Severity = DiagnosticSeverity.Info, Code = "BEC1012", Message = $"created, for the importer '{importer.Id}'", File = source.MetaPath };
+        bytes = text;
+        ImportDiagnostic created = new() { Severity = DiagnosticSeverity.Info, Code = "BEC1012", Message = $"created, for the importer '{meta.Importer}'", File = sidecar };
         return new CookDiagnostic(created, null, meta.Assets[0].Id, null);
     }
 
@@ -211,8 +231,8 @@ internal sealed class MetaWriter(IFileSystem folder, ImporterRegistry registry, 
         return (Findings & CookFindings.Cancelled) != 0;
     }
 
-    private CookDiagnostic Unwritten(SourceEntry source, EngineError error) =>
-        Problem(source.MetaPath, "BEC1016", $"it can't be written: {error.Message}", CookFindings.OutputFailed);
+    private CookDiagnostic Unwritten(VfsPath sidecar, EngineError error) =>
+        Problem(sidecar, "BEC1016", $"it can't be written: {error.Message}", CookFindings.OutputFailed);
 
     private CookDiagnostic Problem(VfsPath file, string code, string message, CookFindings finding)
     {
