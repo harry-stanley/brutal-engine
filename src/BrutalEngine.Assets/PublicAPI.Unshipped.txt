@@ -127,6 +127,8 @@ BrutalEngine.Assets.AssetStatistics.Live.get -> int
 BrutalEngine.Assets.AssetStatistics.Live.init -> void
 BrutalEngine.Assets.AssetStatistics.Loading.get -> int
 BrutalEngine.Assets.AssetStatistics.Loading.init -> void
+BrutalEngine.Assets.AssetStatistics.LoadsCompleted.get -> long
+BrutalEngine.Assets.AssetStatistics.LoadsCompleted.init -> void
 BrutalEngine.Assets.AssetStatistics.ResidentBytes.get -> long
 BrutalEngine.Assets.AssetStatistics.ResidentBytes.init -> void
 BrutalEngine.Assets.IAssetImporter

@@ -153,8 +153,8 @@ public sealed class DependencyModelTests
                     }
                 }
 
-                database.ProcessCompletions();
-                Assert.Equal(default, database.Statistics);
+                _ = Step(database, model, handles, ProcessCompletions, 1);
+                Assert.Equal(new AssetStatistics { LoadsCompleted = model.Completed }, database.Statistics);
             },
             iter: 1_000,
             threads: 1);
@@ -457,7 +457,8 @@ public sealed class DependencyModelTests
             stays[number] = (handle, calls);
         }
 
-        Assert.Equal(model.Statistics, database.Statistics);
+        // How many loads have completed depends on how far the workers were when the game released an asset.
+        Assert.Equal(model.Statistics with { LoadsCompleted = 0 }, database.Statistics with { LoadsCompleted = 0 });
     }
 
     // Makes the same call of both, compares what they answer, and names it.
@@ -617,8 +618,12 @@ public sealed class DependencyModelTests
 
         public int Raised { get; private set; }
 
+        // How often an asset has stopped loading, with an object or an error.
+        public int Completed { get; private set; }
+
         public AssetStatistics Statistics => new()
         {
+            LoadsCompleted = Completed,
             Live = Entries.Count,
             Loading = Entries.Values.Count(entry => entry.State == AssetState.Loading),
             Failed = Entries.Values.Count(entry => entry.State == AssetState.Failed),
@@ -840,6 +845,7 @@ public sealed class DependencyModelTests
 
         private void Finish(int number, Entry entry, AssetState state, ErrorKind? error)
         {
+            Completed += entry.State == AssetState.Loading ? 1 : 0;
             entry.State = state;
             entry.Error = error;
             _queue.RemoveAll(request => request.Number == number);

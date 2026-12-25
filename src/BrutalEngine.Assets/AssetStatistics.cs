@@ -40,4 +40,15 @@ public readonly record struct AssetStatistics
     /// still among them until it has come back. Always 0 with an <see cref="AssetDatabaseOptions.WorkerCount"/> of 0.
     /// </summary>
     public long InFlightBytes { get; init; }
+
+    /// <summary>
+    /// How often an asset has gone from <see cref="AssetState.Loading"/> to <see cref="AssetState.Loaded"/> or
+    /// <see cref="AssetState.Failed"/> since the database was created: also when it failed only because of an asset it depends
+    /// on, but not when its load was cancelled, and not when it was lost with the graphics device after it had loaded.
+    /// </summary>
+    /// <remarks>
+    /// So an <see cref="AssetDatabase.LoadNow"/> that fails counts only the assets it had begun to load: none when no mounted
+    /// pack has a dependency, unless the asset was queued before.
+    /// </remarks>
+    public long LoadsCompleted { get; init; }
 }

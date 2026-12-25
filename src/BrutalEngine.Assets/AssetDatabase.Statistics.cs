@@ -12,6 +12,9 @@ public sealed partial class AssetDatabase
     private int _failedCount;
     private long _residentBytes;
 
+    // Since the start, and of all assets.
+    private long _loadsCompleted;
+
     /// <summary>
     /// Counts the assets that have a handle, by their state, and the bytes of their content and of the loads that are on their
     /// way. Takes the same time however many assets there are, and allocates nothing.
@@ -35,6 +38,7 @@ public sealed partial class AssetDatabase
                 Failed = _failedCount,
                 ResidentBytes = _residentBytes,
                 InFlightBytes = Workers?.InFlightBytes ?? 0,
+                LoadsCompleted = _loadsCompleted,
             };
         }
     }
@@ -46,7 +50,14 @@ public sealed partial class AssetDatabase
         _residentBytes += record.Size;
     }
 
-    // For an asset that was loading or loaded until now.
+    // For an asset that was loading, and is loaded now or has failed.
+    private void CountCompleted()
+    {
+        _loadingCount--;
+        _loadsCompleted++;
+    }
+
+    // For an asset that has failed, and was loading or loaded until now.
     private void CountFailed(AssetRecord record)
     {
         _failedCount++;

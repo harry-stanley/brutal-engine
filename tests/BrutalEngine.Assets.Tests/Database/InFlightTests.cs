@@ -328,6 +328,10 @@ public sealed class InFlightTests : IDisposable
         Assert.Equal((0, 0), (Workers.InFlightBytes, Database.CancelledCount));
         Assert.All(seen, bytes => Assert.Equal(10, bytes));
 
+        // Asset 2, and asset 1 unless it was dropped: cancelled, or released before its loader was called. One whose loader had
+        // made its object by then is loaded, and unloaded in the same call.
+        Assert.Equal(isCancelled || (end == "released" && onOwner) ? 1 : 2, Database.Statistics.LoadsCompleted);
+
         // The loader's call on the owner thread, or the release of the object that a cancelled load or a released asset had.
         Assert.Equal(end is "released" or "cancelled" ? !onOwner : onOwner, seen.Count == 1);
     }
@@ -395,7 +399,7 @@ public sealed class InFlightTests : IDisposable
         LoadGate.WaitUntil(() => Workers.ArrivedCount == 1);
         Assert.Equal(expected, Database.Statistics);
         Database.ProcessCompletions();
-        Assert.Equal(isCancelled ? default : new AssetStatistics { Live = 1, ResidentBytes = 400 }, Database.Statistics);
+        Assert.Equal(isCancelled ? default : new AssetStatistics { Live = 1, ResidentBytes = 400, LoadsCompleted = 1 }, Database.Statistics);
     }
 
     // A stream that is on its way counts nothing, so an asset that is larger than the bound doesn't wait for it.
