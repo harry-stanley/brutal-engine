@@ -28,6 +28,9 @@ public sealed class InputRecording
     /// <param name="bytes">The bytes. Kept: the caller gives them away.</param>
     internal InputRecording(byte[] bytes) => _bytes = bytes;
 
+    /// <summary>The frames, from the first one on. Doesn't allocate.</summary>
+    internal RecordingFrames Frames => new(_bytes);
+
     /// <summary>The number of frames. Doesn't allocate.</summary>
     public long FrameCount => BinaryPrimitives.ReadInt64LittleEndian(_bytes.AsSpan(RecordingFormat.FrameCountOffset));
 

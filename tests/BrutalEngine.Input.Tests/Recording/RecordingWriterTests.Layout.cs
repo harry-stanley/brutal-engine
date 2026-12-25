@@ -20,15 +20,7 @@ public sealed partial class RecordingWriterTests
     [InlineData("kinds left out")]
     public void Bytes_MatchTheLayout(string recording)
     {
-        (RecordingWriter writer, byte[] expected) = recording switch
-        {
-            "empty" => (Writer(), Empty(frames: 0)),
-            "start state" => StartState(),
-            "16 contexts" => SixteenContexts(),
-            "window kinds" => WindowKinds(),
-            "input kinds" => InputKinds(),
-            _ => KindsLeftOut(),
-        };
+        (RecordingWriter writer, byte[] expected) = Layout(recording);
 
         byte[] bytes = Bytes(writer);
 
@@ -61,10 +53,7 @@ public sealed partial class RecordingWriterTests
     [Fact]
     public void StartBlock_AllKeysHeld()
     {
-        HeldKey[] keys = [.. Enumerable.Range(1, 511).Select(scancode => new HeldKey((Scancode)scancode, new((uint)scancode << 16)))];
-
-        RecordingStart start = new() { MapHash = _mapHash, Bindings = Bindings("m"), TextCapacityBytes = TextCapacity, HeldKeys = keys };
-        byte[] bytes = Bytes(new RecordingWriter(8192, in start));
+        byte[] bytes = Written("all keys held").ToBytes();
 
         // The count is the last thing before the keys: 72 bytes into the start block.
         Assert.Equal(4168u, U32(bytes, 12));
@@ -76,18 +65,66 @@ public sealed partial class RecordingWriterTests
     [Fact]
     public void StartBlock_ManyBindings()
     {
-        UserBindings bindings = Bindings("m", [.. Enumerable.Range(0, 1024).Select(i =>
-            new UserBindingsEntry(new(FormattableString.Invariant($"action-{i}"), 0, CompositePart.None, InputControl.ForKey(Scancode.Space)), null))]);
-        byte[] json = bindings.ToJson();
+        byte[] json = ManyBindings().ToJson();
         Assert.True(json.Length > ushort.MaxValue);
 
-        RecordingStart start = new() { MapHash = _mapHash, Bindings = bindings, TextCapacityBytes = TextCapacity };
-        byte[] bytes = Bytes(new RecordingWriter(256 * 1024, in start));
+        byte[] bytes = Written("many bindings").ToBytes();
 
         Assert.Equal((uint)bytes.Length - 64 - Hash, U32(bytes, 12));
         Assert.Equal((uint)json.Length, U32(bytes, 65));
         Assert.Equal(json, bytes[69..(69 + json.Length)]);
     }
+
+    // The recordings of the rows above, and others with many keys, bindings, frames and events, for RecordingReadTests.
+    internal static InputRecording Written(string recording)
+    {
+        HeldKey[] keys = [.. Enumerable.Range(1, 511).Select(scancode => new HeldKey((Scancode)scancode, new((uint)scancode << 16)))];
+        RecordingStart allKeys = new() { MapHash = _mapHash, Bindings = Bindings("m"), TextCapacityBytes = TextCapacity, HeldKeys = keys };
+        RecordingStart manyBindings = new() { MapHash = _mapHash, Bindings = ManyBindings(), TextCapacityBytes = TextCapacity };
+        return (recording switch
+        {
+            "all keys held" => new RecordingWriter(8192, in allKeys),
+            "many bindings" => new RecordingWriter(256 * 1024, in manyBindings),
+            "three frames" => ThreeFrames(),
+            "most events" => MostEvents(),
+            _ => Layout(recording).Writer,
+        }).ToRecording();
+    }
+
+    private static UserBindings ManyBindings() => Bindings("m", [.. Enumerable.Range(0, 1024).Select(i =>
+        new UserBindingsEntry(new(FormattableString.Invariant($"action-{i}"), 0, CompositePart.None, InputControl.ForKey(Scancode.Space)), null))]);
+
+    private static RecordingWriter ThreeFrames()
+    {
+        RecordingWriter writer = Writer();
+        Assert.True(writer.TryAddFrame(new InputBatch().Down(Scancode.W).Events, TimeSpan.FromTicks(3), _window, true));
+        Assert.True(writer.TrySetFixedSteps(772));
+        Assert.True(writer.TryAddFrame(new InputBatch().Text("a").Text("").Text("😀").Events, TimeSpan.Zero, _window, false));
+        Assert.True(writer.TrySetFixedSteps(65_535));
+        Assert.True(writer.TryAddFrame(new InputBatch().Events, TimeSpan.MaxValue, _window, false));
+        return writer;
+    }
+
+    private static RecordingWriter MostEvents()
+    {
+        PlatformEvent[] events = [.. Enumerable.Repeat(TextEvent(0, 0), 65_536)];
+        RecordingWriter writer = Writer(4 * 1024 * 1024);
+        Assert.True(writer.TryAddFrame(Forge(events, default, false), TimeSpan.Zero, _window, false));
+        Assert.True(AddEmpty(writer));
+        Assert.True(writer.TrySetFixedSteps(1));
+        return writer;
+    }
+
+    private static (RecordingWriter Writer, byte[] Expected) Layout(string recording) => recording switch
+    {
+        "empty" => (Writer(), Empty(frames: 0)),
+        "start state" => StartState(),
+        "16 contexts" => SixteenContexts(),
+        "window kinds" => WindowKinds(),
+        "input kinds" => InputKinds(),
+        "kinds left out" => KindsLeftOut(),
+        _ => throw new ArgumentOutOfRangeException(nameof(recording), recording, null),
+    };
 
     // The header and the start block that Writer() makes, 144 bytes.
     private static byte[] Empty(byte frames) =>

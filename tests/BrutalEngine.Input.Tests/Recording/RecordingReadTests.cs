@@ -2,6 +2,8 @@ using System;
 using System.Globalization;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Text;
+using BrutalEngine.Input.Recording;
 using BrutalEngine.Platform;
 using Xunit;
 
@@ -55,6 +57,51 @@ public sealed partial class RecordingReadTests
         .. Event(PlatformEventKind.TextInput, 0, 0, 0, 0, 3), // 504, its length at 524
         .. "xyz"u8, 0, 0, 0, 0, 0, // 544, 547: padding
     ]); // 552: the hash
+
+    // The frames as steps/ticks/skipped/events/text.
+    [Theory]
+    [InlineData("empty")]
+    [InlineData("start state")]
+    [InlineData("16 contexts")]
+    [InlineData("all keys held")]
+    [InlineData("many bindings")]
+    [InlineData("window kinds", "258/4886718345/True/5/")]
+    [InlineData("input kinds", "0/0/False/8/néw")]
+    [InlineData("kinds left out", "0/1/False/2/", "0/2/True/0/")]
+    [InlineData("three frames", "772/3/True/1/", "65535/0/False/3/a😀", "0/9223372036854775807/False/0/")]
+    [InlineData("most events", "0/0/False/65536/", "1/0/False/0/")]
+    public void WrittenRecordings_ComeBack(string name, params string[] frames)
+    {
+        InputRecording written = RecordingWriterTests.Written(name);
+        byte[] bytes = written.ToBytes();
+        byte[] file = [.. bytes];
+
+        InputRecording recording = InputRecording.Read(file).Value;
+
+        // Its own bytes, whatever becomes of the file's.
+        file.AsSpan().Clear();
+        Assert.Equal(bytes, recording.ToBytes());
+        Assert.Equal(frames.Length, recording.FrameCount);
+        Assert.Equal(written.MapHash, recording.MapHash);
+        int next = 64 + BitConverter.ToInt32(bytes, 12);
+        RecordingFrames walked = recording.Frames;
+        foreach (string expected in frames)
+        {
+            string[] parts = expected.Split('/');
+            int events = int.Parse(parts[3], CultureInfo.InvariantCulture) * 40;
+            Assert.True(walked.MoveNext());
+            string frame = FormattableString.Invariant(
+                $"{walked.FixedSteps}/{walked.FrameDelta.Ticks}/{walked.BatchesSkipped}/{walked.Events.Length / 40}/{Encoding.UTF8.GetString(walked.Text)}");
+            Assert.Equal(expected, frame);
+            Assert.Equal(bytes.AsSpan(next + 24, events), walked.Events);
+            next += (24 + events + Encoding.UTF8.GetByteCount(parts[4]) + 7) / 8 * 8;
+        }
+
+        Assert.Equal(bytes.Length - 32, next);
+        Assert.False(walked.MoveNext());
+        Assert.False(walked.MoveNext());
+        Assert.False(default(RecordingFrames).MoveNext());
+    }
 
     // The hash is judged after the rest of the header and before anything else, so a damaged file is called that.
     [Theory]
