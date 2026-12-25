@@ -11,12 +11,13 @@ namespace BrutalEngine.Rendering2D.Materials;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A <see cref="MaterialSet2D"/> makes materials from <see cref="MaterialOptions2D"/>, and <see cref="Handle"/> is what stands
-/// for one in a sprite. Nothing public makes one yet, and nothing draws with one. Its parameters and textures can't be read or
-/// changed yet either.
+/// <see cref="MaterialSet2D.CreateMaterial"/> makes a material from <see cref="MaterialOptions2D"/>, and <see cref="Handle"/>
+/// is what stands for it in a sprite. Nothing draws with one yet: <see cref="Renderer2D.Prepare"/> refuses its handle. Its
+/// parameters and textures can't be read or changed yet either.
 /// </para>
 /// <para>
-/// Ownership: whoever has a material made disposes it. The set disposes those that are left when it is disposed itself.
+/// Ownership: whoever has a material made disposes it. The set disposes those that are left with itself, and all of them when
+/// the graphics device recovers from a loss.
 /// </para>
 /// <para>
 /// Threading: a material belongs to its set's thread. Every member checks that first, <see cref="Dispose"/> and
@@ -25,7 +26,7 @@ namespace BrutalEngine.Rendering2D.Materials;
 /// itself still work; the other members throw <see cref="ObjectDisposedException"/>.
 /// </para>
 /// <para>
-/// No member allocates, except when it throws.
+/// No member but <see cref="Dispose"/> allocates, except when it throws.
 /// </para>
 /// </remarks>
 public sealed class Material : IDisposable
@@ -141,8 +142,8 @@ public sealed class Material : IDisposable
     /// it again does nothing.
     /// </summary>
     /// <remarks>
-    /// The graphics device keeps each object until the frames that may use it have completed. A shader that was disposed
-    /// before its last material is destroyed with that one. Works on a lost device, and after the device's own disposal.
+    /// The graphics device keeps each object until the frames that may use it have completed. The GPU objects of a shader that
+    /// is disposed go with the last of its materials. Works on a lost device, and after the device's own disposal.
     /// </remarks>
     /// <exception cref="WrongThreadException">The calling thread isn't the set's.</exception>
     /// <exception cref="OutOfMemoryException">

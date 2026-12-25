@@ -14,10 +14,9 @@ namespace BrutalEngine.Rendering2D.Materials;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The set makes the materials that sprites name by their <see cref="MaterialHandle"/>, and finds them by it. Nothing public
-/// makes one yet, and nothing draws with one: <see cref="Renderer2D.Prepare"/> still refuses every handle but
-/// <see langword="default"/>, with a set as without one. The set makes the shaders of materials too
-/// (<see cref="CreateShader"/>).
+/// The set makes shaders (<see cref="CreateShader"/>) and materials that use them (<see cref="CreateMaterial"/>), and finds a
+/// material by the <see cref="MaterialHandle"/> that stands for it in a sprite. Nothing draws with one yet:
+/// <see cref="Renderer2D.Prepare"/> still refuses every handle but <see langword="default"/>, with a set as without one.
 /// </para>
 /// <para>
 /// Ownership: the caller of <see cref="Create"/> owns the set and disposes it before the renderer. A renderer that is
@@ -33,7 +32,7 @@ namespace BrutalEngine.Rendering2D.Materials;
 /// <para>
 /// Device loss: <see cref="GraphicsDevice.Recover"/> disposes every material and shader of the set as it starts, and the
 /// set logs one warning with their numbers if there were any. The set stays, and new ones can be made once the device is
-/// back; an old handle finds none of them. Until then nothing changes, except that the set can't make a shader.
+/// back; an old handle finds none of them. Until then nothing changes, except that the set can't make a shader or a material.
 /// </para>
 /// </remarks>
 public sealed class MaterialSet2D : IDisposable

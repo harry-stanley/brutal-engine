@@ -27,7 +27,7 @@ public sealed class CreateMaterialTests
         PushConstantStages = 1,
     };
 
-    // Every binding that a material's shader can have. Another stage uses them too, which a material doesn't.
+    // Every binding that a material's shader can have. The vertex stage uses them too, which a material's layout leaves out.
     private static readonly ShaderPayloadBuilder _usable = new()
     {
         EntryPoints = [("vertexMain", 1, 0, 0, 0, Code(1)), ("dissolve", 2, 0, 0, 0, Code(2))],

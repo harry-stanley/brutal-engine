@@ -36,7 +36,7 @@ internal static class ReflectionRules
     /// </item>
     /// <item>There are no push constants.</item>
     /// <item>A material with parameters has the uniform buffer.</item>
-    /// <item>Each of the material's textures, in their order, is the name of a texture of set 1.</item>
+    /// <item>Each of the material's textures, in their order, has the name of a texture of set 1.</item>
     /// </list>
     /// </returns>
     internal static string? Problem(Shader2D shader, string entryPoint, bool hasParameters, ReadOnlySpan<MaterialTextureEntry> textures)

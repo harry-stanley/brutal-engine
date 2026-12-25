@@ -207,7 +207,7 @@ public sealed class Shader2D : IDisposable
         _owner.ThrowIfNotCurrentThread("Shader2D.Dispose");
         _disposed = true;
 
-        // The set forgets the shader last, and only then is its hold ended: if this throws, another call goes on with it.
+        // In the set's list the shader still has its hold. If ending that throws, it stays there, and another call goes on.
         if (Node.List is { } shaders)
         {
             Modules?.Release();
