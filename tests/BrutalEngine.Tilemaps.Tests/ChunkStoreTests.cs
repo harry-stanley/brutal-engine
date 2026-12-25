@@ -49,7 +49,7 @@ public sealed class ChunkStoreTests : IDisposable
             Assert.Equal(uint.MaxValue - (uint)i, store.Get(new TileCoord(lines[i % lines.Length], lines[i / lines.Length])));
         }
 
-        // The other cells of these chunks are empty, up to the last one, and so are the chunks next to them.
+        // The other cells of chunk (0, 0) are empty, and so are chunks that aren't stored.
         for (int i = 0; i < size * size; i++)
         {
             TileCoord cell = new(i % size, i / size);
@@ -95,8 +95,9 @@ public sealed class ChunkStoreTests : IDisposable
     [Fact]
     public void ChunksAlikeInTheirLowBits_AreDifferent()
     {
-        // Columns and rows of chunks that are all 1 in their low 8 bits, and four of them in their low 16 bits.
-        int[] lines = [1, 257, 65_537, -255, -65_535, -131_071];
+        // Columns and rows of chunks that are all 1 in their low 8 bits, six of them in their low 16 bits, and three in their low
+        // 27 bits: the store takes cells far outside a layer's range too.
+        int[] lines = [1, 257, 65_537, -255, -65_535, -131_071, 134_217_729, -134_217_727];
         TileCoord[] chunks = [.. lines.SelectMany(_ => lines, static (y, x) => new TileCoord(x, y))];
         using ChunkStore store = Make(8);
         for (int i = 0; i < chunks.Length; i++)
@@ -289,10 +290,12 @@ public sealed class ChunkStoreTests : IDisposable
         using ChunkStore store = Make(8);
         long before = GC.GetAllocatedBytesForCurrentThread();
         uint sum = Exercise(store, 1_000);
+        (int count, TileCoord last) = (store.Count, store.GetChunk(999));
+        store.Dispose();
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
         Assert.Equal(0, allocated);
-        Assert.Equal((1_000, 1_000u * 5), (store.Count, sum));
+        Assert.Equal((1_000, new TileCoord(999, -125), 1_000u * 5), (count, last, sum));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
