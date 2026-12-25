@@ -82,14 +82,15 @@ internal sealed class ButtonRig(InputMap map, IReadOnlyList<string>? initialCont
     /// </summary>
     public static InputMap Parse(string contexts) => MapOf([.. contexts.Split('|').Select(ParseContext)]);
 
-    public static InputBatch Keys(string events)
+    /// <summary>The events of a frame. Those of the window's kinds are window 7's when no window is given.</summary>
+    public static InputBatch Keys(string events, WindowId window = default)
     {
-        InputBatch batch = new(64);
+        InputBatch batch = new InputBatch(64).In(window);
         foreach (string text in events.Split(' ', StringSplitOptions.RemoveEmptyEntries))
         {
             if (text.StartsWith("text:", StringComparison.Ordinal) || text.StartsWith("Window", StringComparison.Ordinal))
             {
-                _ = text[0] == 't' ? batch.Text(text[5..]) : batch.In(new(7)).Add(Enum.Parse<PlatformEventKind>(text)).In(default);
+                _ = text[0] == 't' ? batch.Text(text[5..]) : batch.In(window == default ? new(7) : window).Add(Enum.Parse<PlatformEventKind>(text)).In(window);
                 continue;
             }
 

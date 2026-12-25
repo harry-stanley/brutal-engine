@@ -28,6 +28,9 @@ public sealed class InputRecording
     /// <param name="bytes">The bytes. Kept: the caller gives them away.</param>
     internal InputRecording(byte[] bytes) => _bytes = bytes;
 
+    /// <summary>The state at the start. Allocates.</summary>
+    internal RecordingStart Start => RecordingStart.Read(_bytes);
+
     /// <summary>The frames, from the first one on. Doesn't allocate.</summary>
     internal RecordingFrames Frames => new(_bytes);
 
@@ -45,8 +48,9 @@ public sealed class InputRecording
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Everything is checked here, so a recording that is read can be replayed from start to end. Whether it fits a game's
-    /// input map isn't: compare <see cref="MapHash"/> with the map's <see cref="InputMap.ContentHash"/>.
+    /// Everything that a recording says by itself is checked here. Whether it fits a service is up to
+    /// <see cref="InputReplayer.Create"/>, which refuses one of another map (<see cref="MapHash"/>), one of a service with other
+    /// options, and one with a binding to a control that this version doesn't know.
     /// </para>
     /// <para>
     /// The time grows with the length. Allocates a copy of the bytes once they are checked. Before that, only the player's
