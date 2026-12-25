@@ -2,10 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using BrutalEngine.Assets;
 using BrutalEngine.Cook.Assets;
 using BrutalEngine.Cook.Tests.Archive;
 using BrutalEngine.Cook.Tests.Shaders;
 using BrutalEngine.Core;
+using BrutalEngine.Importers;
 using BrutalEngine.Platform.Vfs;
 using Xunit;
 
@@ -50,6 +52,72 @@ public sealed class AssetsFolderTests : IDisposable
         {
             Assert.Equal(new EngineError(ErrorKind.NotFound, refusal.Replace("*", given, StringComparison.Ordinal)), mounted.Error);
         }
+    }
+
+    /// <summary>The refusals of <see cref="AssetsFolder.Mount"/>, and a folder that sidecars can be written into.</summary>
+    [Fact]
+    public void OpenForWriting()
+    {
+        foreach (string directory in (string[])["missing", "assets/hero.png"])
+        {
+            EngineError refusal = AssetsFolder.Mount(_temp.Combine(directory), verifyCase: false).Error;
+            Assert.Equal(refusal, AssetsFolder.OpenForWriting(_temp.Combine(directory)).Error);
+        }
+
+        MetaRig rig = new(AssetsFolder.OpenForWriting(_temp.Combine("assets")).Value);
+
+        Assert.Equal(["hero.png", "ui/button.png"], rig.Writer.CreateMissing(rig.Scan(), TestContext.Current.CancellationToken).Select(s => s.Path.RelativePath));
+        Assert.Equal(["hero.png", "hero.png.meta", "ui", "ui/button.png", "ui/button.png.meta"], Entries());
+        Assert.Equal(CookFindings.None, rig.Writer.Findings);
+    }
+
+    /// <summary>A sidecar that is a link to a file, whose import changes it, and a link to nothing that appears in a new sidecar's place.</summary>
+    [Fact]
+    public void SidecarsThatAreLinks_AreNotReplaced()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Creating symbolic links on Windows needs Developer Mode or elevation.");
+        string shared = _temp.Combine("elsewhere/hero.png.meta");
+        string text = MetaRig.Sidecar("image", "{ }", ("", AssetId.NewId()));
+        File.WriteAllText(shared, text);
+        File.WriteAllText(_temp.Combine("assets/hero.png"), "");
+        File.CreateSymbolicLink(_temp.Combine("assets/hero.png.meta"), shared);
+        MetaRig rig = new(AssetsFolder.OpenForWriting(_temp.Combine("assets")).Value);
+        SourceScan scan = rig.Scan();
+        File.CreateSymbolicLink(_temp.Combine("assets/ui/button.png.meta"), "nothing");
+
+        SourceEntry hero = Assert.Single(rig.Writer.CreateMissing(scan, TestContext.Current.CancellationToken));
+        SourceImportResult result = rig.Import(hero);
+        Assert.True(result.MetaChanged);
+        rig.Writer.WriteChanged(hero, result);
+
+        Assert.Equal(["ui/button", "hero"], rig.Lines.Select(l => l["assets/".Length..l.IndexOf(".png.meta: error BEC1016: it can't be written: it is a link, and writing would replace it", StringComparison.Ordinal)]));
+        Assert.Equal(CookFindings.OutputFailed, rig.Writer.Findings);
+        Assert.Equal(shared, new FileInfo(_temp.Combine("assets/hero.png.meta")).LinkTarget);
+        Assert.Equal("nothing", new FileInfo(_temp.Combine("assets/ui/button.png.meta")).LinkTarget);
+        Assert.Equal(text, File.ReadAllText(shared));
+        Assert.Equal(["hero.png", "hero.png.meta", "ui", "ui/button.png", "ui/button.png.meta"], Entries());
+    }
+
+    /// <summary>A folder that can be listed and not written: the others get their sidecars, and nothing half-done is left.</summary>
+    [Fact]
+    public void ReadOnlyFolder_IsReported()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no permissions of this kind.");
+        Assert.SkipWhen(Environment.IsPrivilegedProcess, "Running as root, which ignores POSIX permissions.");
+        MetaRig rig = new(AssetsFolder.OpenForWriting(_temp.Combine("assets")).Value);
+        ArchiveScratch.SetMode(_temp.Combine("assets/ui"), UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            Assert.Equal(["hero.png"], rig.Writer.CreateMissing(rig.Scan(), TestContext.Current.CancellationToken).Select(s => s.Path.RelativePath));
+        }
+        finally
+        {
+            ArchiveScratch.SetMode(_temp.Combine("assets/ui"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        Assert.StartsWith("assets/ui/button.png.meta: error BEC1016: it can't be written: 'ui/button.png.meta': ", rig.Lines[1], StringComparison.Ordinal);
+        Assert.Equal(CookFindings.OutputFailed, rig.Writer.Findings);
+        Assert.Equal(["hero.png", "hero.png.meta", "ui", "ui/button.png"], Entries());
     }
 
     /// <summary>A link that leads nowhere, to itself and to a file. On Linux the first two exist as files too.</summary>
@@ -216,6 +284,10 @@ public sealed class AssetsFolderTests : IDisposable
         Assert.Equal(["old.png.meta"], scan.Orphans.Select(o => o.RelativePath));
         Assert.Equal(before, Snapshot());
     }
+
+    /// <summary>The names in the folder, temporary files included.</summary>
+    private string[] Entries() =>
+        [.. Directory.EnumerateFileSystemEntries(_temp.Combine("assets"), "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 }).Select(e => Path.GetRelativePath(_temp.Combine("assets"), e).Replace('\\', '/')).Order(StringComparer.Ordinal)];
 
     private SourceScan Scan(string folder, ScanRig rig, bool locked = false) =>
         rig.Run(locked, AssetsFolder.Mount(_temp.Combine(folder), verifyCase: false).Value);

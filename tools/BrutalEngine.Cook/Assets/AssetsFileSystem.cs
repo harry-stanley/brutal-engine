@@ -9,8 +9,8 @@ namespace BrutalEngine.Cook.Assets;
 /// <summary>
 /// The assets folder on the disk. It doesn't list a link to a folder, so a walk never gets behind one: two links back to
 /// a folder above them would make a tree without a practical end, and one would give every file many times. And it tells a
-/// link that leads nowhere from a file. The rest is the <see cref="DirectoryFileSystem"/>'s, so links to files work, and so
-/// does a root that is a link itself.
+/// link that leads nowhere from a file. It doesn't write to a file that is a link. The rest is the
+/// <see cref="DirectoryFileSystem"/>'s, so links to files work, and so does a root that is a link itself.
 /// </summary>
 /// <remarks>Safe to use from any thread, as <see cref="DirectoryFileSystem"/> is.</remarks>
 /// <param name="folder">The file system over the folder.</param>
@@ -40,7 +40,14 @@ internal sealed class AssetsFileSystem(DirectoryFileSystem folder, string root) 
     public Result<Stream> OpenRead(string relativePath) => folder.OpenRead(relativePath);
 
     /// <inheritdoc/>
-    public Result WriteAllBytes(string relativePath, ReadOnlySpan<byte> contents) => folder.WriteAllBytes(relativePath, contents);
+    /// <remarks>
+    /// A path that is a link, wherever it leads, is <see cref="ErrorKind.Unsupported"/>. The write would replace the link and
+    /// leave its target as it was, so what is written would be in this folder only.
+    /// </remarks>
+    public Result WriteAllBytes(string relativePath, ReadOnlySpan<byte> contents) =>
+        relativePath is { Length: > 0 } && new FileInfo(Path.Join(root, relativePath)).LinkTarget is not null
+            ? new EngineError(ErrorKind.Unsupported, "it is a link, and writing would replace it")
+            : folder.WriteAllBytes(relativePath, contents);
 
     /// <inheritdoc/>
     public Result Delete(string relativePath) => folder.Delete(relativePath);
