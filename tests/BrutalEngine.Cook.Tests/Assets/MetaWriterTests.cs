@@ -108,6 +108,7 @@ public sealed class MetaWriterTests
     [InlineData("old:1.png.META", false, true)]
     [InlineData("old:1", true, true)]
     [InlineData("fails", false, true)]
+    [InlineData("is a link", false, true)]
     [InlineData("cancels", false, true)]
     [InlineData("old:1.png", false, false)]
     [InlineData("nothing", true, false)]
@@ -124,7 +125,10 @@ public sealed class MetaWriterTests
                 cancellation.Cancel();
             }
 
-            return path == "ui" && what == "fails" ? new EngineError(ErrorKind.Io, "broken") : null;
+            return path != "ui" ? null
+                : what == "fails" ? new EngineError(ErrorKind.Io, "broken")
+                : what == "is a link" ? new EngineError(ErrorKind.Unsupported, "it is a link")
+                : null;
         };
         SourceScan scan = rig.ScanUntil(cancellation.Token);
         Assert.Equal(!stops, scan.IsComplete);
@@ -136,6 +140,50 @@ public sealed class MetaWriterTests
         Assert.Equal(stops ? CookFindings.AssetErrors : CookFindings.None, rig.Writer.Findings);
         Assert.Equal(stops ? 0 : 1, ready.Count);
         Assert.Equal(stops ? 0 : 1, rig.Folder.Written.Count);
+    }
+
+    /// <summary>
+    /// A source is moved without its sidecar at a call, after its folder was listed. In the second row that is before the
+    /// other folder is, because the walk takes the last folder first, so the source is a new one there.
+    /// </summary>
+    [Theory]
+    [InlineData("look b/hero.png", "a/x.png")]
+    [InlineData("list a", "a/hero.png a/x.png")]
+    public void SourceMovedDuringTheScan_GetsNoSecondId(string at, string refused)
+    {
+        MetaRig rig = new();
+        rig.Folder.Add("a/x.png", "b/hero.png", $"b/hero.png.meta:{MetaRig.Sidecar("image", "{}", ("", AssetId.NewId()))}");
+        rig.Folder.Before = (call, path) => $"{call} {path}" == at ? Change(rig.Folder, "-b/hero.png +a/hero.png") : null;
+
+        SourceScan scan = rig.Scan();
+        IReadOnlyList<SourceEntry> ready = rig.Writer.CreateMissing(scan, TestContext.Current.CancellationToken);
+
+        Assert.False(scan.IsComplete);
+        Assert.Empty(ready);
+        Assert.Empty(rig.Folder.Written);
+        Assert.Equal(
+            [$"assets/b/hero.png: {Gone}", .. refused.Split(' ').Select(p => $"assets/{p}: error BEC1001: it has no .meta sidecar, and none is created while a part of the folder can't be looked at")],
+            rig.Lines);
+    }
+
+    /// <summary>Every folder was listed, but the second source wasn't looked for again.</summary>
+    [Fact]
+    public void ScanCancelledAtASidecar_IsNotComplete()
+    {
+        using CancellationTokenSource cancellation = new();
+        MetaRig rig = new();
+        rig.Folder.Add("a.png", "a.png.meta", "b.png", "b.png.meta");
+        rig.Folder.Before = (call, path) =>
+        {
+            if (call == "open")
+            {
+                cancellation.Cancel();
+            }
+
+            return null;
+        };
+
+        Assert.False(rig.ScanUntil(cancellation.Token).IsComplete);
     }
 
     /// <summary>The number of sidecars that are written before the cancellation, which comes during the last of them.</summary>

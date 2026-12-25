@@ -9,8 +9,8 @@ namespace BrutalEngine.Cook.Assets;
 /// <summary>
 /// The assets folder on the disk. It doesn't list a link to a folder, so a walk never gets behind one: two links back to
 /// a folder above them would make a tree without a practical end, and one would give every file many times. And it tells a
-/// link that leads nowhere from a file. It doesn't write to a file that is a link. The rest is the <see cref="DirectoryFileSystem"/>'s, so links to files work, and so
-/// does a root that is a link itself.
+/// link that leads nowhere from a file. It doesn't write to a file that is a link. The rest is the
+/// <see cref="DirectoryFileSystem"/>'s, so links to files work, and so does a root that is a link itself.
 /// </summary>
 /// <remarks>Safe to use from any thread, as <see cref="DirectoryFileSystem"/> is.</remarks>
 /// <param name="folder">The file system over the folder.</param>
