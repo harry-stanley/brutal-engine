@@ -199,7 +199,7 @@ public sealed partial class AssetDatabase : IDisposable
     /// log call throws, as it does when a log sink runs out of memory; the first such exception reaches the caller once every
     /// object is released. The database counts as disposed from the start of this
     /// call, so a <c>Release</c> that uses it gets the <see cref="ObjectDisposedException"/>, or nothing from a call to
-    /// <see cref="Dispose"/>. The content source of an object (<see cref="AssetLoadContext.Content"/>) ends right after its
+    /// <see cref="Dispose"/>. Its groups (<see cref="CreateGroup"/>) have ended by then too. The content source of an object (<see cref="AssetLoadContext.Content"/>) ends right after its
     /// release, so a <c>Release</c> can still read it.
     /// <para/>
     /// An object that was released because the graphics device was lost isn't released again. The registration with the
@@ -219,6 +219,7 @@ public sealed partial class AssetDatabase : IDisposable
 
         // Before the releases: no loader's Release can then reach an object that is released already.
         _disposed = true;
+        EndGroups();
         try
         {
             ReleaseAll();

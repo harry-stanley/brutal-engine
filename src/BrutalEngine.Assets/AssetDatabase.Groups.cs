@@ -77,4 +77,15 @@ public sealed partial class AssetDatabase
 
     private AssetRecord Find(Handle handle) =>
         _handles.IsValid(handle) ? _records[(int)handle.Index]! : throw new StaleHandleException(handle);
+
+    // For the Dispose of the database: the objects and the records of their assets go next.
+    private void EndGroups()
+    {
+        foreach (AssetGroup group in _groups)
+        {
+            group.Clear();
+        }
+
+        _groups.Clear();
+    }
 }

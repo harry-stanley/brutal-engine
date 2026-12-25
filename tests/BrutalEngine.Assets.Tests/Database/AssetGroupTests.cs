@@ -195,6 +195,7 @@ public sealed class AssetGroupTests : IDisposable
 
     [Theory]
     [InlineData(false)]
+    [InlineData(true)]
     public void Disposed_Members(bool byTheDatabase)
     {
         AssetGroup group = _database.CreateGroup("level");
