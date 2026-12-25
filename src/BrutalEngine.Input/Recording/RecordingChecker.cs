@@ -17,7 +17,7 @@ namespace BrutalEngine.Input.Recording;
 /// check needs no branch of its own, and only a loop has to look. Allocates only the message of a failure and what
 /// <see cref="UserBindings.FromJson"/> does. The time grows with the number of bytes.
 /// </remarks>
-internal ref struct RecordingChecker
+internal ref partial struct RecordingChecker
 {
     // Of the start block's flags: bit 0 focused, bit 1 in the window, bit 2 GamepadsWhileUnfocused.
     private const int StartFlags = 0b111;
@@ -51,7 +51,7 @@ internal ref struct RecordingChecker
         RecordingChecker checker = new(bytes);
         checker.CheckHeader();
         checker.CheckStart();
-        checker.CheckNoFrames();
+        checker.CheckFrames();
         return checker._error;
     }
 
@@ -178,17 +178,6 @@ internal ref struct RecordingChecker
         }
     }
 
-    // The frames aren't read yet.
-    private void CheckNoFrames()
-    {
-        _end = _bytes.Length - RecordingFormat.HashSize;
-        int left = _end - _next;
-        _next = RecordingFormat.FrameCountOffset;
-        ulong frames = UInt64("frame count");
-        RequireKnown(frames == 0, frames);
-        Require(left == 0, frames, "the number of frames");
-    }
-
     // Starts the next value, and refuses it when its part ends too early for it.
     private bool Fits(long count, string field)
     {
@@ -238,6 +227,8 @@ internal ref struct RecordingChecker
         _ = BinaryPrimitives.TryReadUInt64LittleEndian(Take(sizeof(ulong), field), out ulong value);
         return value;
     }
+
+    private long Int64(string field) => (long)UInt64(field);
 
     private float Single(string field) => BitConverter.UInt32BitsToSingle(UInt32(field));
 

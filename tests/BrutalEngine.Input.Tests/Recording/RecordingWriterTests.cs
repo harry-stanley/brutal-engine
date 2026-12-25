@@ -57,7 +57,7 @@ public sealed partial class RecordingWriterTests
         {
             RecordingWriter writer = Writer();
             Assert.True(writer.TryAddFrame(Forge([EventOf(kind)], default, false), TimeSpan.Zero, _window, false));
-            byte[] bytes = writer.ToRecording().ToBytes();
+            byte[] bytes = Bytes(writer);
 
             uint count = _recorded.Contains(kind) ? 1u : 0u;
             Assert.Equal((kind, count), (kind, U32(bytes, FirstFrame)));
@@ -97,7 +97,7 @@ public sealed partial class RecordingWriterTests
                 RecordingWriter writer = Writer();
                 Assert.True(writer.TryAddFrame(batch.Events, TimeSpan.Zero, input, false));
 
-                uint written = U32(writer.ToRecording().ToBytes(), FirstFrame + FrameHeader + 4);
+                uint written = U32(Bytes(writer), FirstFrame + FrameHeader + 4);
 
                 Assert.Equal((input, source, service.IsKeyDown(Scancode.W) ? 0u : 1u), (input, source, written));
             }
@@ -127,7 +127,7 @@ public sealed partial class RecordingWriterTests
         Assert.True(writer.TryAddFrame(batch.Events, TimeSpan.Zero, _window, false));
 
         // Twice: the ranges count from their own frame's text.
-        byte[] bytes = writer.ToRecording().ToBytes();
+        byte[] bytes = Bytes(writer);
         Assert.Equal(FirstFrame + (2 * frameSize) + Hash, bytes.Length);
         AssertText(bytes.AsSpan(FirstFrame, frameSize), texts, ranges);
         AssertText(bytes.AsSpan(FirstFrame + frameSize, frameSize), texts, ranges);
@@ -142,7 +142,7 @@ public sealed partial class RecordingWriterTests
 
         Assert.True(writer.TryAddFrame(Forge(events, "--abc-de--"u8, false), TimeSpan.Zero, _window, false));
 
-        AssertText(writer.ToRecording().ToBytes().AsSpan(FirstFrame, 152), "de|abc|de", "0+2 2+3 5+2");
+        AssertText(Bytes(writer).AsSpan(FirstFrame, 152), "de|abc|de", "0+2 2+3 5+2");
     }
 
     // The frame: its key events, the bytes of one text event (-1: no such event), and its size.
@@ -176,16 +176,16 @@ public sealed partial class RecordingWriterTests
         Assert.True(exact.TryAddFrame(batch.Events, TimeSpan.FromTicks(5), _window, true));
         Assert.False(full.TryAddFrame(batch.Events, TimeSpan.FromTicks(5), _window, true));
 
-        Assert.Equal(Before + size, exact.ToRecording().ToBytes().Length);
-        Assert.Equal(untouched.ToRecording().ToBytes(), full.ToRecording().ToBytes());
+        Assert.Equal(Before + size, Bytes(exact).Length);
+        Assert.Equal(Bytes(untouched), Bytes(full));
 
         // The last frame is still the one before, and a smaller one still fits.
         Assert.True(untouched.TrySetFixedSteps(7));
         Assert.True(full.TrySetFixedSteps(7));
         Assert.Equal(size > FrameHeader, AddEmpty(untouched));
         Assert.Equal(size > FrameHeader, AddEmpty(full));
-        Assert.Equal(untouched.ToRecording().ToBytes(), full.ToRecording().ToBytes());
-        Assert.Equal(7, U16(full.ToRecording().ToBytes(), FirstFrame + 4));
+        Assert.Equal(Bytes(untouched), Bytes(full));
+        Assert.Equal(7, U16(Bytes(full), FirstFrame + 4));
     }
 
     // A batch from an event buffer can't pass these limits, so these are made from their parts. 17 * 61,681 is 1 MiB and 1.
@@ -202,11 +202,11 @@ public sealed partial class RecordingWriterTests
             .. Enumerable.Repeat(TextEvent(0, textBytes), events), .. Enumerable.Repeat(EventOf(PlatformEventKind.WindowMoved), leftOut),
         ];
         RecordingWriter writer = Writer(4 * 1024 * 1024);
-        byte[] before = writer.ToRecording().ToBytes();
+        byte[] before = Bytes(writer);
 
         Assert.Equal(fits, writer.TryAddFrame(Forge(items, new byte[textBytes], false), TimeSpan.Zero, _window, false));
 
-        byte[] bytes = writer.ToRecording().ToBytes();
+        byte[] bytes = Bytes(writer);
         if (!fits)
         {
             Assert.Equal(before, bytes);
@@ -244,7 +244,7 @@ public sealed partial class RecordingWriterTests
         InputBatch small = new InputBatch().In(_window).Add(PlatformEventKind.WindowRestored).Text("x");
         Assert.True(writer.TryAddFrame(small.Events, TimeSpan.Zero, _window, false));
         Assert.True(untouched.TryAddFrame(small.Events, TimeSpan.Zero, _window, false));
-        Assert.Equal(untouched.ToRecording().ToBytes(), writer.ToRecording().ToBytes());
+        Assert.Equal(Bytes(untouched), Bytes(writer));
 
         bool Refused() => writer.TryAddFrame(Forge(events, new byte[batchText], false), TimeSpan.FromTicks(-1), _window, true);
     }
@@ -261,11 +261,11 @@ public sealed partial class RecordingWriterTests
     public void FixedSteps_Limits(int steps, bool fits)
     {
         RecordingWriter writer = Writer();
-        byte[] empty = writer.ToRecording().ToBytes();
+        byte[] empty = Bytes(writer);
 
         // Before the first frame there is nothing to give the steps to.
         Assert.False(writer.TrySetFixedSteps(steps));
-        Assert.Equal(empty, writer.ToRecording().ToBytes());
+        Assert.Equal(empty, Bytes(writer));
 
         // Three frames: one with a count of its own, one that had 513 before, and one that is never given a count.
         Assert.True(AddEmpty(writer));
@@ -275,7 +275,7 @@ public sealed partial class RecordingWriterTests
         Assert.Equal(fits, writer.TrySetFixedSteps(steps));
         Assert.True(AddEmpty(writer));
 
-        byte[] bytes = writer.ToRecording().ToBytes();
+        byte[] bytes = Bytes(writer);
         Assert.Equal(
             [772, fits ? steps : 513, 0],
             new int[] { U16(bytes, FirstFrame + 4), U16(bytes, FirstFrame + 28), U16(bytes, FirstFrame + 52) });
@@ -294,7 +294,7 @@ public sealed partial class RecordingWriterTests
 
         InputRecording first = writer.ToRecording();
         byte[] bytes = first.ToBytes();
-        Assert.Equal(same.ToRecording().ToBytes(), bytes);
+        Assert.Equal(Bytes(same), bytes);
 
         // Later steps, frames and recordings, and writing into a copy, don't change the first one.
         Assert.All([writer, same], one => Assert.True(one.TrySetFixedSteps(2) && AddEmpty(one)));
@@ -302,7 +302,7 @@ public sealed partial class RecordingWriterTests
         first.ToBytes().AsSpan().Clear();
         Assert.Equal(bytes, first.ToBytes());
         Assert.Equal((1, 2), (first.FrameCount, second.FrameCount));
-        Assert.Equal(same.ToRecording().ToBytes(), second.ToBytes());
+        Assert.Equal(Bytes(same), second.ToBytes());
     }
 
     [Fact]
@@ -314,7 +314,7 @@ public sealed partial class RecordingWriterTests
 
         InputRecording recording = writer.ToRecording();
 
-        byte[] bytes = recording.ToBytes();
+        byte[] bytes = Bytes(writer);
         Assert.Equal(FirstFrame + 72 + Hash, bytes.Length);
         Assert.Equal(SHA256.HashData(bytes.AsSpan(..^Hash)), bytes[^Hash..]);
         Assert.Equal(map.ContentHash, recording.MapHash);
@@ -391,7 +391,7 @@ public sealed partial class RecordingWriterTests
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.Equal(0, allocated);
         Assert.Equal(1000, added);
-        Assert.Equal(1001, writer.ToRecording().FrameCount);
+        Assert.Equal(1001, InputRecording.Read(Bytes(writer)).Value.FrameCount);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -413,7 +413,7 @@ public sealed partial class RecordingWriterTests
     private static RecordingWriter Writer(int capacity = 4096) =>
         new(capacity, new() { MapHash = _mapHash, Bindings = Bindings("m"), TextCapacityBytes = TextCapacity });
 
-    // The bytes of the writer's recording. Read has to give each of them back.
+    // The bytes of the writer's recording. Read has to give each of them back, whatever the row is about.
     private static byte[] Bytes(RecordingWriter writer)
     {
         InputRecording written = writer.ToRecording();
