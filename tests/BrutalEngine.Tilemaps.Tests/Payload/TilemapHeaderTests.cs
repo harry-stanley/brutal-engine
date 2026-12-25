@@ -4,7 +4,9 @@ using System.Linq;
 using System.Numerics;
 using BrutalEngine.Core;
 using BrutalEngine.Tilemaps.Payload;
+using CsCheck;
 using Xunit;
+using Xunit.Sdk;
 
 namespace BrutalEngine.Tilemaps.Tests.Payload;
 
@@ -12,6 +14,7 @@ namespace BrutalEngine.Tilemaps.Tests.Payload;
 public sealed class TilemapHeaderTests
 {
     private const string Id = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
+    private const ulong Seed = 0x5EED_1017;
     private const ErrorKind Invalid = ErrorKind.InvalidData;
 
     // The worked example's bytes up to 0x012f, copied from the note. After them all are zero up to 0x111f, and then come
@@ -37,7 +40,88 @@ public sealed class TilemapHeaderTests
         "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" +
         "00 00 00 00 01 00 01 02 00 00 00 00 00 00 00 00";
 
-    private static readonly string[] _payloads = ["example", "empty map", "world", "level"];
+    private static readonly string[] _payloads = ["example", "empty map", "world", "level", "many properties"];
+
+    // The note's tables in order: the count's name, its highest value and the size of a record.
+    private static readonly (string Field, uint Max, int Size)[] _tables =
+    [
+        ("Tilesets", 256, 80), ("TileInfos", 1_048_576, 40), ("WangSets", 4_096, 32), ("WangTiles", 1_048_576, 12),
+        ("Frames", 1_048_576, 8), ("Layers", 4_096, 80), ("Chunks", 262_144, 4_112), ("Levels", 4_096, 64),
+        ("Objects", 2_097_152, 64), ("Points", 16_777_216, 8), ("Properties", 4_194_304, 32), ("StringBytes", 67_108_864, 1),
+    ];
+
+    // The checks in their order, from 1 on: the error's kind and what its message starts with.
+    private static readonly (ErrorKind Kind, string Field)[] _checks =
+    [
+        default,
+        (Invalid, "length"),
+        (Invalid, "Version"), (ErrorKind.Unsupported, "Version"),
+        (Invalid, "Flags"),
+        (ErrorKind.Unsupported, "Orientation"), (Invalid, "Orientation"),
+        (Invalid, "StaggerAxis"), (Invalid, "StaggerIndex"), (Invalid, "ChunkShift"), (Invalid, "TileWidth"), (Invalid, "TileHeight"),
+        (Invalid, "HexSideLength"), (Invalid, "Reserved at 14"),
+        (Invalid, "ParallaxOriginX"), (Invalid, "ParallaxOriginY"), (Invalid, "Reserved at 28"), (Invalid, "Reserved at 104"),
+        .. _tables.Select(table => (Invalid, table.Field)),
+        (Invalid, "Chunks"), (Invalid, "TilesetSource"), (Invalid, "Tilesets"), (Invalid, "Levels"),
+        (Invalid, "length"),
+        (Invalid, "MapPropertyFirst"), (Invalid, "MapPropertyFirst"),
+    ];
+
+    /// <summary>A header's twelve counts and offsets, and the payload's length, all by hand.</summary>
+    public static TheoryData<string, int[], int[], int> Tables => new()
+    {
+        { "example", [1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 11], [112, 192, 192, 192, 192, 192, 272, 4_384, 4_384, 4_384, 4_384, 4_384], 4_395 },
+        { "empty map", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112], 112 },
+        { "world", [1, 2, 1, 2, 3, 2, 0, 3, 1, 3, 12, 50], [112, 192, 272, 304, 328, 352, 512, 512, 704, 768, 792, 1_176], 1_226 },
+        { "level", [0, 0, 0, 0, 0, 3, 4, 0, 2, 2, 3, 41], [112, 112, 112, 112, 112, 112, 352, 16_800, 16_800, 16_928, 16_944, 17_040], 17_081 },
+        {
+            "many properties", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 140_000, 0],
+            [112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 4_480_112], 4_480_112
+        },
+    };
+
+    /// <summary>Each count one over its range, and as large as its field.</summary>
+    public static TheoryData<string, uint[], ErrorKind, string> BrokenCounts
+    {
+        get
+        {
+            TheoryData<string, uint[], ErrorKind, string> rows = [];
+            for (uint i = 0; i < 12; i++)
+            {
+                (string name, uint max, _) = _tables[i];
+                rows.Add("example", [48 + (4 * i), 4, max + 1], Invalid, $"{name} {max + 1}, expected 0 to {max}");
+                rows.Add("example", [48 + (4 * i), 4, uint.MaxValue], Invalid, $"{name} 4294967295, expected 0 to {max}");
+            }
+
+            return rows;
+        }
+    }
+
+    /// <summary>A payload, its length, a value for each count or null to keep them, and the message.</summary>
+    public static TheoryData<string, int, uint[]?, string> WrongLengths
+    {
+        get
+        {
+            TheoryData<string, int, uint[]?, string> rows = new()
+            {
+                { "example", 112, null, "length 112, expected 4395 for the header's counts" },
+                { "example", 4_394, null, "length 4394, expected 4395 for the header's counts" },
+                { "example", 4_396, null, "length 4396, expected 4395 for the header's counts" },
+                { "empty map", 113, null, "length 113, expected 112 for the header's counts" },
+                { "empty map", 112, [.. _tables.Select(_ => uint.MaxValue)], "Tilesets 4294967295, expected 0 to 256" },
+
+                // The most that a map without levels and a world without chunks can have.
+                { "empty map", 112, [.. _tables.Select(table => table.Field == "Levels" ? 0 : table.Max)], "length 112, expected 1611092080 for the header's counts" },
+                { "world", 112, [.. _tables.Select(table => table.Field == "Chunks" ? 0 : table.Max)], "length 112, expected 533418096 for the header's counts" },
+            };
+            for (int length = 0; length < 112; length++)
+            {
+                rows.Add("example", length, null, $"length {length}, shorter than the 112-byte header");
+            }
+
+            return rows;
+        }
+    }
 
     [Fact]
     public void Builder_MakesTheNotesExample()
@@ -84,35 +168,59 @@ public sealed class TilemapHeaderTests
         Assert.Equal(expected, Convert.ToHexStringLower(Payload(name).AsSpan(offset, expected.Length / 2)));
     }
 
+    [Fact]
+    public void Tables_AreInTheNotesOrder()
+    {
+        string[] expected = ["Tilesets", "TileInfos", "WangSets", "WangTiles", "Frames", "Layers", "Chunks", "Levels", "Objects", "Points", "Properties", "Strings"];
+
+        Assert.Equal(expected, Enum.GetNames<TilemapTable>());
+        Assert.Equal(Enumerable.Range(0, 12), Enum.GetValues<TilemapTable>().Select(table => (int)table));
+        Assert.Equal(_tables.Select(table => table.Size), Enum.GetValues<TilemapTable>().Select(TilemapHeader.RecordSize));
+    }
+
     [Theory]
-    [InlineData("example", 4_395)]
-    [InlineData("empty map", 112)]
-    [InlineData("world", 1_226)]
-    [InlineData("level", 17_081)]
-    public void Read_ValidPayload(string name, int length)
+    [MemberData(nameof(Tables))]
+    public void Read_ValidPayload(string name, int[] counts, int[] offsets, int length)
     {
         byte[] payload = Payload(name);
         Assert.Equal(length, payload.Length);
 
         TilemapHeader header = TilemapHeader.Read(payload).Value;
 
-        (bool, int, int, uint, float, float, string) expected = name switch
+        (bool, int, int, uint, float, float, string, int, int) expected = name switch
         {
-            "example" => (false, 16, 16, 0, 0f, 0f, ""),
-            "empty map" => (false, 1, 1, 0xFFFF_FFFF, -0f, 0f, ""),
-            "world" => (true, 1, 4_096, 0x1122_3344, 1.5f, -2.25f, ""),
-            _ => (false, 4_096, 1, 0, float.MaxValue, float.MinValue, Id),
+            "example" => (false, 16, 16, 0, 0f, 0f, "", 0, 0),
+            "empty map" => (false, 1, 1, 0xFFFF_FFFF, -0f, -0f, "", 0, 0),
+            "world" => (true, 1, 4_096, 0x1122_3344, 1.5f, -2.25f, "", 0, 9),
+            "level" => (false, 4_096, 1, 0, float.MaxValue, float.MinValue, Id, 0, 0),
+            _ => (false, 1, 1, 0xFFFF_FFFF, -0f, -0f, "", 65_537, 74_463),
         };
         Vector2 origin = header.ParallaxOrigin;
         string source = header.TilesetSource.IsNone ? "" : header.TilesetSource.ToString();
         Assert.Equal(
             expected,
-            (header.IsWorld, header.TileWidth, header.TileHeight, header.BackgroundColor, origin.X, origin.Y, source));
+            (header.IsWorld, header.TileWidth, header.TileHeight, header.BackgroundColor, origin.X, origin.Y, source, header.MapPropertyFirst, header.MapPropertyCount));
         Assert.Equal(float.IsNegative(expected.Item5), float.IsNegative(origin.X));
+        Assert.Equal(float.IsNegative(expected.Item6), float.IsNegative(origin.Y));
+        Assert.Equal(counts, Enumerable.Range(0, 12).Select(table => header.Count((TilemapTable)table)));
+        Assert.Equal(offsets, Enumerable.Range(0, 12).Select(table => header.Offset((TilemapTable)table)));
     }
 
-    // Each row changes one field: its offset, its size and its new value.
     [Theory]
+    [InlineData(-1)]
+    [InlineData(12)]
+    public void CountAndOffset_OfNoTable_Throw(int table)
+    {
+        TilemapHeader header = TilemapHeader.Read(Payload("example")).Value;
+
+        Assert.Throws<IndexOutOfRangeException>(() => header.Count((TilemapTable)table));
+        Assert.Throws<IndexOutOfRangeException>(() => header.Offset((TilemapTable)table));
+    }
+
+    // Each row changes one field: its offset, its size and its new value. The world's flag is the reason, not the field,
+    // where the example becomes a world.
+    [Theory]
+    [MemberData(nameof(BrokenCounts))]
     [InlineData("example", new uint[] { 0, 2, 0 }, Invalid, "Version 0, expected 1")]
     [InlineData("example", new uint[] { 0, 2, 2 }, ErrorKind.Unsupported, "Version 2, newer than this engine reads (1)")]
     [InlineData("example", new uint[] { 0, 2, 257 }, ErrorKind.Unsupported, "Version 257, newer than this engine reads (1)")]
@@ -146,6 +254,23 @@ public sealed class TilemapHeaderTests
     [InlineData("example", new uint[] { 28, 4, 0x8000_0000 }, Invalid, "Reserved at 28 is 0x80000000, expected 0")]
     [InlineData("example", new uint[] { 104, 4, 1 }, Invalid, "Reserved at 104 is 0x0000000000000001, expected 0")]
     [InlineData("example", new uint[] { 108, 4, 0x8000_0000 }, Invalid, "Reserved at 104 is 0x8000000000000000, expected 0")]
+    [InlineData("example", new uint[] { 2, 2, 1 }, Invalid, "Chunks 1, expected 0 for a world")]
+    [InlineData("world", new uint[] { 32, 1, 1 }, Invalid, "TilesetSource 01000000-0000-0000-0000-000000000000, expected none for a world")]
+    [InlineData("world", new uint[] { 47, 1, 1 }, Invalid, "TilesetSource 00000000-0000-0000-0000-000000000001, expected none for a world")]
+    [InlineData("example", new uint[] { 47, 1, 1 }, Invalid, "Tilesets 1, expected 0 for a level, which uses its world's")]
+    [InlineData("level", new uint[] { 48, 4, 1 }, Invalid, "Tilesets 1, expected 0 for a level, which uses its world's")]
+    [InlineData("level", new uint[] { 76, 4, 1 }, Invalid, "Levels 1, expected 0 for a map that isn't a world")]
+    [InlineData("example", new uint[] { 76, 4, 1 }, Invalid, "Levels 1, expected 0 for a map that isn't a world")]
+    [InlineData("world", new uint[] { 96, 4, 4 }, Invalid, "MapPropertyFirst 4 and MapPropertyCount 9, expected a range of the 12 Properties")]
+    [InlineData("world", new uint[] { 100, 4, 13 }, Invalid, "MapPropertyFirst 0 and MapPropertyCount 13, expected a range of the 12 Properties")]
+    // In 32 bits these ends are 0 and 8, and that of the third is negative.
+    [InlineData("world", new uint[] { 96, 4, 0xFFFF_FFFF, 100, 4, 1 }, Invalid, "MapPropertyFirst 4294967295 and MapPropertyCount 1, expected a range of the 12 Properties")]
+    [InlineData("world", new uint[] { 96, 4, 0xFFFF_FFFF }, Invalid, "MapPropertyFirst 4294967295 and MapPropertyCount 9, expected a range of the 12 Properties")]
+    [InlineData("world", new uint[] { 96, 4, 0x7FFF_FFFF }, Invalid, "MapPropertyFirst 2147483647 and MapPropertyCount 9, expected a range of the 12 Properties")]
+    [InlineData("world", new uint[] { 100, 4, 0xFFFF_FFFF }, Invalid, "MapPropertyFirst 0 and MapPropertyCount 4294967295, expected a range of the 12 Properties")]
+    [InlineData("level", new uint[] { 96, 4, 4 }, Invalid, "MapPropertyFirst 4 and MapPropertyCount 0, expected a range of the 3 Properties")]
+    [InlineData("level", new uint[] { 96, 4, 1 }, Invalid, "MapPropertyFirst 1, expected 0 when MapPropertyCount is 0")]
+    [InlineData("level", new uint[] { 96, 4, 3 }, Invalid, "MapPropertyFirst 3, expected 0 when MapPropertyCount is 0")]
     public void Read_BrokenField_Fails(string name, uint[] changes, ErrorKind kind, string message) =>
         AssertFails(kind, message, Broken(name, changes));
 
@@ -168,17 +293,33 @@ public sealed class TilemapHeaderTests
     [InlineData("example", -1, new uint[] { 20, 4, 0x7FC0_0000, 24, 4, 0x7FC0_0000 }, Invalid, "ParallaxOriginX NaN, expected a finite number")]
     [InlineData("example", -1, new uint[] { 24, 4, 0x7FC0_0000, 28, 4, 1 }, Invalid, "ParallaxOriginY NaN, expected a finite number")]
     [InlineData("example", -1, new uint[] { 28, 4, 1, 104, 4, 1 }, Invalid, "Reserved at 28 is 0x00000001, expected 0")]
+    [InlineData("example", -1, new uint[] { 104, 4, 1, 48, 4, 257 }, Invalid, "Reserved at 104 is 0x0000000000000001, expected 0")]
+    [InlineData("example", -1, new uint[] { 2, 2, 1, 92, 4, 67_108_865 }, Invalid, "StringBytes 67108865, expected 0 to 67108864")]
+    [InlineData("example", -1, new uint[] { 2, 2, 1, 47, 1, 1 }, Invalid, "Chunks 1, expected 0 for a world")]
+    [InlineData("world", -1, new uint[] { 47, 1, 1 }, Invalid, "TilesetSource 00000000-0000-0000-0000-000000000001, expected none for a world")]
+    [InlineData("example", -1, new uint[] { 47, 1, 1, 76, 4, 1 }, Invalid, "Tilesets 1, expected 0 for a level, which uses its world's")]
+    [InlineData("example", 4_394, new uint[] { 76, 4, 1 }, Invalid, "Levels 1, expected 0 for a map that isn't a world")]
+    [InlineData("example", 4_394, new uint[] { 100, 4, 1 }, Invalid, "length 4394, expected 4395 for the header's counts")]
+    [InlineData("example", -1, new uint[] { 96, 4, 1 }, Invalid, "MapPropertyFirst 1 and MapPropertyCount 0, expected a range of the 0 Properties")]
     public void Read_ReportsTheFirstFailure(string name, int length, uint[] changes, ErrorKind kind, string message) =>
         AssertFails(kind, message, Broken(name, changes, length));
 
     [Fact]
-    public void Read_WrongLength_Fails()
+    public void Read_ReportsTheFirstCount()
     {
-        for (int length = 0; length < 112; length++)
+        for (uint i = 0; i < 11; i++)
         {
-            AssertFails(Invalid, $"length {length}, shorter than the 112-byte header", Broken("example", [], length));
+            uint offset = 48 + (4 * i);
+            byte[] payload = Broken("example", [offset, 4, uint.MaxValue, offset + 4, 4, uint.MaxValue]);
+
+            AssertFails(Invalid, $"{_tables[i].Field} 4294967295, expected 0 to {_tables[i].Max}", payload);
         }
     }
+
+    [Theory]
+    [MemberData(nameof(WrongLengths))]
+    public void Read_WrongLength_Fails(string name, int length, uint[]? counts, string message) =>
+        AssertFails(Invalid, message, Broken(name, [.. (counts ?? []).SelectMany((count, i) => (uint[])[48 + (4 * (uint)i), 4, count])], length));
 
     [Fact]
     public void Read_InAnotherCulture_GivesTheSameMessage()
@@ -198,12 +339,58 @@ public sealed class TilemapHeaderTests
     }
 
     [Fact]
+    public void AnyBytes_NeverThrow()
+    {
+        byte[][] valid = [.. _payloads[..4].Select(Payload)];
+        int[] reached = new int[_checks.Length];
+        for (uint stream = 0; stream < 40_000; stream++)
+        {
+            PCG pcg = new(stream, Seed);
+            byte[] payload = stream % 10 == 0 ? Random(pcg) : Damaged(valid[Next(pcg, valid.Length)], pcg);
+            int check = FirstFailure(payload);
+            reached[check]++;
+
+            Result<TilemapHeader> read = TilemapHeader.Read(payload);
+
+            bool same = check == 0
+                ? read.TryGetValue(out TilemapHeader header) && TablesFit(header, payload)
+                : read.TryGetError(out EngineError error) && error.Kind == _checks[check].Kind
+                    && error.Message.StartsWith($"map payload: {_checks[check].Field} ", StringComparison.Ordinal);
+            if (!same)
+            {
+                throw new XunitException($"PCG stream {stream} (seed 0x{Seed:X}): expected check {check}, got {read} for {Convert.ToHexStringLower(payload)}");
+            }
+        }
+
+        // Valid payloads and every check, each a number of times.
+        string reach = string.Join(", ", reached);
+        TestContext.Current.TestOutputHelper?.WriteLine(reach);
+        Assert.True(reached[0] >= 1_000 && reached.Min() >= 20, reach);
+
+        static bool TablesFit(in TilemapHeader header, byte[] payload)
+        {
+            long end = 112;
+            for (int i = 0; i < 12; i++)
+            {
+                if (header.Offset((TilemapTable)i) != end || header.Count((TilemapTable)i) != U32(payload, 48 + (4 * i)))
+                {
+                    return false;
+                }
+
+                end += _tables[i].Size * U32(payload, 48 + (4 * i));
+            }
+
+            return end == payload.Length;
+        }
+    }
+
+    [Fact]
     public void Read_DoesNotAllocate()
     {
         byte[][] payloads = [.. _payloads.Select(Payload)];
 
         // Warm up, so first-use runtime work stays out of the window.
-        int sum = ReadAll(payloads);
+        long sum = ReadAll(payloads);
         long before = GC.GetAllocatedBytesForCurrentThread();
 
         for (int i = 0; i < 1_000; i++)
@@ -214,15 +401,16 @@ public sealed class TilemapHeaderTests
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.Equal(0, allocated);
 
-        // The tile widths: 16, 1, 1 and 4,096.
-        Assert.Equal(1_001 * 4_114, sum);
+        // The offsets of the strings and their lengths: every payload's own length.
+        Assert.Equal(1_001L * payloads.Sum(payload => payload.Length), sum);
 
-        static int ReadAll(byte[][] payloads)
+        static long ReadAll(byte[][] payloads)
         {
-            int sum = 0;
+            long sum = 0;
             foreach (byte[] payload in payloads)
             {
-                sum += TilemapHeader.Read(payload).Value.TileWidth;
+                TilemapHeader header = TilemapHeader.Read(payload).Value;
+                sum += header.Offset(TilemapTable.Strings) + (header.Count(TilemapTable.Strings) * TilemapHeader.RecordSize(TilemapTable.Strings));
             }
 
             return sum;
@@ -235,6 +423,7 @@ public sealed class TilemapHeaderTests
         "empty map" => Empty().Build(),
         "world" => World().Build(),
         "level" => Level().Build(),
+        "many properties" => ManyProperties(),
         _ => throw new ArgumentOutOfRangeException(nameof(name), name, "No such payload."),
     };
 
@@ -243,7 +432,7 @@ public sealed class TilemapHeaderTests
         TileWidth = 1,
         TileHeight = 1,
         BackgroundColor = 0xFFFF_FFFF,
-        ParallaxOrigin = new(-0f, 0f),
+        ParallaxOrigin = new(-0f, -0f),
         Tilesets = [],
         Layers = [],
     };
@@ -332,6 +521,18 @@ public sealed class TilemapHeaderTests
         ],
     };
 
+    // A first property and a count past 16 bits; the records themselves aren't read. The map's range ends where the table
+    // does.
+    private static byte[] ManyProperties()
+    {
+        byte[] payload = Empty().Build();
+        TilemapPayloadBuilder.Replace(payload, 88, 4, 140_000);
+        TilemapPayloadBuilder.Replace(payload, 96, 4, 65_537);
+        TilemapPayloadBuilder.Replace(payload, 100, 4, 74_463);
+        Array.Resize(ref payload, 112 + (32 * 140_000));
+        return payload;
+    }
+
     // The changes are an offset, a size and a value each. A length cuts the payload or adds zeros; -1 keeps it.
     private static byte[] Broken(string name, uint[] changes, int length = -1)
     {
@@ -355,5 +556,92 @@ public sealed class TilemapHeaderTests
 
         Assert.True(read.IsFailure, read.ToString());
         Assert.Equal((kind, "map payload: " + message), (read.Error.Kind, read.Error.Message));
+    }
+
+    private static byte[] Random(PCG pcg)
+    {
+        byte[] payload = new byte[Next(pcg, 300)];
+        for (int i = 0; i < payload.Length; i++)
+        {
+            payload[i] = (byte)Next(pcg, 256);
+        }
+
+        return payload;
+    }
+
+    // One to three changes of the header, each a byte or a whole count, most of them small, so that the later checks are
+    // reached; one time in eight the length too.
+    private static byte[] Damaged(byte[] valid, PCG pcg)
+    {
+        uint[] special = [0, 1, 2, uint.MaxValue, 0x7F80_0000];
+        byte[] payload = [.. valid];
+        for (int i = Next(pcg, 3); i >= 0; i--)
+        {
+            if (Next(pcg, 2) == 0)
+            {
+                payload[Next(pcg, 112)] = (byte)Next(pcg, Next(pcg, 2) == 0 ? 4 : 256);
+            }
+            else
+            {
+                TilemapPayloadBuilder.Replace(payload, 16 + (4 * Next(pcg, 24)), 4, special[Next(pcg, special.Length)]);
+            }
+        }
+
+        if (Next(pcg, 8) == 0)
+        {
+            Array.Resize(ref payload, Next(pcg, payload.Length + 4));
+        }
+
+        return payload;
+    }
+
+    private static int Next(PCG pcg, int count) => Gen.Int[0, count - 1].Generate(pcg, null, out _);
+
+    private static long U32(byte[] p, int offset) => p[offset] + (256L * p[offset + 1]) + (65_536L * p[offset + 2]) + (16_777_216L * p[offset + 3]);
+
+    // A second reader, from the note's table and order: the place in _checks of the first one that fails, or 0.
+    private static int FirstFailure(byte[] p)
+    {
+        if (p.Length < 112)
+        {
+            return 1;
+        }
+
+        long[] counts = [.. Enumerable.Range(0, 12).Select(i => U32(p, 48 + (4 * i)))];
+        bool world = p[2] == 1;
+        bool level = p[32..48].Any(b => b != 0);
+        int version = p[0] + (256 * p[1]);
+        int width = p[8] + (256 * p[9]);
+        int height = p[10] + (256 * p[11]);
+        long first = U32(p, 96);
+        long count = U32(p, 100);
+        bool[] failed =
+        [
+            version == 0,
+            version > 1,
+            p[2] > 1 || p[3] != 0,
+            p[4] is 1 or 2 or 3,
+            p[4] > 3,
+            p[5] != 0,
+            p[6] != 0,
+            p[7] != 5,
+            width is 0 or > 4_096,
+            height is 0 or > 4_096,
+            p[12] != 0 || p[13] != 0,
+            p[14] != 0 || p[15] != 0,
+            (U32(p, 20) & 0x7F80_0000) == 0x7F80_0000,
+            (U32(p, 24) & 0x7F80_0000) == 0x7F80_0000,
+            U32(p, 28) != 0,
+            p[104..112].Any(b => b != 0),
+            .. counts.Select((value, i) => value > _tables[i].Max),
+            world && counts[6] != 0,
+            world && level,
+            level && counts[0] != 0,
+            !world && counts[7] != 0,
+            p.Length != 112 + counts.Select((value, i) => value * _tables[i].Size).Sum(),
+            first + count > counts[10],
+            count == 0 && first != 0,
+        ];
+        return Array.IndexOf(failed, true) is >= 0 and int index ? index + 2 : 0;
     }
 }
