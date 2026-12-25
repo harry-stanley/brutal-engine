@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -253,6 +254,27 @@ public sealed class MaterialPayloadTests
         AssertFails($"Texture0 Name byte 0 is 0xf0, {Allowed}", (Pairs with { Textures = [("\U0001F600", Noise)] }).Build());
     }
 
+    [Fact]
+    public void Read_NewerVersion_IsUnsupported()
+    {
+        Result<MaterialPayloadContent> read = Read(Broken([0, 2, 2]));
+
+        Assert.True(read.IsFailure, read.ToString());
+        Assert.Equal((ErrorKind.Unsupported, "material payload: Version 2, newer than this engine reads (1)"), (read.Error.Kind, read.Error.Message));
+    }
+
+    [Fact]
+    public void NamesThatDifferOnlyInCase_AreTwoNames()
+    {
+        MaterialPayloadContent read = BothWays(Pairs with
+        {
+            Parameters = [("amount", 0, _zero, 0f, 1f), ("Amount", 0, _zero, 0f, 1f)],
+            Textures = [("noise", Noise), ("Noise", Ramp)],
+        });
+
+        Assert.Equal((string[])["amount", "Amount", "noise", "Noise"], read.Parameters.Select(p => p.Name).Concat(read.Textures.Select(t => t.Name)));
+    }
+
     // Names only have to lie inside the strings.
     [Theory]
     [InlineData(new uint[] { 64, 4, 10, 68, 1, 4 }, "first econ one two")] // 's' and 'd' are nobody's
@@ -445,6 +467,10 @@ public sealed class MaterialPayloadTests
     [InlineData("path and no id", "Texture0 Path is set, expected only a name and an id")]
     [InlineData("path and view", "Texture0 Path is set, expected only a name and an id")]
     [InlineData("view and no id", "Texture0 View is set, expected only a name and an id")]
+    [InlineData("path of the second texture", "Texture1 Path is set, expected only a name and an id")]
+    [InlineData("view of the second texture", "Texture1 View is set, expected only a name and an id")]
+    [InlineData("text filter 257", "Filter 257, expected 1 (linear) for a built-in kind")]
+    [InlineData("text entry point of 65536", "EntryPointLength 65536, expected 0 for a built-in kind")]
     public void Write_RefusesWhatNoPayloadHolds(string row, string message)
     {
         MaterialPayloadContent valid = Content(Pairs);
@@ -479,8 +505,33 @@ public sealed class MaterialPayloadTests
             "path and no id" => valid with { Textures = [new() { Name = "noise", Path = "noise.png" }] },
             "path and view" => valid with { Textures = [texture with { Path = "noise.png", View = view }] },
             "view and no id" => valid with { Textures = [new() { Name = "noise", View = view }] },
+            "path of the second texture" => valid with { Textures = [texture, valid.Textures[1] with { Path = "ramp.png" }] },
+            "view of the second texture" => valid with { Textures = [texture, valid.Textures[1] with { View = view }] },
+            "text filter 257" => Content(MaterialPayloadBuilder.BuiltIn(1)) with { Filter = (Filter)257 },
+            "text entry point of 65536" => Content(MaterialPayloadBuilder.BuiltIn(1)) with { EntryPoint = new string('a', 65_536) },
             _ => throw new ArgumentOutOfRangeException(nameof(row), row, null),
         });
+    }
+
+    [Fact]
+    public void Problems_IgnoreTheCulture()
+    {
+        MaterialPayloadContent valid = Content(Pairs);
+        MaterialPayloadContent text = Content(BuiltInText(2, [("dilate", 0, -0.5f, 0.1f)]));
+        var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        culture.NumberFormat.NegativeSign = "~";
+        culture.NumberFormat.NumberDecimalSeparator = ",";
+        CultureInfo previous = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = culture;
+        try
+        {
+            AssertThrows("Kind -1, expected 0 (custom), 1 (bitmap text) or 2 (SDF text)", valid with { Kind = (MaterialKind)(-1) });
+            AssertThrows("Parameter0 Min -0.5 and Max 0.1, expected -0.1 and 0.1 for dilate", text);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
     }
 
     [Fact]
