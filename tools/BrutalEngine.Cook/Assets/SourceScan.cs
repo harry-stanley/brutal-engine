@@ -12,8 +12,9 @@ namespace BrutalEngine.Cook.Assets;
 
 /// <summary>What is in an assets folder, found before anything is imported (docs/design/asset-pipeline.md, section 4, "Steps").</summary>
 /// <param name="Sources">The sources that can be imported or need a sidecar first, in the ordinal order of their paths.</param>
+/// <param name="Orphans">The sidecars that have no file, in that order. They weren't read.</param>
 /// <param name="Findings">What went wrong. After <see cref="CookFindings.Cancelled"/> the rest isn't complete.</param>
-internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, CookFindings Findings)
+internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyList<VfsPath> Orphans, CookFindings Findings)
 {
     /// <summary>Walks the folder at <c>res://</c> and reads its sidecars. Nothing is written.</summary>
     /// <param name="files">The mounted folder. Each folder in it is listed once.</param>
@@ -26,7 +27,7 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, CookFindin
     /// <param name="cancellation">Looked at before each folder, each file in it and each sidecar that is read.</param>
     /// <returns>
     /// <para>
-    /// The sources and the findings, whatever order the file system lists files in. A source is a file that an
+    /// The sources, the orphans and the findings, whatever order the file system lists files in. A source is a file that an
     /// importer claims or that has a sidecar. Names are compared letter by letter on every system. Other files are passed
     /// over, and so are those that <see cref="DirectoryFileSystem"/> makes while it writes and a file called just
     /// <c>.meta</c>.
@@ -44,6 +45,10 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, CookFindin
     /// <item><description>
     /// <c>BEC1002</c> and <c>BEC1006</c>: a sidecar that is malformed, or of a newer version. <c>BEC1004</c>: one whose
     /// importer isn't registered.
+    /// </description></item>
+    /// <item><description>
+    /// <c>BEC1005</c>: an orphan. That is a sidecar with no file, also when a folder has the file's name, one whose ending
+    /// isn't in lower case, and a sidecar's own.
     /// </description></item>
     /// </list>
     /// <para>
@@ -64,6 +69,7 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, CookFindin
         private static readonly SearchValues<char> _hexadecimal = SearchValues.Create("0123456789abcdef");
 
         private readonly List<SourceEntry> _sources = [];
+        private readonly List<VfsPath> _orphans = [];
         private readonly List<CookDiagnostic> _problems = [];
 
         // The sources that have a sidecar, with its path.
@@ -79,7 +85,7 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, CookFindin
                 printer.Print(problem);
             }
 
-            return new SourceScan([.. InOrder(_sources, s => s.Path)], _findings);
+            return new SourceScan([.. InOrder(_sources, s => s.Path)], [.. InOrder(_orphans, o => o)], _findings);
         }
 
         /// <summary>Sorts by path. What has the same path keeps its order.</summary>
@@ -143,13 +149,32 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, CookFindin
                     ReportName(folder, name);
                 }
             }
+            else if (IsSidecar(name))
+            {
+                LookAtSidecar(path, siblings);
+            }
             else if (registry.FindForPath(path) is { } claim)
             {
                 LookAtSource(path, sidecar, claim);
             }
-            else if (sidecar == VfsEntryKind.File && !IsSidecar(name))
+            else if (sidecar == VfsEntryKind.File)
             {
                 LookAtSource(path, sidecar, null);
+            }
+        }
+
+        /// <summary>Reports a sidecar that belongs to no file. One that does is read with its source.</summary>
+        private void LookAtSidecar(VfsPath path, Dictionary<string, VfsEntryKind> siblings)
+        {
+            string source = path.Name[..^Sidecar.Length];
+            string? problem = !path.Name.EndsWith(Sidecar, StringComparison.Ordinal) ? "a sidecar's name ends in .meta in lower case: rename it"
+                : IsSidecar(source) ? $"'{source}' is a sidecar itself and can't have one: delete it"
+                : siblings.GetValueOrDefault(source) != VfsEntryKind.File || IsTemporary(source) ? $"there is no file '{source}' beside it: move it to its file, or delete it"
+                : null;
+            if (problem is not null)
+            {
+                _orphans.Add(path);
+                Report(path, "BEC1005", problem);
             }
         }
 

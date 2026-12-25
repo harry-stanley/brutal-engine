@@ -146,13 +146,13 @@ public sealed class AssetsFolderTests : IDisposable
         Assert.Equal((CookExitCode)exitCode, scan.Findings.ToExitCode());
     }
 
-    /// <summary>Over a source with a sidecar, one without, a file nobody claims and a temporary one.</summary>
+    /// <summary>Over a source with a sidecar, one without, an orphan, a file nobody claims and a temporary one.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void Scan_WritesNothing(bool locked)
     {
-        foreach (string path in (string[])["assets/hero.png.meta", "assets/notes.txt", "assets/.0123456789abcdef.betmp"])
+        foreach (string path in (string[])["assets/hero.png.meta", "assets/old.png.meta", "assets/notes.txt", "assets/.0123456789abcdef.betmp"])
         {
             Write(path);
         }
@@ -163,6 +163,7 @@ public sealed class AssetsFolderTests : IDisposable
         SourceScan scan = Scan("assets", new ScanRig(), locked);
 
         Assert.Equal(locked ? ["hero.png"] : ["hero.png", "ui/button.png"], scan.Sources.Select(s => s.Path.RelativePath));
+        Assert.Equal(["old.png.meta"], scan.Orphans.Select(o => o.RelativePath));
         Assert.Equal(before, Snapshot());
     }
 

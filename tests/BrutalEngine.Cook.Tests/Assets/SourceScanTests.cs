@@ -22,8 +22,9 @@ public sealed class SourceScanTests
     /// <summary>What a name is made of: letters around '/', an accent, U+FF5E, and U+1F600, whose first half comes before U+FF5E.</summary>
     private static readonly string[] _parts = ["a", "b", "B", "a-b", "a b", "a.b", "\u00E9", "\uFF5E", "\U0001F600", Temporary];
 
-    private static readonly string[] _endings = ["", "", ".png", ".png", ".PNG", ".txt", ".png.txt"];
+    private static readonly string[] _endings = ["", "", ".png", ".png", ".PNG", ".txt", ".png.txt", ".png.meta", ".png.META"];
 
+    /// <summary>Random trees, half of whose files have a sidecar, against the rules written a second time.</summary>
     [Fact]
     public void Order_DoesNotDependOnTheListing()
     {
@@ -33,17 +34,36 @@ public sealed class SourceScanTests
         {
             ScanRig rig = new();
             Random random = new(seed);
-            string[] added = [.. paths.Distinct().Where(p => rig.Folder.TryAdd(p))];
+            string[] tried = [.. paths.Concat(paths.Where(_ => random.Next(2) == 0).Select(p => p + ".meta")).Distinct()];
+            HashSet<string> added = [.. tried.Where((p, i) => rig.Folder.TryAdd(p, ScanRig.Sidecar("image", i)))];
             rig.Folder.Listing = (_, entries) => List([.. entries.OrderBy(_ => random.Next())]);
 
             SourceScan scan = rig.Run();
 
-            string[] expected = [.. added.Where(p => p.EndsWith(".png", StringComparison.OrdinalIgnoreCase))];
-            Array.Sort(expected, string.CompareOrdinal);
-            Assert.Equal(expected, scan.Sources.Select(s => s.Path.RelativePath));
-            Assert.Equal(CookFindings.None, scan.Findings);
-            Assert.Empty(rig.Lines);
+            (string Path, string Found)[] expected = [.. added.Select(p => Expect(p, added)).Where(e => e.Found.Length > 0)];
+            Array.Sort(expected, (x, y) => string.CompareOrdinal(x.Path, y.Path));
+            Assert.Equal(expected.Where(e => e.Found is "Ready" or "NeedsMeta"), scan.Sources.Select(s => (s.Path.RelativePath, s.State.ToString())));
+            Assert.Equal(expected.Where(e => e.Found == "Ready").Select(e => e.Path + ".meta"), rig.Folder.Opened);
+            Assert.Equal(expected.Where(e => e.Found.StartsWith("BEC1005", StringComparison.Ordinal)).Select(e => e.Path), scan.Orphans.Select(o => o.RelativePath));
+            Assert.Equal(expected.Where(e => e.Found.StartsWith("BEC", StringComparison.Ordinal)).Select(e => $"assets/{e.Path}: error {e.Found}"), rig.Lines);
         });
+
+        // What is found for a file, and the path that it is found at.
+        static (string Path, string Found) Expect(string path, HashSet<string> files)
+        {
+            string file = path[(path.LastIndexOf('/') + 1)..];
+            string source = path[..^Math.Min(path.Length, 5)];
+            return file == Temporary ? (path, "")
+                : path.EndsWith(".META", StringComparison.Ordinal) ? (path, "BEC1005: a sidecar's name ends in .meta in lower case: rename it")
+                : path.EndsWith(".meta", StringComparison.Ordinal)
+                    ? source.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) ? (path, $"BEC1005: '{file[..^5]}' is a sidecar itself and can't have one: delete it")
+                    : files.Contains(source) && file[..^5] != Temporary ? (path, "")
+                    : (path, $"BEC1005: there is no file '{file[..^5]}' beside it: move it to its file, or delete it")
+                : files.Contains(path + ".meta") ? (path, "Ready")
+                : !path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? (path, "")
+                : files.Any(f => f.StartsWith(path + ".meta/", StringComparison.Ordinal)) ? (path + ".meta", "BEC1015: a folder has the name of this sidecar: rename it")
+                : (path, "NeedsMeta");
+        }
     }
 
     /// <summary>'-' and ' ' sort before '/', capitals before small letters, and a pair of surrogates before U+FF5E.</summary>
@@ -102,6 +122,12 @@ public sealed class SourceScanTests
         { "a.png a.png.meta", ScanRig.Sidecar("image", 1, 1), "assets/a.png.meta(1,166): error BEC1002: assets[1].id must be unique, but assets[0] has the same id" },
         { "a.png a.png.meta", "{\n  \"version\": 2\n}", "assets/a.png.meta(2,14): error BEC1006: version 2 is newer than this reader" },
         { "a.png a.png.meta", ScanRig.Sidecar("other", 1), "assets/a.png.meta: error BEC1004: the importer 'other' isn't registered; registered are 'atlas', 'image', 'odd', 'shader'" },
+        { "ui/a.png.meta b/a.png.txt", "", "assets/ui/a.png.meta: error BEC1005: there is no file 'a.png' beside it: move it to its file, or delete it" },
+        { "a.png/b.txt a.png.meta", "", "assets/a.png.meta: error BEC1005: there is no file 'a.png' beside it: move it to its file, or delete it" },
+        { "A.txt a.txt.meta", "", "assets/a.txt.meta: error BEC1005: there is no file 'a.txt' beside it: move it to its file, or delete it" },
+        { $"{Temporary} {Temporary}.meta", "", $"assets/{Temporary}.meta: error BEC1005: there is no file '{Temporary}' beside it: move it to its file, or delete it" },
+        { "a.txt a.txt.Meta", "", "assets/a.txt.Meta: error BEC1005: a sidecar's name ends in .meta in lower case: rename it" },
+        { "a.png.meta.meta", "", "assets/a.png.meta.meta: error BEC1005: 'a.png.meta' is a sidecar itself and can't have one: delete it" },
         { "a.png a.png.meta/b.txt", "", "assets/a.png.meta: error BEC1015: a folder has the name of this sidecar: rename it" },
         { "a.shd a.shd.meta/b.txt", "", "assets/a.shd.meta: error BEC1015: a folder has the name of this sidecar: rename it" },
         { $"ui/{_long[1..]}", "", $"assets/ui/{_long[1..]}: error BEC1015: its name or path is too long for a .meta sidecar beside it" },
@@ -129,6 +155,7 @@ public sealed class SourceScanTests
             Assert.Equal(isError ? CookFindings.AssetErrors : CookFindings.None, scan.Findings);
             Assert.Equal(isError ? CookExitCode.AssetErrors : CookExitCode.Success, scan.Findings.ToExitCode());
             Assert.Empty(scan.Sources);
+            Assert.Equal(line?.Contains("BEC1005", StringComparison.Ordinal) ?? false ? [line[7..line.IndexOf(": error", StringComparison.Ordinal)]] : [], scan.Orphans.Select(o => o.RelativePath));
         }
     }
 
@@ -137,6 +164,8 @@ public sealed class SourceScanTests
     [InlineData("a.png", true, "a.png: error BEC1001", "", CookFindings.LockedFindings, 6)]
     [InlineData("a.shd b.png", false, "a.shd: info BEC1014", "b.png", CookFindings.None, 0)]
     [InlineData("a.shd b.png", true, "a.shd: info BEC1014|b.png: error BEC1001", "", CookFindings.LockedFindings, 6)]
+    [InlineData("Hero.PNG hero.png.meta", false, "hero.png.meta: error BEC1005", "Hero.PNG", CookFindings.AssetErrors, 7)]
+    [InlineData("a.png a.png.META", true, "a.png: error BEC1001|a.png.META: error BEC1005", "", CookFindings.LockedFindings | CookFindings.AssetErrors, 7)]
     public void Locked(string files, bool locked, string lines, string sources, int findings, int exitCode)
     {
         ScanRig rig = new();
@@ -233,7 +262,7 @@ public sealed class SourceScanTests
         ScanRig rig = new();
         VfsEntry[] bad = [new("b:", VfsEntryKind.Directory, 0), new("a:", VfsEntryKind.Directory, 0)];
         rig.Folder.AddWithSidecar("a.png", "{}")
-            .Add("a.png-b.png", "a/x.png", "a-b/x.png", "a/sub/x.png", "zz.shd");
+            .Add("a.png-b.png", "a/x.png", "a-b/x.png", "a/sub/x.png", "a/old.png.meta", "zz.shd");
         rig.Folder.Listing = (path, entries) => path switch
         {
             "a" => List([.. bad, .. entries]),
@@ -251,6 +280,7 @@ public sealed class SourceScanTests
                 "assets/a-b: error BEC1015: the folder can't be listed: gone",
                 "assets/a.png-b.png: error BEC1001: it has no .meta sidecar, and --locked creates none",
                 "assets/a.png.meta(1,1): error BEC1002: version is missing",
+                "assets/a/old.png.meta: error BEC1005: there is no file 'old.png' beside it: move it to its file, or delete it",
                 "assets/a/sub: error BEC1015: the folder can't be listed: broken",
                 "assets/a/x.png: error BEC1001: it has no .meta sidecar, and --locked creates none",
                 "assets/zz.shd: info BEC1014: the importer 'shader' needs settings for it: run brutal-cook meta <file> --settings <json>",
