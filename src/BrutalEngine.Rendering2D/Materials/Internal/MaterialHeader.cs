@@ -235,9 +235,13 @@ internal readonly record struct MaterialHeader
     /// <param name="payload">The payload that <paramref name="header"/> was read from.</param>
     /// <param name="header">A header that <see cref="Read"/> returned.</param>
     /// <returns>A part of <paramref name="payload"/>, not a copy.</returns>
+    /// <remarks>
+    /// Nothing is checked again: with another payload, or one that has changed since, these are other bytes, or
+    /// <see cref="ArgumentOutOfRangeException"/> is thrown.
+    /// </remarks>
     internal static ReadOnlySpan<byte> EntryPoint(ReadOnlySpan<byte> payload, in MaterialHeader header) =>
         payload.Slice(header.StringOffset, header.EntryPointLength);
 
     private static EngineError Fail(ErrorKind kind, FormattableString detail) =>
-        new(kind, string.Concat("material payload: ", detail.ToString(CultureInfo.InvariantCulture)));
+        new(kind, string.Concat(MaterialRules.MessagePrefix, detail.ToString(CultureInfo.InvariantCulture)));
 }
