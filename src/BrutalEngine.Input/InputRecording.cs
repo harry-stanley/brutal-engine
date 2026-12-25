@@ -34,6 +34,11 @@ public sealed class InputRecording
     /// <summary>The frames, from the first one on. Doesn't allocate.</summary>
     internal RecordingFrames Frames => new(_bytes);
 
+    /// <summary>The frames from a later one on. Doesn't allocate.</summary>
+    /// <param name="bytesLeft">The <see cref="RecordingFrames.BytesLeft"/> of the walk that goes on.</param>
+    /// <returns>The frames.</returns>
+    internal RecordingFrames FramesFrom(int bytesLeft) => new(_bytes, bytesLeft);
+
     /// <summary>The number of frames. Doesn't allocate.</summary>
     public long FrameCount => BinaryPrimitives.ReadInt64LittleEndian(_bytes.AsSpan(RecordingFormat.FrameCountOffset));
 

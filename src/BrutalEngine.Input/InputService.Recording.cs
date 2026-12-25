@@ -26,7 +26,8 @@ public sealed partial class InputService
     /// <para>
     /// Each frame has the events of its batch that input uses, its time, whether <see cref="MarkBatchesSkipped"/> came before
     /// it, and the number of <see cref="BeginFixedStep"/> calls until the next one. Steps before the first recorded frame aren't
-    /// counted.
+    /// in the recording. Start it after the frame's last fixed step, in the game's <c>Update</c> for example, and there are
+    /// none; <see cref="InputReplayer"/> says when they matter.
     /// </para>
     /// <para>
     /// The game's own calls aren't recorded: pushing or popping a context, changing a binding, <see cref="StartRebind"/>,

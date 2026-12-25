@@ -397,7 +397,8 @@ public sealed partial class InputService
     /// </para>
     /// <para>
     /// A map with other content ends a recording (<see cref="StartRecording"/>), because a recording belongs to one map, and
-    /// <see cref="InputRecorder.IsTruncated"/> is <see langword="true"/> then. With a map of the same content it goes on.
+    /// <see cref="InputRecorder.IsTruncated"/> is <see langword="true"/> then. It ends a replay too
+    /// (<see cref="InputReplayer"/>). With a map of the same content both go on.
     /// </para>
     /// </remarks>
     /// <param name="map">The new map. Kept, not copied: a map is immutable, and services can share one.</param>
@@ -430,6 +431,7 @@ public sealed partial class InputService
         {
             _recorder?.Truncate();
             _recorder = null;
+            _replayer = null;
         }
 
         // Last, because a sink can throw.
