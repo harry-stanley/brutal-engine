@@ -24,7 +24,8 @@ namespace BrutalEngine.Assets;
 /// </para>
 /// <para>
 /// <b>Catalogue.</b> <see cref="MountPack"/> adds the assets of an <see cref="AssetPack"/>, and <see cref="Contains"/> and
-/// <see cref="TryGetKind"/> look them up by id. An id is in one mounted pack at most. The catalogue uses only what
+/// <see cref="TryGetKind"/> look them up by id. <see cref="TryResolve"/> finds the id that a path stands for. An id is in one
+/// mounted pack at most, and so is a path. The catalogue uses only what
 /// opening a pack read, so the assets of a pack that is disposed stay in it until the pack is unmounted, although their
 /// content can't be read any more.
 /// </para>
@@ -53,7 +54,7 @@ namespace BrutalEngine.Assets;
 /// <para>
 /// <b>Loaders.</b> While the database calls a loader's <see cref="IAssetLoader{T}.Load"/> or
 /// <see cref="IAssetLoader{T}.Release"/> on its owner thread, the members that change it throw <see cref="InvalidOperationException"/>:
-/// <see cref="Load{T}(AssetId, AssetPriority)"/> and <see cref="Load{T}(AssetRef{T}, AssetPriority)"/>,
+/// <see cref="Load{T}(AssetId, AssetPriority)"/> and its overloads for an <see cref="AssetRef{T}"/> and for a path,
 /// <see cref="LoadNow"/>, <see cref="AddReference"/>, <see cref="Release"/>, <see cref="ProcessCompletions"/>,
 /// <see cref="RegisterLoader"/>, <see cref="MountPack"/>, <see cref="UnmountPack"/>, <see cref="CreateGroup"/> and
 /// <see cref="Dispose"/>, and a group's <see cref="AssetGroup.Load{T}(AssetId, AssetPriority)"/>,
@@ -96,7 +97,7 @@ public sealed partial class AssetDatabase : IDisposable
     // While LoadNow or ProcessCompletions can be calling a loader.
     private bool _loaderRuns;
 
-    private AssetDatabase(AssetDatabaseOptions options, Dictionary<AssetId, SourceAsset> sources, Action<Thread> start)
+    private AssetDatabase(AssetDatabaseOptions options, SourceCatalogue sources, Action<Thread> start)
     {
         _sources = sources;
         _log = options.Logger.CreateCategory("Assets");
@@ -149,10 +150,10 @@ public sealed partial class AssetDatabase : IDisposable
         options.Validate();
 
         // Before there is anything to undo.
-        Dictionary<AssetId, SourceAsset> sources = [];
+        SourceCatalogue sources = new([], []);
         if (options.Importer is IAssetImporter importer)
         {
-            Result<Dictionary<AssetId, SourceAsset>> scanned = SourceScan.Run(options.Files!, importer, options.Logger.CreateCategory("Assets"));
+            Result<SourceCatalogue> scanned = SourceScan.Run(options.Files!, importer, options.Logger.CreateCategory("Assets"));
             if (!scanned.IsSuccess)
             {
                 return scanned.Error;

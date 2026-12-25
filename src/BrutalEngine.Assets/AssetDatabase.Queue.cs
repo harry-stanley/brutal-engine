@@ -1,6 +1,7 @@
 using System;
 using BrutalEngine.Assets.Internal;
 using BrutalEngine.Core;
+using BrutalEngine.Platform.Vfs;
 
 namespace BrutalEngine.Assets;
 
@@ -51,16 +52,12 @@ public sealed partial class AssetDatabase
     /// <exception cref="InvalidOperationException">
     /// Called by a loader, while the database is calling it; or the asset has <see cref="int.MaxValue"/> references.
     /// </exception>
-#pragma warning disable RS0026 // Neither AssetId nor AssetRef<T> converts to the other, so a call whose first argument has a type can only mean one of the two overloads.
+#pragma warning disable RS0026 // None of AssetId, AssetRef<T> and VfsPath converts to another, so a call whose first argument has a type can only mean one of the overloads.
     public Result<AssetHandle<T>> Load<T>(AssetId id, AssetPriority priority = AssetPriority.Normal)
         where T : class
     {
         ThrowIfUnchangeable("AssetDatabase.Load");
-        if (priority is < AssetPriority.Low or > AssetPriority.High)
-        {
-            throw new ArgumentOutOfRangeException(nameof(priority), priority, "The priority isn't one of AssetPriority.");
-        }
-
+        ThrowIfUndefined(priority);
         if (CheckRequest<T>(id).TryGetError(out EngineError refused))
         {
             return refused;
@@ -106,7 +103,41 @@ public sealed partial class AssetDatabase
         ThrowIfNone(reference);
         return Load<T>(reference.Id, priority);
     }
+
+    /// <summary>
+    /// Queues the asset that has a path (<see cref="TryResolve"/>), as <see cref="Load{T}(AssetId, AssetPriority)"/> does with
+    /// its id. A path changes when its file is moved, and an id doesn't.
+    /// </summary>
+    /// <typeparam name="T">The type of the asset's object.</typeparam>
+    /// <param name="path">The path, as for <see cref="TryResolve"/>.</param>
+    /// <param name="priority">As for <see cref="Load{T}(AssetId, AssetPriority)"/>.</param>
+    /// <returns>
+    /// As for <see cref="Load{T}(AssetId, AssetPriority)"/>; or <see cref="ErrorKind.NotFound"/>, naming the path, when no asset
+    /// has it.
+    /// </returns>
+    /// <remarks>Allocates as <see cref="Load{T}(AssetId, AssetPriority)"/> does.</remarks>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
+    /// <exception cref="ArgumentException"><paramref name="path"/> is <c>default(VfsPath)</c>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="priority"/> isn't a defined value.</exception>
+    /// <exception cref="InvalidOperationException">As for <see cref="Load{T}(AssetId, AssetPriority)"/>.</exception>
+    public Result<AssetHandle<T>> Load<T>(VfsPath path, AssetPriority priority = AssetPriority.Normal)
+        where T : class
+    {
+        ThrowIfUnchangeable("AssetDatabase.Load");
+        ThrowIfDefault(path);
+        ThrowIfUndefined(priority);
+        return TryFindPath(path, out AssetId id) ? Load<T>(id, priority) : new EngineError(ErrorKind.NotFound, $"{path}: no asset has this path");
+    }
 #pragma warning restore RS0026
+
+    private static void ThrowIfUndefined(AssetPriority priority)
+    {
+        if (priority is < AssetPriority.Low or > AssetPriority.High)
+        {
+            throw new ArgumentOutOfRangeException(nameof(priority), priority, "The priority isn't one of AssetPriority.");
+        }
+    }
 
     /// <summary>The check of a load by reference, here and in a group: loading nothing is the caller's mistake.</summary>
     /// <typeparam name="T">The type of the asset's object.</typeparam>

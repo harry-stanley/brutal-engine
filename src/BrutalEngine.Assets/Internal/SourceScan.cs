@@ -53,7 +53,7 @@ internal sealed class SourceScan(VirtualFileSystem files, IAssetImporter importe
     /// there are too many folders. Nothing is logged then.
     /// </returns>
     /// <remarks>An exception from the importer is one of the problems. One from the file system or the log reaches the caller.</remarks>
-    internal static Result<Dictionary<AssetId, SourceAsset>> Run(VirtualFileSystem files, IAssetImporter importer, LogCategory log)
+    internal static Result<SourceCatalogue> Run(VirtualFileSystem files, IAssetImporter importer, LogCategory log)
     {
         SourceScan scan = new(files, importer);
         if (scan.Walk().TryGetError(out EngineError error))
@@ -87,7 +87,13 @@ internal sealed class SourceScan(VirtualFileSystem files, IAssetImporter importe
             log.Information($"Files under res:// without a {Sidecar} sidecar, which aren't assets: {scan._otherCount}: {Name(scan._others.Take(MaxNamed), scan._otherCount)}");
         }
 
-        return assets;
+        Dictionary<string, AssetId> firstIds = [];
+        foreach ((AssetSource asset, _) in declared)
+        {
+            firstIds.TryAdd(asset.SourcePath.RelativePath, asset.Id);
+        }
+
+        return new SourceCatalogue(assets, firstIds);
     }
 
     /// <summary>Goes through every folder, with a stack of its own, because a tree can be deep.</summary>
