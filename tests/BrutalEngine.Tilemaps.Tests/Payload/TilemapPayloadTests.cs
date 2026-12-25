@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using BrutalEngine.Core;
 using BrutalEngine.Tilemaps.Payload;
 using Xunit;
@@ -58,6 +59,29 @@ public sealed class TilemapPayloadTests
         Assert.True(payload.Strings == bytes.AsSpan(offset, length));
     }
 
+    // The note's bytes, and each reference and range that its records have.
+    [Fact]
+    public void WorkedExample_Passes()
+    {
+        byte[] bytes = TilemapHeaderTests.NoteBytes();
+        TilemapPayload payload = new(bytes, TilemapHeader.Read(bytes).Value);
+        TilemapStrings strings = new();
+        ReadOnlySpan<byte> tileset = payload.Record(TilemapTable.Tilesets, 0);
+        ReadOnlySpan<byte> layer = payload.Record(TilemapTable.Layers, 0);
+
+        Assert.Equal((16, 1), (payload.Header.TileWidth, payload.Header.Count(TilemapTable.Chunks)));
+        Assert.Equal("ground", strings.Read(payload, tileset[16..], 1, new(TilemapTable.Tilesets, 0, "name")).Value);
+        Assert.Equal("floor", strings.Read(payload, layer, 1, new(TilemapTable.Layers, 0, "name")).Value);
+        Assert.Equal("", strings.Read(payload, layer[8..], 0, new(TilemapTable.Layers, 0, "class")).Value);
+
+        Assert.Equal([default], Ranges(payload, TilemapTable.TileInfos, tileset.Slice(48, 8)));
+        Assert.Equal([default], Ranges(payload, TilemapTable.WangSets, tileset.Slice(56, 8)));
+        Assert.Equal([new(0, 1)], Ranges(payload, TilemapTable.Chunks, layer.Slice(64, 8)));
+        Assert.Equal(
+            [default, default, default],
+            Ranges(payload, TilemapTable.Properties, [.. bytes.AsSpan(96, 8), .. tileset.Slice(64, 8), .. layer.Slice(72, 8)]));
+    }
+
     [Theory]
     [InlineData((int)TilemapTable.Layers, 3, "name", "layers[3].name")]
     [InlineData((int)TilemapTable.TileInfos, 1_048_575, "frames", "tileInfos[1048575].frames")]
@@ -71,5 +95,19 @@ public sealed class TilemapPayloadTests
 
         Assert.Equal(expected, name.ToString());
         Assert.Equal((ErrorKind.InvalidData, $"map payload: {expected}: count 70000, expected 0"), (error.Kind, error.Message));
+    }
+
+    // The ranges of a table's owners, one after the other, which cover it.
+    private static List<TableRange> Ranges(in TilemapPayload payload, TilemapTable table, ReadOnlySpan<byte> owners)
+    {
+        List<TableRange> found = [];
+        TableRanges ranges = new(table, payload.Header.Count(table));
+        for (int i = 0; i < owners.Length; i += 8)
+        {
+            found.Add(ranges.Next(owners[i..], 1, new(TilemapTable.Layers, i, "range")).Value);
+        }
+
+        Assert.True(ranges.Finish().IsSuccess);
+        return found;
     }
 }
