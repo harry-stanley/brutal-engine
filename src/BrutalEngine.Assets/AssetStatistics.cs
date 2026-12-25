@@ -37,7 +37,8 @@ public readonly record struct AssetStatistics
     /// <summary>
     /// How many bytes the loads count that worker threads have started and whose results no call is done with yet:
     /// what <see cref="AssetDatabaseOptions.MaxInFlightBytes"/> bounds, which says what a load counts. A cancelled load is
-    /// still among them until it has come back. Always 0 with an <see cref="AssetDatabaseOptions.WorkerCount"/> of 0.
+    /// still among them until a call has taken its result. Always 0 with an <see cref="AssetDatabaseOptions.WorkerCount"/>
+    /// of 0.
     /// </summary>
     public long InFlightBytes { get; init; }
 
@@ -47,8 +48,8 @@ public readonly record struct AssetStatistics
     /// on, but not when its load was cancelled, and not when it was lost with the graphics device after it had loaded.
     /// </summary>
     /// <remarks>
-    /// So an <see cref="AssetDatabase.LoadNow"/> that fails counts only the assets it had begun to load: none when no mounted
-    /// pack has a dependency, unless the asset was queued before.
+    /// So an <see cref="AssetDatabase.LoadNow"/> that fails counts the assets it had begun to load, and those that were loading
+    /// before and fail with it. It has begun none when no mounted pack has a dependency.
     /// </remarks>
     public long LoadsCompleted { get; init; }
 }
