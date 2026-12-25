@@ -1,9 +1,11 @@
 #nullable enable
 BrutalEngine.Text.Font
+BrutalEngine.Text.Font.Dispose() -> void
 BrutalEngine.Text.Font.FamilyName.get -> string!
 BrutalEngine.Text.Font.GlyphCount.get -> int
 BrutalEngine.Text.Font.HasKerning.get -> bool
 BrutalEngine.Text.Font.Id.get -> BrutalEngine.Text.FontId
+BrutalEngine.Text.Font.IsDisposed.get -> bool
 BrutalEngine.Text.Font.IsScalable.get -> bool
 BrutalEngine.Text.Font.Name.get -> string!
 BrutalEngine.Text.Font.StyleName.get -> string!

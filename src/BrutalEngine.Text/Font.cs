@@ -10,17 +10,19 @@ namespace BrutalEngine.Text;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Ownership: the font belongs to its text system and lives as long as that. It keeps its own copy of the file in memory
-/// from <see cref="TextSystemOptions.Allocator"/>, which <see cref="TextSystem.Dispose"/> frees.
+/// Ownership: whoever loaded the font disposes it, before its text system. The system disposes the fonts that are left
+/// when it's disposed itself, with a warning for each. A font keeps its own copy of the file in memory from
+/// <see cref="TextSystemOptions.Allocator"/>. There is no finalizer: a font keeps its memory until it or its system is
+/// disposed.
 /// </para>
 /// <para>
 /// Thread-safety: the font belongs to its system's thread. Every member checks that thread first and throws
-/// <see cref="WrongThreadException"/> naming the member; once the system is disposed, every member throws
-/// <see cref="ObjectDisposedException"/>.
+/// <see cref="WrongThreadException"/> naming the member. Once the font or its system is disposed, every member but
+/// <see cref="IsDisposed"/> and <see cref="Dispose"/> throws <see cref="ObjectDisposedException"/>.
 /// </para>
-/// <para>Allocation: no member allocates, except the exception when one throws.</para>
+/// <para>Allocation: no member allocates, except the exception when one throws and what logging takes.</para>
 /// </remarks>
-public sealed unsafe class Font
+public sealed unsafe class Font : IDisposable
 {
     private readonly TextSystem _system;
     private readonly FontId _id;
@@ -54,7 +56,7 @@ public sealed unsafe class Font
     /// <summary>The font's id in its system.</summary>
     /// <value>Counts from 1; no other font of the system ever has the same one.</value>
     /// <exception cref="WrongThreadException">Called from a thread other than the system's.</exception>
-    /// <exception cref="ObjectDisposedException">The font's system is disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The font or its system is disposed.</exception>
     public FontId Id => Usable("Font.Id")._id;
 
     /// <summary>The family name in the file, such as <c>Noto Sans</c>.</summary>
@@ -63,13 +65,13 @@ public sealed unsafe class Font
     /// ASCII, but control characters can be left in it.
     /// </value>
     /// <exception cref="WrongThreadException">Called from a thread other than the system's.</exception>
-    /// <exception cref="ObjectDisposedException">The font's system is disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The font or its system is disposed.</exception>
     public string FamilyName => Usable("Font.FamilyName")._familyName;
 
     /// <summary>The style name in the file, such as <c>Bold Italic</c>.</summary>
     /// <value>As <see cref="FamilyName"/>.</value>
     /// <exception cref="WrongThreadException">Called from a thread other than the system's.</exception>
-    /// <exception cref="ObjectDisposedException">The font's system is disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The font or its system is disposed.</exception>
     public string StyleName => Usable("Font.StyleName")._styleName;
 
     /// <summary>What the font is called in messages and in the log, where it's shown escaped and cut.</summary>
@@ -78,34 +80,64 @@ public sealed unsafe class Font
     /// between them, or the one that isn't empty; without either, <c>face</c> and the face's index, such as <c>face 0</c>.
     /// </value>
     /// <exception cref="WrongThreadException">Called from a thread other than the system's.</exception>
-    /// <exception cref="ObjectDisposedException">The font's system is disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The font or its system is disposed.</exception>
     public string Name => Usable("Font.Name")._name;
 
     /// <summary>Whether the font has outlines, which can be drawn at any size.</summary>
     /// <value><see langword="false"/> for a font of bitmaps only, which has a few fixed sizes.</value>
     /// <exception cref="WrongThreadException">Called from a thread other than the system's.</exception>
-    /// <exception cref="ObjectDisposedException">The font's system is disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The font or its system is disposed.</exception>
     public bool IsScalable => (Usable("Font.IsScalable")._flags & FaceCheck.Scalable) != 0;
 
     /// <summary>Whether the font has kerning that FreeType reads: pairs of glyphs that stand closer or farther apart.</summary>
     /// <value><see langword="false"/> also for a font that has its kerning in a table FreeType doesn't read.</value>
     /// <exception cref="WrongThreadException">Called from a thread other than the system's.</exception>
-    /// <exception cref="ObjectDisposedException">The font's system is disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The font or its system is disposed.</exception>
     public bool HasKerning => (Usable("Font.HasKerning")._flags & FaceCheck.Kerning) != 0;
 
     /// <summary>The size of the square that the font's outlines are designed on, in font units.</summary>
     /// <value>Often 1,000 or 2,048; 0 for a font of bitmaps only.</value>
     /// <exception cref="WrongThreadException">Called from a thread other than the system's.</exception>
-    /// <exception cref="ObjectDisposedException">The font's system is disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The font or its system is disposed.</exception>
     public int UnitsPerEm => Usable("Font.UnitsPerEm")._unitsPerEm;
 
     /// <summary>The number of glyphs in the face, the one for missing characters included.</summary>
     /// <value>From 1 to 65,536.</value>
     /// <exception cref="WrongThreadException">Called from a thread other than the system's.</exception>
-    /// <exception cref="ObjectDisposedException">The font's system is disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The font or its system is disposed.</exception>
     public int GlyphCount => Usable("Font.GlyphCount")._glyphCount;
 
-    /// <summary>Closes the face, then frees the file. The system calls it once, at its end.</summary>
+    /// <summary>Whether the font was disposed, by <see cref="Dispose"/> or with its system.</summary>
+    /// <value><see langword="true"/> from then on.</value>
+    /// <exception cref="WrongThreadException">Called from a thread other than the system's.</exception>
+    public bool IsDisposed
+    {
+        get
+        {
+            _system.ThrowIfWrongThread("Font.IsDisposed");
+            return _disposed;
+        }
+    }
+
+    /// <summary>Closes the font and frees its memory. Later calls do nothing, also after the system's end.</summary>
+    /// <remarks>
+    /// If FreeType fails to close the font, that is logged as an error once the copy of the file is freed. If the allocator
+    /// refuses to free the copy, the system logs that at its own end, with the other refused frees.
+    /// </remarks>
+    /// <exception cref="WrongThreadException">
+    /// Called from a thread other than the system's, even when the font is already disposed.
+    /// </exception>
+    public void Dispose()
+    {
+        _system.ThrowIfWrongThread("Font.Dispose");
+        if (!_disposed)
+        {
+            _system.Forget(this);
+            Release();
+        }
+    }
+
+    /// <summary>Closes the face, then frees the file. The system calls it once, when no list holds the font any more.</summary>
     internal void Release()
     {
         _disposed = true;
