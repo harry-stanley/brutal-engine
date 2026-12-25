@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "shaders": [
+    {
+      "source": "dissolve.slang",
+      "entries": [{ "name": "dissolve", "stage": "fragment" }],
+      "matrixLayout": "column-major"
+    }
+  ]
+}
