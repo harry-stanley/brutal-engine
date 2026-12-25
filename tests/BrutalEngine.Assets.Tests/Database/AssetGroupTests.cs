@@ -88,6 +88,26 @@ public sealed class AssetGroupTests : IDisposable
         Assert.Equal((3, 2, 1, true), Counts(group));
     }
 
+    // By a loader that the database calls on the owner thread: while it loads the group's own assets, and while it loads and
+    // releases another one.
+    [Fact]
+    public void Counts_InsideALoader()
+    {
+        using AssetGroup group = _database.CreateGroup("level");
+        List<(int Count, int Loaded, int Failed, bool IsComplete)> seen = [];
+        _heroes.OnCall = () => seen.Add(Counts(group));
+        _ = Load(group, 1);
+        _ = Load(group, 2);
+
+        _database.ProcessCompletions();
+        Assert.Equal([(2, 0, 0, false), (2, 1, 0, false)], seen);
+        _database.Release(_database.LoadNow<Hero>(Id(3)).Value);
+        _database.ProcessCompletions();
+
+        Assert.Equal([(2, 2, 0, true), (2, 2, 0, true)], seen.Skip(2));
+        _heroes.OnCall = null;
+    }
+
     [Fact]
     public void SameId_OneReference()
     {
