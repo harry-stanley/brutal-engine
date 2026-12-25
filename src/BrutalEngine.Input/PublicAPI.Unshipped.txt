@@ -169,6 +169,18 @@ BrutalEngine.Input.InputProcessor.InputProcessor() -> void
 BrutalEngine.Input.InputProcessor.Kind.get -> BrutalEngine.Input.ProcessorKind
 BrutalEngine.Input.InputProcessor.X.get -> float
 BrutalEngine.Input.InputProcessor.Y.get -> float
+BrutalEngine.Input.InputRecorder
+BrutalEngine.Input.InputRecorder.FrameCount.get -> long
+BrutalEngine.Input.InputRecorder.IsRecording.get -> bool
+BrutalEngine.Input.InputRecorder.IsTruncated.get -> bool
+BrutalEngine.Input.InputRecorder.Stop() -> void
+BrutalEngine.Input.InputRecorder.ToRecording() -> BrutalEngine.Input.InputRecording!
+BrutalEngine.Input.InputRecorderOptions
+BrutalEngine.Input.InputRecorderOptions.<Clone>$() -> BrutalEngine.Input.InputRecorderOptions!
+BrutalEngine.Input.InputRecorderOptions.CapacityBytes.get -> int
+BrutalEngine.Input.InputRecorderOptions.CapacityBytes.init -> void
+BrutalEngine.Input.InputRecorderOptions.Equals(BrutalEngine.Input.InputRecorderOptions? other) -> bool
+BrutalEngine.Input.InputRecorderOptions.InputRecorderOptions() -> void
 BrutalEngine.Input.InputRecording
 BrutalEngine.Input.InputRecording.FrameCount.get -> long
 BrutalEngine.Input.InputRecording.MapHash.get -> System.ReadOnlySpan<byte>
@@ -204,6 +216,7 @@ BrutalEngine.Input.InputService.ResetBindings() -> void
 BrutalEngine.Input.InputService.SetBinding(BrutalEngine.Input.BindingSlot slot, BrutalEngine.Input.InputControl control) -> void
 BrutalEngine.Input.InputService.SetMap(BrutalEngine.Input.InputMap! map) -> void
 BrutalEngine.Input.InputService.StartRebind(BrutalEngine.Input.RebindRequest! request) -> BrutalEngine.Input.RebindOperation!
+BrutalEngine.Input.InputService.StartRecording(BrutalEngine.Input.InputRecorderOptions! options) -> BrutalEngine.Input.InputRecorder!
 BrutalEngine.Input.InputService.Text.get -> System.ReadOnlySpan<byte>
 BrutalEngine.Input.InputService.TruncatedTextCount.get -> long
 BrutalEngine.Input.InputService.TryGetAction(string! name, out BrutalEngine.Input.ActionId action) -> bool
@@ -308,6 +321,9 @@ override BrutalEngine.Input.InputOptions.Equals(object? obj) -> bool
 override BrutalEngine.Input.InputOptions.GetHashCode() -> int
 override BrutalEngine.Input.InputOptions.ToString() -> string!
 override BrutalEngine.Input.InputProcessor.GetHashCode() -> int
+override BrutalEngine.Input.InputRecorderOptions.Equals(object? obj) -> bool
+override BrutalEngine.Input.InputRecorderOptions.GetHashCode() -> int
+override BrutalEngine.Input.InputRecorderOptions.ToString() -> string!
 override BrutalEngine.Input.MouseSnapshot.GetHashCode() -> int
 override BrutalEngine.Input.RebindRequest.Equals(object? obj) -> bool
 override BrutalEngine.Input.RebindRequest.GetHashCode() -> int
@@ -359,6 +375,8 @@ static BrutalEngine.Input.InputProcessor.Normalize() -> BrutalEngine.Input.Input
 static BrutalEngine.Input.InputProcessor.Scale(float x, float y) -> BrutalEngine.Input.InputProcessor
 static BrutalEngine.Input.InputProcessor.operator !=(BrutalEngine.Input.InputProcessor left, BrutalEngine.Input.InputProcessor right) -> bool
 static BrutalEngine.Input.InputProcessor.operator ==(BrutalEngine.Input.InputProcessor left, BrutalEngine.Input.InputProcessor right) -> bool
+static BrutalEngine.Input.InputRecorderOptions.operator !=(BrutalEngine.Input.InputRecorderOptions? left, BrutalEngine.Input.InputRecorderOptions? right) -> bool
+static BrutalEngine.Input.InputRecorderOptions.operator ==(BrutalEngine.Input.InputRecorderOptions? left, BrutalEngine.Input.InputRecorderOptions? right) -> bool
 static BrutalEngine.Input.InputRecording.Read(System.ReadOnlySpan<byte> bytes) -> BrutalEngine.Core.Result<BrutalEngine.Input.InputRecording!>
 static BrutalEngine.Input.MouseSnapshot.operator !=(BrutalEngine.Input.MouseSnapshot left, BrutalEngine.Input.MouseSnapshot right) -> bool
 static BrutalEngine.Input.MouseSnapshot.operator ==(BrutalEngine.Input.MouseSnapshot left, BrutalEngine.Input.MouseSnapshot right) -> bool

@@ -50,6 +50,15 @@ internal sealed class InputDevices
     /// <param name="window">The input window, or default when every window is one.</param>
     public InputDevices(WindowId window) => _window = window;
 
+    /// <summary>The input window, or default when every window is one.</summary>
+    public WindowId Window => _window;
+
+    /// <summary>Whether the input window has the focus, after the last change.</summary>
+    public bool IsFocused => _isFocused;
+
+    /// <summary>Whether <see cref="MarkSkipped"/> was called and no <see cref="Apply"/> has come since.</summary>
+    public bool IsSkipPending => _isSkipPending;
+
     /// <summary>The pointer and the buttons after the last change.</summary>
     public MouseSnapshot Mouse => new(_position, _buttons, _isInWindow);
 
