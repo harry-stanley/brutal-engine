@@ -1,7 +1,10 @@
 using System;
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Text;
+using System.Text.Unicode;
 using BrutalEngine.Core;
+using static System.FormattableString;
 
 namespace BrutalEngine.Rendering2D.Atlases.Internal;
 
@@ -40,6 +43,7 @@ internal readonly record struct AtlasHeader(int PageCount, int RegionCount, int 
     private const int MaxPages = 64;
     private const int MaxRegions = 65_535;
     private const int MaxTags = 4_096;
+    private const int MaxNameBytes = 255;
 
     /// <summary>The offset of the regions' table in the payload.</summary>
     public int RegionOffset => Size + (AtlasPage.EntrySize * PageCount);
@@ -128,6 +132,49 @@ internal readonly record struct AtlasHeader(int PageCount, int RegionCount, int 
 
         return new AtlasHeader((int)pages, (int)regions, (int)tags, (int)stringBytes);
     }
+
+    /// <summary>Checks and reads the name of a region or a tag.</summary>
+    /// <param name="payload">The payload that this header was read from.</param>
+    /// <param name="offset">Where the name starts in the string table, in bytes, as the entry has it.</param>
+    /// <param name="length">The length of the name in bytes, as the entry has it.</param>
+    /// <param name="name">Receives the name, or an empty text when a check fails.</param>
+    /// <returns>
+    /// <see langword="null"/>, or what is wrong, from the field's name on. The checks, in order: the name has 1 to 255
+    /// bytes, it ends inside the string table, and it is valid UTF-8. It may hold any character, U+0000 too.
+    /// </returns>
+    /// <remarks>Allocates the name, or the text of the failed check.</remarks>
+    internal string? ReadName(ReadOnlySpan<byte> payload, uint offset, int length, out string name)
+    {
+        name = string.Empty;
+        if (length is < 1 or > MaxNameBytes)
+        {
+            return Invariant($"nameLength {length}, expected 1 to {MaxNameBytes}");
+        }
+
+        // 64-bit, so that no offset can make the sum wrap to a place inside the table.
+        long end = (long)offset + length;
+        if (end > StringBytes)
+        {
+            return Invariant($"nameLength {length} from nameOffset {offset} ends at {end}, expected at most {StringBytes}, the StringBytes");
+        }
+
+        ReadOnlySpan<byte> bytes = payload.Slice(StringOffset + (int)offset, length);
+        if (!Utf8.IsValid(bytes))
+        {
+            return Invariant($"name, {length} bytes from {offset} in the string table, expected valid UTF-8");
+        }
+
+        name = Encoding.UTF8.GetString(bytes);
+        return null;
+    }
+
+    /// <summary>The error for an entry of a table.</summary>
+    /// <param name="table">The table's name.</param>
+    /// <param name="index">The entry's index.</param>
+    /// <param name="problem">What is wrong, from the field's name on.</param>
+    /// <returns>An <see cref="ErrorKind.InvalidData"/> such as <c>atlas payload: regions[12].kind 3, expected 0 to 2</c>.</returns>
+    internal static EngineError Invalid(string table, int index, string problem) =>
+        new(ErrorKind.InvalidData, Invariant($"atlas payload: {table}[{index}].{problem}"));
 
     private static EngineError Fail(ErrorKind kind, FormattableString detail) =>
         new(kind, string.Concat("atlas payload: ", detail.ToString(CultureInfo.InvariantCulture)));
