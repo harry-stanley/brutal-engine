@@ -157,6 +157,9 @@ public sealed class MaterialSet2D : IDisposable
     {
         ThrowIfUnusable("MaterialSet2D.Add");
         (MaterialParameter2D[] parameters, MaterialTextureEntry[] textures) = MaterialOptionsCheck.Check(options, this);
+
+        // Reading the lists runs the caller's code, which can dispose the set.
+        ThrowIfUnusable("MaterialSet2D.Add");
         Material material = new(this, options, parameters, textures);
         material.Attach(Table.Add(material), Newest);
         Newest = material;

@@ -27,8 +27,8 @@ public sealed class MaterialTests
     {
         using RendererRig rig = new();
         MaterialOptions2DTests.Row row = new(rig);
-        MaterialParameter2D[] parameters = [Number("edge", 0.25f), Number("glow", 0.5f)];
-        MaterialTextureEntry[] textures = [row.White, new() { Name = "ramp" }];
+        MaterialParameter2D[] parameters = [Number("edge", 0.25f), Number("Edge", 0.5f)];
+        MaterialTextureEntry[] textures = [row.White, new() { Name = "Noise" }];
         MaterialOptions2D options = row.Custom with
         {
             Blend = MaterialBlend.Additive,
@@ -46,8 +46,8 @@ public sealed class MaterialTests
         Assert.Equal((MaterialKind.Custom, MaterialBlend.Additive, Filter.Nearest), (material.Kind, material.Blend, material.Filter));
         Assert.Equal(("Dissolve", "dissolve", false), (material.Name, material.EntryPoint, material.IsDisposed));
         Assert.Same(options.Shader, material.Shader);
-        Assert.Equal([Number("edge", 0.25f), Number("glow", 0.5f)], material.Parameters.ToArray());
-        Assert.Equal([row.White, new MaterialTextureEntry { Name = "ramp" }], material.Textures.ToArray());
+        Assert.Equal([Number("edge", 0.25f), Number("Edge", 0.5f)], material.Parameters.ToArray());
+        Assert.Equal([row.White, new MaterialTextureEntry { Name = "Noise" }], material.Textures.ToArray());
 
         // The shader isn't the material's: it can go first.
         options.Shader!.Dispose();
@@ -67,6 +67,11 @@ public sealed class MaterialTests
         // A second reading would have given an entry without a name, which is a mistake.
         Assert.Equal([Number("edge", 0.25f)], material.Parameters.ToArray());
         Assert.Equal([row.White], material.Textures.ToArray());
+
+        // Reading a list can dispose the set. Nothing is made then.
+        parameters = new([Number("edge", 0.25f)], row.Set.Dispose);
+        ObjectDisposedException e = Assert.Throws<ObjectDisposedException>(() => row.Set.Add(row.Custom with { Parameters = parameters }));
+        Assert.Equal((typeof(MaterialSet2D).FullName, 0, null), (e.ObjectName, row.Set.Table.Count, row.Set.Newest));
     }
 
     [Theory]
@@ -100,7 +105,8 @@ public sealed class MaterialTests
             // Given last first, but kept in the table's order.
             if (given == "all" || (given == "some" && i % 2 == 1))
             {
-                expected[i] = expected[i] with { Value = new Vector4(expected[i].Max, 0f, 0f, 0f) };
+                (float min, float max) = (expected[i].Min, expected[i].Max);
+                expected[i] = expected[i] with { Value = expected[i].Type == MaterialParameterType.Color ? new(0.1f, 0.2f, 0.3f, 0.4f) : expected[i].Type == MaterialParameterType.Float2 ? new(min, max, 0f, 0f) : new(max, 0f, 0f, 0f) };
                 parameters.Add(expected[i]);
             }
         }
@@ -112,6 +118,9 @@ public sealed class MaterialTests
         Assert.Equal(expected.Select(each => each with { Value = default }), next.Parameters.ToArray());
         Assert.Equal((kind, MaterialBlend.Opaque, Filter.Nearest), (material.Kind, material.Blend, material.Filter));
         Assert.Equal((null, "", 0), (material.Shader, material.EntryPoint, material.Textures.Length));
+        Assert.Throws<ArgumentException>(() => row.Set.Add(new MaterialOptions2D { Kind = kind, Shader = row.Custom.Shader }));
+        Assert.Throws<ArgumentException>(() => row.Set.Add(new MaterialOptions2D { Kind = kind, EntryPoint = "main" }));
+        Assert.Throws<ArgumentException>(() => row.Set.Add(new MaterialOptions2D { Kind = kind, Textures = [row.White] }));
     }
 
     [Theory]
@@ -179,6 +188,7 @@ public sealed class MaterialTests
         {
             materials[i].Dispose();
             Assert.False(row.Set.TryGet(handles[i], out _));
+            Assert.Null(materials[i].Older);
         }
 
         // The set still knows the others, newest first.
@@ -324,7 +334,7 @@ public sealed class MaterialTests
         new() { Name = name, Type = type, Min = min, Max = max };
 
     // Gives its items to the first reader and default ones to every later one.
-    private sealed class ReadOnceList<T>(T[] items) : IReadOnlyList<T>
+    private sealed class ReadOnceList<T>(T[] items, Action? onRead = null) : IReadOnlyList<T>
         where T : struct
     {
         private bool _read;
@@ -337,6 +347,7 @@ public sealed class MaterialTests
         {
             T[] given = _read ? new T[items.Length] : items;
             _read = true;
+            onRead?.Invoke();
             return ((IEnumerable<T>)given).GetEnumerator();
         }
 
